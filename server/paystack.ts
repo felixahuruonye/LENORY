@@ -54,7 +54,7 @@ export async function initializePayment(
       amount, // Amount in kobo
       reference,
       metadata,
-      callback_url: `${process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || process.env.REPLIT_DOMAINS?.split(",")[0] || "http://localhost:5000"}${callbackPath}`,
+      callback_url: `${process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || process.env.REPLIT_DOMAINS?.split(",")[0] || "http://localhost:3000"}${callbackPath}`,
     }),
   });
 

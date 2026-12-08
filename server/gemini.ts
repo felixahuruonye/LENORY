@@ -16,7 +16,11 @@ if (apiKey) {
   console.error('WARNING: No Gemini API key found. AI features will not work.');
 }
 
-const ai = new GoogleGenAI({ apiKey });
+const ai = apiKey ? new GoogleGenAI({ apiKey }) : (new Proxy({}, {
+  get: () => new Proxy({}, {
+    get: () => async () => { throw new Error("Gemini API key not configured. Set GEMINI_API_KEY or GOOGLE_API_KEY."); }
+  })
+}) as unknown as GoogleGenAI);
 
 interface GeneratedWebsite {
   html: string;

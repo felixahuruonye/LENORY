@@ -6,11 +6,26 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
 if (!supabaseUrl || !supabaseAnonKey) {
-  console.error('❌ Missing Supabase environment variables!');
+  console.warn('⚠️ Supabase environment variables not configured — auth running in offline/demo mode.');
 }
 
+const mockClient: any = {
+  auth: {
+    getSession: async () => ({ data: { session: null }, error: null }),
+    getUser: async () => ({ data: { user: null }, error: null }),
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+    signInWithOAuth: async () => ({ data: null, error: new Error('Supabase not configured') }),
+    signInWithPassword: async () => ({ data: { user: null, session: null }, error: new Error('Supabase not configured') }),
+    signUp: async () => ({ data: { user: null, session: null }, error: new Error('Supabase not configured') }),
+    signOut: async () => ({ error: null }),
+    resetPasswordForEmail: async () => ({ data: null, error: new Error('Supabase not configured') }),
+  },
+};
+
 // This is the CLIENT-SIDE instance - uses ANON key only
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+export const supabase: ReturnType<typeof createClient> = (supabaseUrl && supabaseAnonKey)
+  ? createClient(supabaseUrl, supabaseAnonKey)
+  : mockClient;
 
 // ─── Auth Functions ──────────────────────────────────────────
 

@@ -68,6 +68,7 @@ import { handleGeminiLiveConnection, GEMINI_VOICES } from "./geminiLive";
 import axios from 'axios';
 import { registerEngineeringRoutes } from "./routes/engineering";
 import { registerComplaintsRoutes } from "./routes/complaints";
+import { registerClassroomRoutes } from "./classroom/routes";
 
 // ── Multer setup ONCE at the top ────────────────────────────────────────────
 const uploadMulter = multer({ storage: multer.memoryStorage() });
@@ -166,12 +167,12 @@ function parseVerificationResponse(raw: string): { verdict: "CORRECT" | "CORRECT
 // ─── NEW: GOOGLE OAUTH CONFIG ────────────────────────────────────
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
-const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:5000/api/integrations/google-drive/callback';
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || 'http://localhost:3000/api/integrations/google-drive/callback';
 
 // ─── NEW: GITHUB OAUTH CONFIG ────────────────────────────────────
 const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID || '';
 const GITHUB_CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET || '';
-const GITHUB_REDIRECT_URI = process.env.GITHUB_REDIRECT_URI || 'http://localhost:5000/api/integrations/github/callback';
+const GITHUB_REDIRECT_URI = process.env.GITHUB_REDIRECT_URI || 'http://localhost:3000/api/integrations/github/callback';
 
 async function getGitHubOwner(token: { userLogin?: string; accessToken: string }): Promise<string> {
   if (token.userLogin) return token.userLogin;
@@ -202,11 +203,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
   //  We keep every single endpoint you already had.
   // ================================================================
 
+  // ─── HEALTH CHECK ─────────────────────────────────────────────────────────
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.status(200).json({
+      ok: true,
+      service: 'lenory-backend',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   // ─── AUTH ROUTES ──────────────────────────────────────────────────────────
   app.get('/api/auth/user', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const user = await storage.getUser(userId);
+      let lenoryId: string | null = (user as any)?.lenoryId ?? (user as any)?.lenory_id ?? null;
+      if (!lenoryId) {
+        try {
+          const admin = await getSupabaseAdmin();
+          if (admin) {
+            const { data: authData } = await admin.auth.admin.getUserById(userId);
+            lenoryId = authData?.user?.user_metadata?.lenory_id ?? null;
+          }
+        } catch {}
+      }
       if (!user) {
         return res.json({
           id: userId,
@@ -216,9 +236,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           profileImageUrl: null,
           role: 'student',
           subscriptionTier: 'free',
+          lenoryId,
         });
       }
-      res.json(user);
+      res.json({ ...user, lenoryId });
     } catch (error) {
       console.error("Error fetching user:", error);
       res.status(500).json({ message: "Failed to fetch user" });
@@ -6032,9 +6053,10 @@ Omit sections that do not apply. Prefer clarity over length.`;
     }
   });
 
-  // ─── REGISTER ENGINEERING & COMPLAINTS ROUTES ──────────────────────────────
+  // ─── REGISTER ENGINEERING, COMPLAINTS & CLASSROOM ROUTES ───────────────────
   registerEngineeringRoutes(app);
   registerComplaintsRoutes(app);
+  registerClassroomRoutes(app);
 
   // ─── RETURN HTTP SERVER ────────────────────────────────────────────────────
 

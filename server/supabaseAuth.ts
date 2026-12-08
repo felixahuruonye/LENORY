@@ -35,32 +35,18 @@ export function verifyDeviceToken(token: string): { userId: string; lenoryId: st
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
-
-// Project ref extracted from anon key (most reliable source)
-let _expectedIssuer = '';
-try {
-  const anonParts = supabaseAnonKey.split('.');
-  if (anonParts.length >= 2) {
-    const anonPayload = JSON.parse(Buffer.from(anonParts[1], 'base64url').toString());
-    _expectedIssuer = `https://${anonPayload.ref}.supabase.co/auth/v1`;
-  }
-} catch {}
-const EXPECTED_ISSUER = _expectedIssuer || `${supabaseUrl}/auth/v1`;
 
 console.log('Supabase Auth Config:', {
   hasUrl: !!supabaseUrl,
   urlPrefix: supabaseUrl?.substring(0, 30),
   hasServiceKey: !!supabaseServiceKey,
-  hasAnonKey: !!supabaseAnonKey,
-  expectedIssuer: EXPECTED_ISSUER,
 });
 
 if (!supabaseUrl) {
   console.error('CRITICAL: SUPABASE_URL not set - authentication will not work');
 }
 
-// Admin client for auth.admin operations (listUsers, getUserById, updateUser)
+// Admin client for auth.getUser and auth.admin operations
 const supabaseAdmin = supabaseUrl && supabaseServiceKey
   ? createClient(supabaseUrl, supabaseServiceKey, { auth: { autoRefreshToken: false, persistSession: false } })
   : null;
@@ -70,88 +56,59 @@ export interface AuthenticatedRequest extends Request {
   userEmail?: string;
 }
 
-// ─── JWT local verification (no network call) ──────────────────────────────
-// Supabase uses HS256. We can't verify the signature without the JWT secret,
-// but we validate format, expiry, and issuer. The signature is only needed
-// if tokens could be forged client-side — but Supabase tokens come directly
-// from Supabase's auth server after real authentication.
-function decodeSupabaseToken(token: string): { userId: string; email: string; exp: number } | null {
+// ─── Cryptographic JWT verification via Supabase Auth ────────────────────────
+// Fail closed: never trust unverified JWT claims.
+async function verifyToken(
+  token: string
+): Promise<{ userId: string; email: string; userMetadata?: Record<string, any> } | null> {
+  if (!token || !supabaseAdmin) {
+    return null;
+  }
+
   try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-
-    // Decode payload (base64url)
-    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-
-    // Check expiry
-    const now = Math.floor(Date.now() / 1000);
-    if (!payload.exp || payload.exp < now) {
-      return null; // Token expired
+    const { data, error } = await supabaseAdmin.auth.getUser(token);
+    if (error || !data?.user?.id) {
+      return null;
     }
-
-    // Check it's an authenticated user token (not anon/service role)
-    if (payload.role !== 'authenticated') return null;
-
-    // Check issuer matches our Supabase project
-    if (payload.iss && EXPECTED_ISSUER && !payload.iss.includes('supabase.co')) return null;
-
-    if (!payload.sub) return null;
-
     return {
-      userId: payload.sub,
-      email: payload.email || '',
-      exp: payload.exp,
+      userId: data.user.id,
+      email: data.user.email || '',
+      userMetadata: data.user.user_metadata || undefined,
     };
   } catch {
     return null;
   }
 }
 
-// ─── Try verifying via Supabase API (network), with local fallback ──────────
-async function verifyToken(token: string): Promise<{ userId: string; email: string } | null> {
-  // First try local decode (fast, no network)
-  const local = decodeSupabaseToken(token);
-  if (local) {
-    return { userId: local.userId, email: local.email };
-  }
-
-  // If local fails (e.g., token is expired), also try network if available
-  if (supabaseAdmin) {
-    try {
-      const { data: { user }, error } = await supabaseAdmin.auth.getUser(token);
-      if (!error && user) {
-        return { userId: user.id, email: user.email || '' };
-      }
-    } catch {
-      // Network unavailable — fallback already handled above
-    }
-  }
-
-  return null;
-}
-
 // Sync user into local storage (best-effort)
-async function ensureUserExists(userId: string, email: string, token: string): Promise<void> {
+async function ensureUserExists(
+  userId: string,
+  email: string,
+  userMetadata?: Record<string, any>
+): Promise<void> {
   try {
     const { storage } = await import('./storage');
 
-    // Try to get additional metadata from Supabase admin API
     let firstName: string | null = null;
     let lastName: string | null = null;
     let profileImageUrl: string | null = null;
 
-    if (supabaseAdmin) {
+    let meta = userMetadata;
+    if (!meta && supabaseAdmin) {
       try {
         const { data: userData } = await supabaseAdmin.auth.admin.getUserById(userId);
         if (userData?.user) {
-          const meta = userData.user.user_metadata || {};
-          firstName = meta.full_name?.split(' ')[0] || meta.name?.split(' ')[0] || meta.firstName || null;
-          lastName = meta.full_name?.split(' ').slice(1).join(' ') || meta.name?.split(' ').slice(1).join(' ') || meta.lastName || null;
-          profileImageUrl = meta.avatar_url || meta.picture || null;
+          meta = userData.user.user_metadata || {};
         }
       } catch {
-        // Network unavailable — use what we have from the token
+        // Network unavailable — use what we have from the verified user object
       }
+    }
+
+    if (meta) {
+      firstName = meta.full_name?.split(' ')[0] || meta.name?.split(' ')[0] || meta.firstName || null;
+      lastName = meta.full_name?.split(' ').slice(1).join(' ') || meta.name?.split(' ').slice(1).join(' ') || meta.lastName || null;
+      profileImageUrl = meta.avatar_url || meta.picture || null;
     }
 
     await storage.upsertUser({
@@ -181,7 +138,7 @@ export const supabaseAuth: RequestHandler = async (
       return res.status(401).json({ message: 'Unauthorized - No token provided' });
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.slice(7).trim();
     const user = await verifyToken(token);
 
     if (!user) {
@@ -189,7 +146,7 @@ export const supabaseAuth: RequestHandler = async (
     }
 
     // Sync user to storage (await to avoid race condition on first request)
-    await ensureUserExists(user.userId, user.email, token);
+    await ensureUserExists(user.userId, user.email, user.userMetadata);
 
     req.userId = user.userId;
     req.userEmail = user.email;
@@ -221,11 +178,11 @@ export const optionalSupabaseAuth: RequestHandler = async (
       return next();
     }
 
-    const token = authHeader.split(' ')[1];
+    const token = authHeader.slice(7).trim();
     const user = await verifyToken(token);
 
     if (user) {
-      ensureUserExists(user.userId, user.email, token).catch(() => {});
+      ensureUserExists(user.userId, user.email, user.userMetadata).catch(() => {});
       req.userId = user.userId;
       req.userEmail = user.email;
     }

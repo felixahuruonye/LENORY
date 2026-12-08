@@ -3,32 +3,57 @@ import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
 
 if (!supabaseUrl || !supabaseServiceKey) {
-  console.warn('⚠️ Supabase credentials missing. Some features will not work.');
+  console.warn('⚠️ Supabase credentials missing. Running with in-memory/mock fallback.');
+}
+
+function createMockSupabaseClient(): any {
+  const chain: any = new Proxy(() => chain, {
+    get(_t, prop) {
+      if (prop === 'then') return (resolve: any) => resolve({ data: null, error: { message: 'Supabase not configured' } });
+      if (prop === 'auth') {
+        return {
+          getUser: async () => ({ data: { user: null }, error: null }),
+          admin: {
+            listUsers: async () => ({ data: { users: [] }, error: null }),
+            getUserById: async () => ({ data: { user: null }, error: null }),
+            updateUserById: async () => ({ data: { user: null }, error: null }),
+          },
+        };
+      }
+      return chain;
+    },
+  });
+  return chain;
 }
 
 // This is the SERVER-ONLY admin client - NEVER expose to client!
-export const supabaseAdmin = createClient(
-  supabaseUrl,
-  supabaseServiceKey,
-  { 
-    auth: { 
-      autoRefreshToken: false, 
-      persistSession: false 
-    } 
-  }
-);
+export const supabaseAdmin: any = (supabaseUrl && supabaseServiceKey)
+  ? createClient(
+      supabaseUrl,
+      supabaseServiceKey,
+      {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false
+        }
+      }
+    )
+  : createMockSupabaseClient();
 
 // Also export a regular client for server-side if needed
-export const supabase = createClient(
-  supabaseUrl,
-  process.env.VITE_SUPABASE_ANON_KEY || ''
-);
+export const supabase: any = (supabaseUrl && supabaseAnonKey)
+  ? createClient(supabaseUrl, supabaseAnonKey)
+  : createMockSupabaseClient();
 
 // ─── Helper Functions ──────────────────────────────────────
 
 export async function checkEmailExists(email: string): Promise<{ exists: boolean; error?: string }> {
+  if (!supabaseUrl || !supabaseServiceKey) {
+    return { exists: false };
+  }
   try {
     // Check database first
     const { data: dbUser } = await supabaseAdmin

@@ -11,19 +11,43 @@ export const supabaseDb = (supabaseUrl && supabaseServiceKey)
     })
   : null;
 
-// Drizzle-compatible interface using Supabase under the hood
-// Re-export a stub db object that won't crash imports
-export const db: any = {
-  select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }), limit: async () => [] }) }),
-  insert: () => ({ values: () => ({ returning: async () => [], onConflictDoUpdate: () => ({ returning: async () => [] }) }) }),
-  update: () => ({ set: () => ({ where: async () => [] }) }),
-  delete: () => ({ where: async () => [] }),
-};
+// Drizzle-compatible mock stub when Postgres/Drizzle is not connected
+// Supports arbitrary chained calls (.select().from().where().orderBy().limit(),
+// .insert().values().onConflictDoUpdate().returning(), .delete().where().returning(), etc.)
+function createChainableMock(defaultResult: any = []): any {
+  const fn: any = (..._args: any[]) => createChainableMock(defaultResult);
+  return new Proxy(fn, {
+    get(_target, prop) {
+      if (prop === 'then') {
+        return (resolve: (val: any) => void) => resolve(defaultResult);
+      }
+      if (prop === 'catch' || prop === 'finally') {
+        return () => Promise.resolve(defaultResult);
+      }
+      if (prop === 'query') {
+        return new Proxy({}, {
+          get: () => ({
+            findMany: async () => [],
+            findFirst: async () => null,
+            findUnique: async () => null,
+            create: async (d: any) => d?.data ?? {},
+            update: async (d: any) => d?.data ?? {},
+            delete: async () => ({}),
+          }),
+        });
+      }
+      return createChainableMock(defaultResult);
+    },
+  });
+}
+
+export const db: any = createChainableMock([]);
 
 export const isDatabaseAvailable = () => !!supabaseDb;
 
 export const pool = {
   query: async () => ({ rows: [] }),
+  connect: async () => ({ query: async () => ({ rows: [] }), release: () => {} }),
   on: () => {},
 };
 

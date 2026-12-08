@@ -7,14 +7,23 @@ Supported models: gemini-2.5-flash (fast), gemini-2.5-pro (advanced reasoning)
 Usage: Include httpOptions with baseUrl and empty apiVersion when using AI Integrations (required)
 */
 
-// This is using Replit's AI Integrations service, which provides Gemini-compatible API access without requiring your own Gemini API key.
-const ai = new GoogleGenAI({
-  apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
-  httpOptions: {
-    apiVersion: "",
-    baseUrl: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
-  },
-});
+function getChatAiClient() {
+  const apiKey = process.env.AI_INTEGRATIONS_GEMINI_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
+  if (!apiKey) {
+    throw new Error("Gemini API key not configured");
+  }
+  return new GoogleGenAI({
+    apiKey,
+    ...(process.env.AI_INTEGRATIONS_GEMINI_BASE_URL
+      ? {
+          httpOptions: {
+            apiVersion: "",
+            baseUrl: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
+          },
+        }
+      : {}),
+  });
+}
 
 export function registerChatRoutes(app: Express): void {
   // Get all conversations
@@ -94,7 +103,7 @@ export function registerChatRoutes(app: Express): void {
       res.setHeader("Connection", "keep-alive");
 
       // Stream response from Gemini
-      const stream = await ai.models.generateContentStream({
+      const stream = await getChatAiClient().models.generateContentStream({
         model: "gemini-2.5-flash",
         contents: chatMessages as any,
       });
