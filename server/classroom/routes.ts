@@ -38,6 +38,9 @@ import {
   transitionSessionStatus,
   updateClassroom,
   upsertSessionCodeFile,
+  listPublicClassrooms,
+  previewClassroom,
+  joinClassroom,
 } from "./service";
 
 function handleClassroomError(res: Response, err: any, fallbackMessage: string) {
@@ -84,6 +87,36 @@ export function registerClassroomRoutes(app: Express): void {
       res.status(201).json(created);
     } catch (err) {
       handleClassroomError(res, err, "Failed to create classroom");
+    }
+  });
+
+
+  // ─── Public discovery, preview (BEFORE /:id) ────────────────────────────────
+  app.get("/api/classroom/public", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const rows = await listPublicClassrooms(req.userId!);
+      res.json(rows);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to list public classrooms");
+    }
+  });
+
+  app.get("/api/classroom/preview/:id", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const preview = await previewClassroom(req.params.id, req.userId!);
+      res.json(preview);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to preview classroom");
+    }
+  });
+
+  app.post("/api/classroom/:id/join", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const viaLink = !!(req.body && req.body.viaLink === true);
+      const joined = await joinClassroom(req.params.id, req.userId!, req.userEmail, { viaLink });
+      res.status(200).json(joined);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to join classroom");
     }
   });
 

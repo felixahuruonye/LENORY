@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { signInWithGoogle, signUpWithEmailPassword, supabase } from "@/lib/supabase";
 import { Loader2, Zap, UserPlus, CheckCircle, Eye, EyeOff, Mail } from "lucide-react";
 import { SiGoogle } from "react-icons/si";
+import { captureClassroomReturnFromUrl, getSavedClassroomReturn, navigateAfterAuth, DEFAULT_CLASSROOM_LOGIN } from "@/lib/classroomReturn";
 import { Link } from "wouter";
 
 const DEVICE_TOKEN_KEY = "lernory_device_token";
@@ -47,6 +48,12 @@ type SignupView = "form" | "check-email";
 export default function Signup() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const [classroomReturnUrl, setClassroomReturnUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const captured = captureClassroomReturnFromUrl();
+    setClassroomReturnUrl(captured || getSavedClassroomReturn());
+  }, []);
   const [view, setView] = useState<SignupView>("form");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -116,7 +123,7 @@ export default function Signup() {
         // Email confirmation is disabled — user is signed in immediately
         toast({ title: "Welcome to LENORY!", description: "Your account is ready." });
         saveDeviceInBackground(data.session.access_token);
-        setLocation('/dashboard');
+        navigateAfterAuth(setLocation);
       } else if (data?.user) {
         // Email confirmation required — show the check-email screen
         setSignupEmail(email);
@@ -236,6 +243,17 @@ export default function Signup() {
               <CardDescription>Sign up to start learning with AI</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
+              {classroomReturnUrl && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="w-full"
+                  onClick={() => { window.location.assign(classroomReturnUrl.startsWith("http") ? classroomReturnUrl : DEFAULT_CLASSROOM_LOGIN); }}
+                  data-testid="button-return-classroom"
+                >
+                  Return to LENORY Classroom
+                </Button>
+              )}
               <Button
                 variant="outline"
                 className="w-full"

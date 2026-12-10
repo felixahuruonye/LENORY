@@ -558,6 +558,27 @@ export async function removeClassroomMember(
 
   if (error) throw new Error(error.message);
 
+  // Drop open attendance on currently live sessions so removed students
+  // do not remain in the session attendance list when the session ends.
+  try {
+    const { data: liveSessions } = await db
+      .from("classroom_sessions")
+      .select("id")
+      .eq("classroom_id", classroomId)
+      .eq("status", "live");
+    const liveIds = ((liveSessions || []) as any[]).map((s) => s.id).filter(Boolean);
+    if (liveIds.length > 0) {
+      await db
+        .from("classroom_attendance")
+        .delete()
+        .eq("user_id", target.user_id)
+        .in("session_id", liveIds)
+        .is("left_at", null);
+    }
+  } catch (e: any) {
+    console.warn("[classroom] failed to clear live attendance for removed member:", e?.message || e);
+  }
+
   const actorProfile = await getSingleUserProfile(actorUserId);
   await recordActivity({
     classroomId,
@@ -703,6 +724,24 @@ export async function createClassroomInvitation(
     type: "member_invited",
     message: `Invited ${invitedEmail || invitedLenoryId} to the classroom`,
   });
+
+  if (invitedEmail) {
+    try {
+      const { data: classroomRow } = await db
+        .from("classrooms")
+        .select("name, lecturer_name")
+        .eq("id", classroomId)
+        .maybeSingle();
+      await sendClassroomInvitationEmail({
+        to: invitedEmail,
+        classroomName: classroomRow?.name || "a LENORY Classroom",
+        lecturerName: classroomRow?.lecturer_name || actorProfile.name,
+        classroomId,
+      });
+    } catch (e: any) {
+      console.warn("[classroom] invitation email skipped:", e?.message || e);
+    }
+  }
 
   return mapInvitation(created);
 }
@@ -1476,4 +1515,249 @@ export async function listUserActivities(userId: string, limit = 40): Promise<Ac
 
   if (error) throw new Error(error.message);
   return ((data || []) as any[]).map((a) => mapActivity(a, classroomMap.get(a.classroom_id)));
+}
+
+
+// ─── Public discovery, preview, and join-by-link ─────────────────────────────
+
+async function classroomHasLiveSession(classroomId: string): Promise<boolean> {
+  const db = requireDb();
+  const { data, error } = await db
+    .from("classroom_sessions")
+    .select("id")
+    .eq("classroom_id", classroomId)
+    .eq("status", "live")
+    .limit(1);
+  if (error) throw new Error(error.message);
+  return !!(data && data.length);
+}
+
+async function listUpcomingSessionsForClassroom(classroomId: string, limit = 5): Promise<PracticalSession[]> {
+  const db = requireDb();
+  const { data, error } = await db
+    .from("classroom_sessions")
+    .select("*")
+    .eq("classroom_id", classroomId)
+    .in("status", ["scheduled", "live"])
+    .order("scheduled_at", { ascending: true })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return ((data || []) as any[]).map(mapSession);
+}
+
+export async function listPublicClassrooms(userId: string): Promise<any[]> {
+  const db = requireDb();
+  const { data, error } = await db
+    .from("classrooms")
+    .select("*")
+    .eq("status", "active")
+    .eq("visibility", "public")
+    .order("updated_at", { ascending: false })
+    .limit(100);
+  if (error) throw new Error(error.message);
+  const rows = (data || []) as any[];
+  if (!rows.length) return [];
+
+  const ids = rows.map((r) => r.id);
+  const { data: members } = await db
+    .from("classroom_members")
+    .select("classroom_id, user_id, role, status")
+    .in("classroom_id", ids)
+    .eq("status", "active");
+
+  const memberRows = (members || []) as any[];
+  const studentCountByClass = new Map<string, number>();
+  const joined = new Set<string>();
+  for (const m of memberRows) {
+    if (m.role === "student") {
+      studentCountByClass.set(m.classroom_id, (studentCountByClass.get(m.classroom_id) || 0) + 1);
+    }
+    if (m.user_id === userId) joined.add(m.classroom_id);
+  }
+
+  const results = [];
+  for (const row of rows) {
+    const scheduledSessions = await listUpcomingSessionsForClassroom(row.id, 5);
+    results.push({
+      ...mapClassroom(row, joined.has(row.id) ? (memberRows.find((m) => m.classroom_id === row.id && m.user_id === userId)?.role) : undefined, memberRows.filter((m) => m.classroom_id === row.id).length, studentCountByClass.get(row.id) || 0),
+      isJoined: joined.has(row.id),
+      studentCount: studentCountByClass.get(row.id) || 0,
+      scheduledSessions,
+    });
+  }
+  return results;
+}
+
+export async function previewClassroom(classroomId: string, userId: string): Promise<{
+  classroom: Classroom;
+  scheduledSessions: PracticalSession[];
+  isMember: boolean;
+}> {
+  if (!isValidUuid(classroomId)) {
+    const err: any = new Error("Invalid classroom id");
+    err.status = 400;
+    throw err;
+  }
+  const db = requireDb();
+  const { data: row, error } = await db.from("classrooms").select("*").eq("id", classroomId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!row || row.status === "archived") {
+    const err: any = new Error("Classroom not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const membership = await getActiveMembership(classroomId, userId);
+  const isMember = !!membership;
+
+  // Blocked (removed) during an active live session
+  const { data: removedRow } = await db
+    .from("classroom_members")
+    .select("status")
+    .eq("classroom_id", classroomId)
+    .eq("user_id", userId)
+    .eq("status", "removed")
+    .maybeSingle();
+  if (removedRow && (await classroomHasLiveSession(classroomId))) {
+    const err: any = new Error("You cannot rejoin until the current live session ends");
+    err.status = 403;
+    throw err;
+  }
+
+  // scheduledSessions: public, or already a member (private/invite-only with direct link still get classroom shell;
+  // only public or members see session list per product rule — also allow session list for any authenticated
+  // user holding the direct link when visibility is public OR member; for private non-members return empty sessions.)
+  let scheduledSessions: PracticalSession[] = [];
+  if (row.visibility === "public" || isMember) {
+    scheduledSessions = await listUpcomingSessionsForClassroom(classroomId, 10);
+  }
+
+  const mapped = mapClassroom(row, membership?.role);
+  return {
+    classroom: mapped,
+    scheduledSessions,
+    isMember,
+  };
+}
+
+export async function joinClassroom(
+  classroomId: string,
+  userId: string,
+  userEmail: string | undefined,
+  opts: { viaLink?: boolean } = {}
+): Promise<Classroom> {
+  if (!isValidUuid(classroomId)) {
+    const err: any = new Error("Invalid classroom id");
+    err.status = 400;
+    throw err;
+  }
+  const db = requireDb();
+  const { data: row, error } = await db.from("classrooms").select("*").eq("id", classroomId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!row || row.status !== "active") {
+    const err: any = new Error("Classroom not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const visibility = row.visibility as string;
+  const viaLink = opts.viaLink === true;
+  if (visibility !== "public" && !viaLink) {
+    const err: any = new Error("This classroom is not open for public join. Use an invitation or join link.");
+    err.status = 403;
+    throw err;
+  }
+
+  const existingActive = await getActiveMembership(classroomId, userId);
+  if (existingActive) {
+    return mapClassroom(row, existingActive.role);
+  }
+
+  const { data: prior } = await db
+    .from("classroom_members")
+    .select("*")
+    .eq("classroom_id", classroomId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (prior?.status === "removed" && (await classroomHasLiveSession(classroomId))) {
+    const err: any = new Error("You cannot rejoin until the current live session ends");
+    err.status = 403;
+    throw err;
+  }
+
+  if (prior) {
+    const { error: upErr } = await db
+      .from("classroom_members")
+      .update({ status: "active", role: prior.role === "owner" ? "owner" : prior.role === "co-lecturer" ? "co-lecturer" : "student", joined_at: new Date().toISOString() })
+      .eq("id", prior.id);
+    if (upErr) throw new Error(upErr.message);
+  } else {
+    const { error: insErr } = await db.from("classroom_members").insert({
+      classroom_id: classroomId,
+      user_id: userId,
+      role: "student",
+      status: "active",
+    });
+    if (insErr) throw new Error(insErr.message);
+  }
+
+  const profile = await getSingleUserProfile(userId, userEmail);
+  await recordActivity({
+    classroomId,
+    actorId: userId,
+    actorName: profile.name,
+    type: "member_joined",
+    message: `${profile.name} joined the classroom`,
+    metadata: { viaLink, visibility },
+  });
+
+  return mapClassroom(row, "student");
+}
+
+/** Best-effort invitation email via Resend HTTP API when configured. */
+export async function sendClassroomInvitationEmail(opts: {
+  to: string;
+  classroomName: string;
+  lecturerName: string;
+  classroomId: string;
+}): Promise<void> {
+  const apiKey = process.env.RESEND_API_KEY || process.env.SMTP_API_KEY || "";
+  const from = process.env.EMAIL_FROM || process.env.RESEND_FROM || process.env.SMTP_FROM || "";
+  if (!apiKey || !from || !opts.to) {
+    return;
+  }
+  const joinUrl = `https://lenory-classroom.vercel.app/invitations?join=${encodeURIComponent(opts.classroomId)}`;
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from,
+        to: [opts.to],
+        subject: `You're invited to ${opts.classroomName} on LENORY Classroom`,
+        html: `<p>You have been invited to <strong>${escapeHtml(opts.classroomName)}</strong> by ${escapeHtml(opts.lecturerName)}.</p>
+<p><a href="${joinUrl}">Join classroom</a></p>
+<p>Or open: ${joinUrl}</p>`,
+        text: `You have been invited to ${opts.classroomName} by ${opts.lecturerName}.\nJoin: ${joinUrl}\n`,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text();
+      console.warn("[classroom] invitation email failed:", res.status, body.slice(0, 200));
+    }
+  } catch (e: any) {
+    console.warn("[classroom] invitation email error:", e?.message || e);
+  }
+}
+
+function escapeHtml(s: string): string {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }

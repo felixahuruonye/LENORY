@@ -3,6 +3,7 @@ import { useLocation } from 'wouter';
 import { supabase } from '@/lib/supabase';
 import { Loader2, CheckCircle, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { navigateAfterAuth } from '@/lib/classroomReturn';
 
 export default function AuthCallback() {
   const [, setLocation] = useLocation();
@@ -67,7 +68,7 @@ export default function AuthCallback() {
           
           setStatus('success');
           setTimeout(() => {
-            setLocation(postLoginPath());
+            navigateAfterAuth(setLocation);
           }, 1000);
         } else {
           const params = new URLSearchParams(window.location.search);

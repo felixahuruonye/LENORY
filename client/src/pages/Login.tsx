@@ -10,11 +10,13 @@ import { signInWithGoogle, signInWithEmailPassword, supabase } from "@/lib/supab
 import { Loader2, Zap, LogIn, Eye, EyeOff, Smartphone, ArrowRight, ArrowLeft, CheckCircle2, Mail, KeyRound } from "lucide-react";
 import { SiGoogle } from "react-icons/si";
 import { Link } from "wouter";
+import { captureClassroomReturnFromUrl, getSavedClassroomReturn, navigateAfterAuth, DEFAULT_CLASSROOM_LOGIN } from "@/lib/classroomReturn";
 
 const DEVICE_TOKEN_KEY = "lernory_device_token";
 const LENORY_ID_KEY = "lernory_user_id";
 
 function postLoginPath(): string {
+  // Kept for any legacy relative-only callers; prefer navigateAfterAuth().
   try {
     const params = new URLSearchParams(window.location.search);
     const next = params.get("next") || sessionStorage.getItem("lenory_return_after_login");
@@ -60,6 +62,12 @@ type LoginView = "checking" | "trusted-device" | "active-session" | "email-login
 export default function Login() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const [classroomReturnUrl, setClassroomReturnUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const captured = captureClassroomReturnFromUrl();
+    setClassroomReturnUrl(captured || getSavedClassroomReturn());
+  }, []);
 
   const [view, setView] = useState<LoginView>("checking");
   const [email, setEmail] = useState("");
@@ -143,7 +151,7 @@ export default function Login() {
     setView("email-login");
   }
 
-  const handleTrustedContinue = () => setLocation(postLoginPath());
+  const handleTrustedContinue = () => navigateAfterAuth(setLocation);
 
   const handleActiveSessionContinue = async () => {
     setIsLoading(true);
@@ -154,7 +162,7 @@ export default function Login() {
       }
     } catch {}
     setIsLoading(false);
-    setLocation(postLoginPath());
+    navigateAfterAuth(setLocation);
   };
 
   const handleSwitchAccount = async () => {
@@ -210,7 +218,7 @@ export default function Login() {
         toast({ title: "Welcome Back!", description: "Redirecting to your dashboard..." });
         // Redirect immediately — save device in background (non-blocking)
         saveDeviceInBackground(data.session.access_token);
-        setLocation(postLoginPath());
+        navigateAfterAuth(setLocation);
       }
     } catch {
       toast({ title: "Error", description: "Something went wrong. Please try again.", variant: "destructive" });
@@ -260,7 +268,7 @@ export default function Login() {
         await supabase.auth.setSession({ access_token: data.accessToken, refresh_token: data.refreshToken });
         toast({ title: `Welcome back${lookupResult.firstName ? ", " + lookupResult.firstName : ""}!` });
         saveDeviceInBackground(data.accessToken);
-        setLocation(postLoginPath());
+        navigateAfterAuth(setLocation);
       }
     } catch {
       toast({ title: "Error", description: "Something went wrong. Please try again.", variant: "destructive" });
@@ -337,6 +345,18 @@ export default function Login() {
               )}
             </CardHeader>
             <CardContent className="space-y-4">
+              {classroomReturnUrl && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="w-full"
+                  onClick={() => { window.location.assign(classroomReturnUrl.startsWith("http") ? classroomReturnUrl : DEFAULT_CLASSROOM_LOGIN); }}
+                  data-testid="button-return-classroom"
+                >
+                  Return to LENORY Classroom
+                </Button>
+              )}
+
               <div className="bg-muted/50 rounded-md px-4 py-3 text-sm text-muted-foreground text-center">
                 This device is trusted. Your account is ready.
               </div>

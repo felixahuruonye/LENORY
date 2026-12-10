@@ -22,11 +22,23 @@ const allowedCorsOrigins = new Set(
   [...DEFAULT_CORS_ORIGINS, ...envCorsOrigins].map((o) => o.replace(/\/+$/, ""))
 );
 
+function isAllowedCorsOrigin(origin: string): boolean {
+  const normalized = origin.replace(/\/+$/, "");
+  if (allowedCorsOrigins.has(normalized)) return true;
+  // Vercel preview deployments: https://<project>-<hash>-<team>.vercel.app
+  try {
+    const u = new URL(normalized);
+    if (u.protocol === "https:" && u.hostname.endsWith(".vercel.app")) return true;
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
   if (origin) {
-    const normalized = origin.replace(/\/+$/, "");
-    if (allowedCorsOrigins.has(normalized)) {
+    if (isAllowedCorsOrigin(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
