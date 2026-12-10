@@ -107,8 +107,18 @@ app.use((req, res, next) => {
 });
 
 (async () => {
-  await runMigrations();
+  console.log("Boot: running migrations check...");
+  try {
+    await Promise.race([
+      runMigrations(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("runMigrations timeout")), 12_000)),
+    ]);
+  } catch (e: any) {
+    console.warn("Boot: migrations skipped/failed:", e?.message || e);
+  }
+  console.log("Boot: registering routes...");
   const server = await registerRoutes(app);
+  console.log("Boot: routes registered");
 
   const { logAdminError } = await import("./adminTools");
 
@@ -179,19 +189,30 @@ app.use((req, res, next) => {
   // Always use static build files if they exist (avoids HMR issues)
   const distPath = path.resolve(import.meta.dirname, "public");
   const hasStaticBuild = fs.existsSync(path.join(distPath, "index.html"));
-  
+
   if (hasStaticBuild) {
-    console.log("✅ Serving static build files");
+    console.log("✅ Serving static build files from", distPath);
     serveStatic(app);
+  } else if (process.env.NODE_ENV === "production") {
+    // Never block boot on Vite in production — Render needs a bound PORT quickly.
+    console.warn("⚠️ Static build not found at", distPath, "— API-only mode");
+    app.get("*", (_req, res) => {
+      res.status(503).json({
+        message: "Frontend static build missing. API is up.",
+        health: "/api/health",
+      });
+    });
   } else {
     console.log("⚠️ Static build not found, using Vite dev server");
     await setupVite(app, server);
   }
 
-  // Serve on port 3000 (0.0.0.0) for AI Studio runtime compatibility.
-  const port = 3000;
+  // Render injects PORT (e.g. 10000). Hardcoding 3000 causes deploy port-scan timeout.
+  const port = Number(process.env.PORT) || 3000;
+  console.log(`Starting HTTP server on 0.0.0.0:${port} (PORT env=${process.env.PORT || "unset"})`);
   server.listen(port, "0.0.0.0", () => {
     log(`serving on port ${port}`);
+    console.log(`✅ LENORY backend listening on 0.0.0.0:${port}`);
     try {
       startSessionCleanupInterval();
       log("actions session cleanup interval started");
