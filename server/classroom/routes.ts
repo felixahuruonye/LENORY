@@ -1,6 +1,6 @@
 import type { Express, Response } from "express";
 import { nanoid } from "nanoid";
-import { supabaseAuth, type AuthenticatedRequest } from "../supabaseAuth";
+import { supabaseAuth, optionalSupabaseAuth, type AuthenticatedRequest } from "../supabaseAuth";
 import { ADMIN_EMAIL as REAL_ADMIN_EMAIL } from "../adminTools";
 import { getOrCreateCredits, deductCredits } from "../creditsStore";
 import { storage } from "../storage";
@@ -9,8 +9,17 @@ import { sanitizeCapabilities } from "../assistant/capabilities";
 import { getLaneProfile } from "../assistant/lanes";
 import { getLaneStatuses } from "../aiRouter";
 import { laneUnavailableMessage } from "../laneContext";
-import { getSessionWithMembership, requireClassroomMember } from "./authz";
+import { getSessionWithMembership, requireClassroomMember, requireClassroomLecturer } from "./authz";
 import { createClassroomSessionMediaToken, liveKitConfigured } from "./livekit";
+import {
+  createPairingCode,
+  exchangePairingCode,
+  getBridgeStatus,
+  updateBridgeStatus,
+  disconnectBridge,
+  verifyBridgeToken,
+} from "./bridge";
+import { executeClassroomCode } from "./codeExecute";
 import {
   acceptInvitation,
   archiveClassroom,
@@ -56,6 +65,24 @@ function handleClassroomError(res: Response, err: any, fallbackMessage: string) 
   });
 }
 
+
+/** Allow desktop Bridge CLI token as alternative to user JWT for session write routes. */
+async function resolveSessionActor(
+  req: AuthenticatedRequest,
+  sessionId: string
+): Promise<{ userId: string; viaBridge: boolean }> {
+  if (req.userId) return { userId: req.userId, viaBridge: false };
+  const header = String(req.headers.authorization || "");
+  const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const bridgeHeader = String(req.headers["x-bridge-token"] || "").trim();
+  const token = bridgeHeader || bearer;
+  const verified = verifyBridgeToken(token, sessionId);
+  if (verified) return { userId: verified.userId, viaBridge: true };
+  const err: any = new Error("Unauthorized");
+  err.status = 401;
+  throw err;
+}
+
 export function registerClassroomRoutes(app: Express): void {
   // ─── Collection & User-Scoped Endpoints (registered BEFORE /:id) ─────────────
 
@@ -94,6 +121,28 @@ export function registerClassroomRoutes(app: Express): void {
 
 
   // ─── Public discovery, preview (BEFORE /:id) ────────────────────────────────
+  app.post("/api/classroom/code/execute", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      // Optional: if sessionId provided, require membership
+      const sessionId = req.body?.sessionId;
+      if (sessionId && typeof sessionId === "string") {
+        await getSessionWithMembership(sessionId, req.userId!);
+      }
+      const result = await executeClassroomCode({
+        mode: req.body?.mode,
+        command: req.body?.command,
+        language: req.body?.language,
+        code: req.body?.code,
+        fileName: req.body?.fileName,
+        files: req.body?.files,
+        stdin: req.body?.stdin,
+      });
+      res.json(result);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to execute code");
+    }
+  });
+
   app.get("/api/classroom/public", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const rows = await listPublicClassrooms(req.userId!);
@@ -365,8 +414,10 @@ export function registerClassroomRoutes(app: Express): void {
     }
   });
 
-  app.post("/api/classroom/sessions/:sessionId/code", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post("/api/classroom/sessions/:sessionId/code", optionalSupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      const actor = await resolveSessionActor(req, req.params.sessionId);
+      const userId = actor.userId;
       const { path, name, language, content, isPublished } = req.body || {};
       if (typeof path !== "string" || !path.trim()) {
         return res.status(400).json({ error: "File path is required" });
@@ -377,7 +428,7 @@ export function registerClassroomRoutes(app: Express): void {
       if (typeof content !== "string") {
         return res.status(400).json({ error: "File content must be a string" });
       }
-      const saved = await upsertSessionCodeFile(req.params.sessionId, req.userId!, req.userEmail, {
+      const saved = await upsertSessionCodeFile(req.params.sessionId, userId, req.userEmail, {
         path,
         name,
         language,
@@ -390,13 +441,15 @@ export function registerClassroomRoutes(app: Express): void {
     }
   });
 
-  app.post("/api/classroom/sessions/:sessionId/sync", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post("/api/classroom/sessions/:sessionId/sync", optionalSupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      const actor = await resolveSessionActor(req, req.params.sessionId);
+      const userId = actor.userId;
       const currentFile = req.body?.currentFile ?? req.body?.path ?? null;
       if (currentFile !== null && typeof currentFile !== "string") {
         return res.status(400).json({ error: "currentFile must be a string or null" });
       }
-      const updated = await syncSessionCurrentFile(req.params.sessionId, req.userId!, currentFile);
+      const updated = await syncSessionCurrentFile(req.params.sessionId, userId, currentFile);
       res.json(updated);
     } catch (err) {
       handleClassroomError(res, err, "Failed to sync active file");
@@ -434,9 +487,75 @@ export function registerClassroomRoutes(app: Express): void {
   app.get("/api/classroom/sessions/:sessionId/bridge", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       await getSessionWithMembership(req.params.sessionId, req.userId!);
-      res.json({ connected: false });
+      res.json(getBridgeStatus(req.params.sessionId));
     } catch (err) {
       handleClassroomError(res, err, "Failed to check bridge status");
+    }
+  });
+
+  app.post("/api/classroom/sessions/:sessionId/bridge", optionalSupabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const actor = await resolveSessionActor(req, req.params.sessionId);
+      // Validate membership for user JWT; bridge token already scoped to session
+      if (!actor.viaBridge) {
+        await getSessionWithMembership(req.params.sessionId, actor.userId);
+      }
+      const body = req.body || {};
+      const status = updateBridgeStatus(
+        req.params.sessionId,
+        {
+          connected: body.connected,
+          ideName: body.ideName,
+          mode: body.mode,
+          activeFile: body.activeFile,
+          syncedCount: body.syncedCount,
+        },
+        actor.userId
+      );
+      res.json(status);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to update bridge status");
+    }
+  });
+
+  app.post("/api/classroom/sessions/:sessionId/bridge/pair", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { session, membership } = await getSessionWithMembership(req.params.sessionId, req.userId!);
+      if (membership.role !== "owner" && membership.role !== "co-lecturer") {
+        return res.status(403).json({ error: "Only lecturers can create a Bridge pairing code" });
+      }
+      // Ensure still lecturer of this classroom
+      await requireClassroomLecturer(session.classroom_id, req.userId!);
+      const paired = createPairingCode(req.params.sessionId, req.userId!);
+      res.status(201).json(paired);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to create bridge pairing code");
+    }
+  });
+
+  // Exchange pairing code — no user Bearer required; code is the credential
+  app.post("/api/classroom/sessions/:sessionId/bridge/exchange", async (req: any, res: Response) => {
+    try {
+      const code = req.body?.code;
+      if (!code || typeof code !== "string") {
+        return res.status(400).json({ error: "code is required" });
+      }
+      const result = exchangePairingCode(req.params.sessionId, code);
+      res.json(result);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to exchange bridge pairing code");
+    }
+  });
+
+  app.post("/api/classroom/sessions/:sessionId/bridge/disconnect", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { membership } = await getSessionWithMembership(req.params.sessionId, req.userId!);
+      if (membership.role !== "owner" && membership.role !== "co-lecturer") {
+        return res.status(403).json({ error: "Only lecturers can disconnect Bridge" });
+      }
+      res.json(disconnectBridge(req.params.sessionId));
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to disconnect bridge");
     }
   });
 
