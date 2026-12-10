@@ -89,6 +89,7 @@ export interface AttendanceRecord {
   joinedAt: string;
   leftAt: string | null;
   durationMinutes: number | null;
+  durationSeconds?: number | null;
 }
 
 export interface CodeFile {

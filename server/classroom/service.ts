@@ -1147,6 +1147,103 @@ export async function joinSessionAttendance(
   };
 }
 
+export async function leaveSessionAttendance(
+  sessionId: string,
+  userId: string,
+  userEmail?: string
+): Promise<AttendanceRecord> {
+  if (!isValidUuid(sessionId)) {
+    const err: any = new Error("Invalid session id");
+    err.status = 400;
+    throw err;
+  }
+  const db = requireDb();
+  const { data: session, error } = await db
+    .from("classroom_sessions")
+    .select("*")
+    .eq("id", sessionId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!session) {
+    const err: any = new Error("Session not found");
+    err.status = 404;
+    throw err;
+  }
+
+  const membership = await requireClassroomMember(session.classroom_id, userId);
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  const { data: existing, error: findErr } = await db
+    .from("classroom_attendance")
+    .select("*")
+    .eq("session_id", sessionId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (findErr) throw new Error(findErr.message);
+
+  let record = existing;
+  if (!record) {
+    // No open attendance row — create a closed zero-duration record for consistency
+    const { data: created, error: cErr } = await db
+      .from("classroom_attendance")
+      .insert({
+        session_id: sessionId,
+        user_id: userId,
+        joined_at: nowIso,
+        left_at: nowIso,
+        duration_minutes: 0,
+      })
+      .select()
+      .single();
+    if (cErr || !created) throw new Error(cErr?.message || "Failed to record leave");
+    record = created;
+  } else if (!record.left_at) {
+    const joinedMs = Date.parse(record.joined_at);
+    const durationSeconds = Number.isFinite(joinedMs)
+      ? Math.max(0, Math.floor((now.getTime() - joinedMs) / 1000))
+      : 0;
+    // Schema stores duration_minutes; also keep second-level accuracy via ceil minutes
+    // but compute from seconds as required by product.
+    const durationMinutes = Math.max(0, Math.ceil(durationSeconds / 60));
+    const { data: updated, error: uErr } = await db
+      .from("classroom_attendance")
+      .update({
+        left_at: nowIso,
+        duration_minutes: durationMinutes,
+      })
+      .eq("id", record.id)
+      .select()
+      .single();
+    if (uErr || !updated) throw new Error(uErr?.message || "Failed to update leave");
+    record = updated;
+    // Attach exact seconds for API consumers (not a DB column)
+    (record as any)._duration_seconds = durationSeconds;
+  } else {
+    (record as any)._duration_seconds = Number.isFinite(Date.parse(record.joined_at)) && record.left_at
+      ? Math.max(0, Math.floor((Date.parse(record.left_at) - Date.parse(record.joined_at)) / 1000))
+      : 0;
+  }
+
+  const profile = await getSingleUserProfile(userId, userEmail);
+  return {
+    id: record.id,
+    sessionId: record.session_id,
+    userId: record.user_id,
+    userName: profile.name,
+    email: profile.email,
+    role: membership.role,
+    joinedAt: record.joined_at,
+    leftAt: record.left_at ?? null,
+    durationMinutes: record.duration_minutes ?? null,
+    durationSeconds: (record as any)._duration_seconds ?? (
+      record.duration_minutes != null ? record.duration_minutes * 60 : null
+    ),
+  } as AttendanceRecord;
+}
+
 export async function listSessionAttendance(sessionId: string, userId: string): Promise<AttendanceRecord[]> {
   if (!isValidUuid(sessionId)) {
     const err: any = new Error("Invalid session id");

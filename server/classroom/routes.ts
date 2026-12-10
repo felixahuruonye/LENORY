@@ -10,6 +10,7 @@ import { getLaneProfile } from "../assistant/lanes";
 import { getLaneStatuses } from "../aiRouter";
 import { laneUnavailableMessage } from "../laneContext";
 import { getSessionWithMembership, requireClassroomMember } from "./authz";
+import { createClassroomSessionMediaToken, liveKitConfigured } from "./livekit";
 import {
   acceptInvitation,
   archiveClassroom,
@@ -22,6 +23,7 @@ import {
   getMembershipSummary,
   getSessionDetails,
   joinSessionAttendance,
+  leaveSessionAttendance,
   listClassroomFiles,
   listClassroomInvitations,
   listClassroomMembers,
@@ -299,6 +301,51 @@ export function registerClassroomRoutes(app: Express): void {
       handleClassroomError(res, err, "Failed to join session");
     }
   });
+
+  app.post("/api/classroom/sessions/:sessionId/leave", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const attendance = await leaveSessionAttendance(req.params.sessionId, req.userId!, req.userEmail);
+      res.json(attendance);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to leave session");
+    }
+  });
+
+  app.post("/api/classroom/sessions/:sessionId/media-token", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      if (!liveKitConfigured()) {
+        return res.status(503).json({ message: "LiveKit credentials are not configured on the backend." });
+      }
+      const sessionId = req.params.sessionId;
+      const { session, membership } = await getSessionWithMembership(sessionId, req.userId!);
+      // getSessionWithMembership already requires active membership; double-check not removed via role presence
+      if (!membership || !membership.role) {
+        return res.status(403).json({ error: "You are not an active member of this classroom" });
+      }
+      const canPublish = membership.role === "owner" || membership.role === "co-lecturer";
+      // Prefer storage profile for display name
+      let displayName = req.userEmail || req.userId!;
+      try {
+        const user = await storage.getUser(req.userId!);
+        const first = (user as any)?.firstName || "";
+        const last = (user as any)?.lastName || "";
+        const combined = `${first} ${last}`.trim();
+        if (combined) displayName = combined;
+        else if ((user as any)?.email) displayName = (user as any).email;
+      } catch { /* ignore */ }
+
+      const result = await createClassroomSessionMediaToken({
+        sessionId,
+        identity: req.userId!,
+        displayName,
+        canPublish,
+      });
+      res.json(result);
+    } catch (err) {
+      handleClassroomError(res, err, "Failed to create media token");
+    }
+  });
+
 
   app.get("/api/classroom/sessions/:sessionId/attendance", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
