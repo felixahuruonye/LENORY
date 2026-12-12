@@ -324,9 +324,11 @@ export function useSubscription() {
     queryKey: ['supabase', 'subscription', user?.id],
     queryFn: async () => {
       if (!user?.id) return null;
-      const { data, error } = await subscriptionsDb.getByUser(user.id);
-      if (error && error.code !== 'PGRST116') throw error;
-      return data || null;
+      return getOrFetchOfflineData(user.id, "subscription", async () => {
+        const { data, error } = await subscriptionsDb.getByUser(user.id);
+        if (error && error.code !== 'PGRST116') throw error;
+        return data || null;
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -360,32 +362,34 @@ export function useDashboardStats() {
     queryFn: async () => {
       if (!user?.id) return null;
       
-      const [
-        chatSessions,
-        studyPlans,
-        examResults,
-        websites,
-        images,
-        lessons,
-      ] = await Promise.all([
-        chatSessionsDb.getAll(user.id),
-        studyPlansDb.getAll(user.id),
-        examResultsDb.getAll(user.id),
-        generatedWebsitesDb.getAll(user.id),
-        generatedImagesDb.getAll(user.id),
-        generatedLessonsDb.getAll(user.id),
-      ]);
+      return getOrFetchOfflineData(user.id, "dashboard-stats", async () => {
+        const [
+          chatSessions,
+          studyPlans,
+          examResults,
+          websites,
+          images,
+          lessons,
+        ] = await Promise.all([
+          chatSessionsDb.getAll(user.id),
+          studyPlansDb.getAll(user.id),
+          examResultsDb.getAll(user.id),
+          generatedWebsitesDb.getAll(user.id),
+          generatedImagesDb.getAll(user.id),
+          generatedLessonsDb.getAll(user.id),
+        ]);
 
-      return {
-        chatSessionsCount: chatSessions.data?.length || 0,
-        studyPlansCount: studyPlans.data?.length || 0,
-        examResultsCount: examResults.data?.length || 0,
-        websitesCount: websites.data?.length || 0,
-        imagesCount: images.data?.length || 0,
-        lessonsCount: lessons.data?.length || 0,
-        recentChats: (chatSessions.data || []).slice(0, 5),
-        recentExams: (examResults.data || []).slice(0, 5),
-      };
+        return {
+          chatSessionsCount: chatSessions.data?.length || 0,
+          studyPlansCount: studyPlans.data?.length || 0,
+          examResultsCount: examResults.data?.length || 0,
+          websitesCount: websites.data?.length || 0,
+          imagesCount: images.data?.length || 0,
+          lessonsCount: lessons.data?.length || 0,
+          recentChats: (chatSessions.data || []).slice(0, 5),
+          recentExams: (examResults.data || []).slice(0, 5),
+        };
+      });
     },
     enabled: !!user?.id,
     staleTime: 30000,
