@@ -52,6 +52,40 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+
+  // Cache only public Supabase Storage media that the signed-in user has
+  // already viewed. Never cache signed/private object URLs or API responses.
+  const isPublicSupabaseMedia =
+    request.destination === 'image' &&
+    url.hostname.endsWith('.supabase.co') &&
+    url.pathname.includes('/storage/v1/object/public/');
+
+  if (isPublicSupabaseMedia) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      if (cached) {
+        // Refresh in the background when possible while returning the saved image.
+        fetch(request).then((response) => {
+          if (response.ok || response.type === 'opaque') {
+            return cache.put(request, response.clone());
+          }
+        }).catch(() => {});
+        return cached;
+      }
+      try {
+        const response = await fetch(request);
+        if (response.ok || response.type === 'opaque') {
+          await cache.put(request, response.clone()).catch(() => {});
+        }
+        return response;
+      } catch {
+        return new Response('', { status: 503, statusText: 'Image unavailable offline' });
+      }
+    })());
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   // Never store API responses, which may contain private or account-specific data.
