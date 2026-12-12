@@ -26,6 +26,22 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 
+function queueOfflineProjectOperation(userId: string, operation: Record<string, any>) {
+  const key = `lenory:pending-project-ops:${userId}`;
+  try {
+    const queue = JSON.parse(localStorage.getItem(key) || "[]");
+    const safeQueue = Array.isArray(queue) ? queue : [];
+    safeQueue.push({ id: `op-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, ...operation });
+    localStorage.setItem(key, JSON.stringify(safeQueue));
+  } catch (error) {
+    throw new Error("This device could not save the offline change. Check available browser storage and try again.");
+  }
+}
+
+function localRecordId(prefix: string) {
+  return `local-${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export default function ProjectWorkspace() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
@@ -50,11 +66,14 @@ export default function ProjectWorkspace() {
     try {
       const response = await apiRequest("GET", "/api/projects");
       const data = await response.json();
-      setProjects(data);
-      try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
-      if (data.length > 0) {
-        setSelectedProject(data[0]);
-        loadProjectTasks(data[0].id);
+      const cached = JSON.parse(localStorage.getItem(cacheKey) || "[]");
+      const pendingLocal = (Array.isArray(cached) ? cached : []).filter((project: any) => project?.isPendingSync);
+      const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
+      setProjects(merged);
+      try { localStorage.setItem(cacheKey, JSON.stringify(merged)); } catch {}
+      if (merged.length > 0) {
+        setSelectedProject(merged[0]);
+        void loadProjectTasks(merged[0].id);
       }
     } catch (error) {
       console.error("Load projects error:", error);
@@ -74,8 +93,11 @@ export default function ProjectWorkspace() {
     try {
       const response = await apiRequest("GET", `/api/projects/${projectId}/tasks`);
       const data = await response.json();
-      setTasks(data);
-      try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
+      const cached = JSON.parse(localStorage.getItem(cacheKey) || "[]");
+      const pendingLocal = (Array.isArray(cached) ? cached : []).filter((task: any) => task?.isPendingSync);
+      const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
+      setTasks(merged);
+      try { localStorage.setItem(cacheKey, JSON.stringify(merged)); } catch {}
     } catch (error) {
       console.error("Load tasks error:", error);
       try { const cached = JSON.parse(localStorage.getItem(cacheKey) || "[]"); setTasks(Array.isArray(cached) ? cached : []); } catch { setTasks([]); }
@@ -83,9 +105,25 @@ export default function ProjectWorkspace() {
   };
 
   const handleCreateProject = async () => {
-    if (!isOnline) { toast({ title: "Connect to create a project", description: "Offline project editing is not supported yet." }); return; }
     if (!newProjectName.trim()) {
       toast({ title: "Error", description: "Project name cannot be empty", variant: "destructive" });
+      return;
+    }
+    if (!isOnline) {
+      const localId = localRecordId("project");
+      const newProject = { id: localId, name: newProjectName.trim(), description: "", createdAt: new Date().toISOString(), isPendingSync: true };
+      try {
+        queueOfflineProjectOperation(user!.id, { type: "create-project", localProjectId: localId, name: newProject.name, description: "" });
+        const updatedProjects = [...projects, newProject];
+        setProjects(updatedProjects);
+        localStorage.setItem(`lenory:projects:${user!.id}`, JSON.stringify(updatedProjects));
+        setSelectedProject(newProject);
+        setTasks([]);
+        setNewProjectName("");
+        toast({ title: "Project saved on this device", description: "It will sync automatically when your connection returns." });
+      } catch (error: any) {
+        toast({ title: "Could not save offline project", description: error?.message || "Browser storage is unavailable.", variant: "destructive" });
+      }
       return;
     }
     try {
@@ -128,13 +166,27 @@ export default function ProjectWorkspace() {
   };
 
   const handleCreateTask = async () => {
-    if (!isOnline) { toast({ title: "Connect to add tasks", description: "Offline project editing is not supported yet." }); return; }
     if (!selectedProject) {
       toast({ title: "Error", description: "Please select a project first", variant: "destructive" });
       return;
     }
     if (!newTaskTitle.trim()) {
       toast({ title: "Error", description: "Task title cannot be empty", variant: "destructive" });
+      return;
+    }
+    if (!isOnline || selectedProject.isPendingSync || String(selectedProject.id).startsWith("local-")) {
+      const localTaskId = localRecordId("task");
+      const newTask = { id: localTaskId, title: newTaskTitle.trim(), status: "pending", isPendingSync: true };
+      try {
+        queueOfflineProjectOperation(user!.id, { type: "create-task", projectId: selectedProject.id, localTaskId, title: newTask.title, status: "pending" });
+        const updatedTasks = [...tasks, newTask];
+        setTasks(updatedTasks);
+        localStorage.setItem(`lenory:project-tasks:${user!.id}:${selectedProject.id}`, JSON.stringify(updatedTasks));
+        setNewTaskTitle("");
+        toast({ title: "Task saved on this device", description: "It will sync automatically when the project is online." });
+      } catch (error: any) {
+        toast({ title: "Could not save task offline", description: error?.message || "Browser storage is unavailable.", variant: "destructive" });
+      }
       return;
     }
     try {
