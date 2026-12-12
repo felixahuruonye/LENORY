@@ -47,6 +47,16 @@ async function writeCache(userId: string, state: unknown): Promise<void> {
 }
 
 export async function initializeOfflineQueryCache(queryClient: QueryClient) {
+  // Ask the browser to protect this origin's offline database from routine
+  // storage eviction. Browsers may decline; caching continues either way.
+  try {
+    if (navigator.storage?.persist) {
+      const granted = await navigator.storage.persist();
+      console.info("LENORY persistent offline storage:", granted ? "granted" : "not granted");
+    }
+  } catch (error) {
+    console.warn("LENORY could not request persistent storage:", error);
+  }
   let activeUserId: string | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let switchingUser = false;
