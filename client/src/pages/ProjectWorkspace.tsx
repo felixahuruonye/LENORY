@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +29,7 @@ import {
 export default function ProjectWorkspace() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const [projects, setProjects] = useState<any[]>([]);
   const [selectedProject, setSelectedProject] = useState<any>(null);
   const [tasks, setTasks] = useState<any[]>([]);
@@ -196,7 +198,7 @@ export default function ProjectWorkspace() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">\n        {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: showing the last projects and tasks saved on this device. Creating, editing and deleting require an internet connection.</div>}
         {/* Create New Project Section */}
         <Card className="mb-8 hover-elevate">
           <CardHeader>
@@ -255,7 +257,7 @@ export default function ProjectWorkspace() {
                         e.stopPropagation();
                         handleDeleteProject(project.id);
                       }}
-                      data-testid={`button-delete-project-${project.id}`}
+                      disabled={!isOnline}\n                      data-testid={`button-delete-project-${project.id}`}
                       className="h-8 w-8 p-0"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -358,7 +360,7 @@ export default function ProjectWorkspace() {
                         size="sm"
                         variant="ghost"
                         onClick={() => handleDeleteTask(task.id)}
-                        data-testid={`button-delete-task-${task.id}`}
+                        disabled={!isOnline}\n                        data-testid={`button-delete-task-${task.id}`}
                         className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                       >
                         <Trash2 className="h-4 w-4" />
