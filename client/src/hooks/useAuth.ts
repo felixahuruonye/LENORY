@@ -11,6 +11,7 @@ import {
   getUser
 } from '@/lib/supabase';
 import type { User } from "@shared/schema";
+import { clearOfflineDataForUser } from '@/lib/offlineDataCache';
 
 // Build a User object directly from Supabase Auth session data (no DB call needed)
 const ADMIN_EMAIL = "felixahuruonye@gmail.com";
@@ -68,12 +69,14 @@ export function useAuth() {
 
   useEffect(() => {
     let isMounted = true;
+    let activeUserId: string | null = null;
 
     const initAuth = async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!isMounted) return;
         if (session?.user) {
+          activeUserId = session.user.id;
           // Paint instantly from auth metadata so the UI isn't blank...
           setUser(userFromAuth(session.user));
           // ...but the tier/plan shown is not trustworthy until this resolves.
@@ -104,6 +107,11 @@ export function useAuth() {
       if (!isMounted) return;
 
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
+        if (activeUserId && activeUserId !== session.user.id) {
+          void clearOfflineDataForUser(activeUserId).catch((err) => console.warn('Could not clear previous account offline cache:', err));
+          queryClient.clear();
+        }
+        activeUserId = session.user.id;
         setUser(userFromAuth(session.user));
         const serverProfile = await fetchServerProfile(session.user.id, session.access_token);
         if (isMounted) {
@@ -113,6 +121,8 @@ export function useAuth() {
           setIsLoading(false);
         }
       } else if (event === 'SIGNED_OUT') {
+        if (activeUserId) void clearOfflineDataForUser(activeUserId).catch((err) => console.warn('Could not clear signed-out account offline cache:', err));
+        activeUserId = null;
         setUser(null);
         setIsLoading(false);
         queryClient.clear();
