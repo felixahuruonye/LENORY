@@ -17,7 +17,6 @@ import remarkGfm from "remark-gfm";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAuthHeaders } from "@/lib/queryClient";
 import { getOrFetchOfflineData } from "@/lib/offlineDataCache";
-import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 
 const FOLDER_STORAGE_LIMIT = 100 * 1024 * 1024;
 const TOPIC_STORAGE_LIMIT = 50 * 1024 * 1024;
@@ -202,7 +201,6 @@ async function idbPut(record: { id: string; blobs: Blob[]; meta: any }) {
 export default function LiveSession() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
-  const isOnline = useOnlineStatus();
   const queryClient = useQueryClient();
   const [, setLocation] = useLocation();
 
