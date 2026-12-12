@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { getOrFetchOfflineData } from "@/lib/offlineDataCache";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +30,7 @@ import {
 export default function ProjectWorkspace() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const [projects, setProjects] = useState<any[]>([]);
   const [selectedProject, setSelectedProject] = useState<any>(null);
   const [tasks, setTasks] = useState<any[]>([]);
@@ -44,8 +47,10 @@ export default function ProjectWorkspace() {
 
   const loadProjects = async () => {
     try {
-      const response = await apiRequest("GET", "/api/projects");
-      const data = await response.json();
+      const data = await getOrFetchOfflineData(user!.id, "workspace-projects", async () => {
+        const response = await apiRequest("GET", "/api/projects");
+        return response.json();
+      });
       setProjects(data);
       if (data.length > 0) {
         setSelectedProject(data[0]);
@@ -61,8 +66,10 @@ export default function ProjectWorkspace() {
 
   const loadProjectTasks = async (projectId: string) => {
     try {
-      const response = await apiRequest("GET", `/api/projects/${projectId}/tasks`);
-      const data = await response.json();
+      const data = await getOrFetchOfflineData(user!.id, `workspace-tasks:${projectId}`, async () => {
+        const response = await apiRequest("GET", `/api/projects/${projectId}/tasks`);
+        return response.json();
+      });
       setTasks(data);
     } catch (error) {
       console.error("Load tasks error:", error);
@@ -196,7 +203,7 @@ export default function ProjectWorkspace() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">\n        {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: previously loaded projects and tasks are available to view. Creating, changing or deleting them requires an internet connection.</div>}
         {/* Create New Project Section */}
         <Card className="mb-8 hover-elevate">
           <CardHeader>
@@ -213,6 +220,7 @@ export default function ProjectWorkspace() {
               className="flex-1"
             />
             <Button 
+              disabled={!isOnline}
               onClick={handleCreateProject}
               data-testid="button-create-project"
               className="min-w-32"
@@ -326,7 +334,7 @@ export default function ProjectWorkspace() {
                       data-testid={`task-item-${task.id}`}
                     >
                       <button
-                        onClick={() => handleToggleTask(task.id, task.status)}
+                        disabled={!isOnline}\n                      onClick={() => handleToggleTask(task.id, task.status)}
                         className="flex-shrink-0 hover-elevate"
                         data-testid={`button-toggle-task-${task.id}`}
                       >
@@ -357,7 +365,7 @@ export default function ProjectWorkspace() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => handleDeleteTask(task.id)}
+                        disabled={!isOnline}\n                      onClick={() => handleDeleteTask(task.id)}
                         data-testid={`button-delete-task-${task.id}`}
                         className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                       >
