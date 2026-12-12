@@ -47,12 +47,16 @@ async function writeCache(userId: string, state: unknown): Promise<void> {
 }
 
 export async function initializeOfflineQueryCache(queryClient: QueryClient) {
-  // Ask the browser to protect this origin's offline database from routine
-  // storage eviction. Browsers may decline; caching continues either way.
+  // Ask for persistent storage without blocking auth/cache restoration or app startup.
+  // Browsers may decline; IndexedDB caching continues either way.
   try {
-    if (navigator.storage?.persist) {
-      const granted = await navigator.storage.persist();
-      console.info("LENORY persistent offline storage:", granted ? "granted" : "not granted");
+    const persistRequest = navigator.storage?.persist?.();
+    if (persistRequest) {
+      void persistRequest.then((granted) => {
+        console.info("LENORY persistent offline storage:", granted ? "granted" : "not granted");
+      }).catch((error) => {
+        console.warn("LENORY could not request persistent storage:", error);
+      });
     }
   } catch (error) {
     console.warn("LENORY could not request persistent storage:", error);
@@ -60,6 +64,7 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
   let activeUserId: string | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let switchingUser = false;
+  let activationVersion = 0;
   let writeQueue = Promise.resolve();
 
   const saveNow = () => {
@@ -97,19 +102,29 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
 
   const activateUser = async (userId: string | null) => {
     if (userId === activeUserId) return;
+    const activation = ++activationVersion;
+    const previousUserId = activeUserId;
     switchingUser = true;
     if (saveTimer) clearTimeout(saveTimer);
     await writeQueue;
+    if (activation !== activationVersion) return;
+
     activeUserId = userId;
-    queryClient.clear();
+    // Clear only when switching away from a known account or signing out.
+    // On the first (possibly late) session restore, keep any fresh queries that
+    // the app has already loaded; TanStack hydrate will not replace newer data.
+    if (previousUserId && previousUserId !== userId) queryClient.clear();
+
     if (userId) {
       try {
         const cached = await readCache(userId);
+        if (activation !== activationVersion) return;
         if (cached?.state) hydrate(queryClient, cached.state as Parameters<typeof hydrate>[1]);
       } catch (error) {
         console.warn("LENORY offline cache could not be restored:", error);
       }
     }
+    if (activation !== activationVersion) return;
     switchingUser = false;
     scheduleSave();
   };

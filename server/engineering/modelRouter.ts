@@ -58,7 +58,7 @@ export async function callModel(
   options: { temperature?: number; maxTokens?: number } = {},
   taskId?: string
 ): Promise<string> {
-  // Try Groq first (exclusive if key is set)
+  // Try Groq first; if it fails, continue to OpenRouter when configured.
   if (process.env.GROQ_API_KEY) {
     try {
       const result = await callGroqModel(role, messages, options, (model) => {
@@ -69,10 +69,10 @@ export async function callModel(
     } catch (groqErr: any) {
       console.error(`[ENGINEERING] Groq failed for ${role}:`, groqErr.message);
       if (taskId) {
-        emitError(taskId, `Groq error: ${groqErr.message}. Check GROQ_API_KEY is valid.`);
-        emitLog(taskId, `Groq failed for ${role}: ${groqErr.message}`, "error");
+        emitLog(taskId, `Groq failed for ${role}; trying OpenRouter fallback: ${groqErr.message}`, "info");
       }
-      throw new Error(`Groq failed for ${role}: ${groqErr.message}. GROQ_API_KEY may be invalid or models are unavailable.`);
+      console.warn(`[ENGINEERING] Falling back to OpenRouter for ${role} after Groq failure.`);
+
     }
   }
 

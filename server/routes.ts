@@ -5392,14 +5392,50 @@ Produce a structured markdown notebook that MAY include only sections that fit t
 
 Omit sections that do not apply. Prefer clarity over length.`;
 
-      const { chatWithGemini } = await import('./gemini');
-      const notes = await chatWithGemini([{ role: 'user', content: prompt }]);
+      let notes = "";
+      let formattingFallback = false;
+      try {
+        const { chatWithGemini } = await import('./gemini');
+        notes = await chatWithGemini([{ role: 'user', content: prompt }]);
+      } catch (primaryError: any) {
+        console.warn('[format-notes] Gemini formatter failed; trying provider fallback:', primaryError?.message || primaryError);
+        // Keep Gemini as the primary formatter, but don't make a temporary Gemini
+        // empty response take down the student's saved lecture transcript.
+        const { chatWithLane } = await import('./aiRouter');
+        const fallbackLanes = ["fast", "ultra", "vision"] as const;
+        for (const lane of fallbackLanes) {
+          try {
+            const fallback = await chatWithLane([{ role: "user", content: prompt }], [], lane, true);
+            notes = fallback.content;
+            formattingFallback = true;
+            console.warn(`[format-notes] Successfully formatted using ${fallback.modelUsed} fallback.`);
+            break;
+          } catch (fallbackError: any) {
+            console.warn(`[format-notes] ${lane} fallback failed:`, fallbackError?.message || fallbackError);
+          }
+        }
+      }
 
-      if (user?.email !== REAL_ADMIN_EMAIL) {
+      const aiFormatted = Boolean(notes && notes.trim());
+      if (!aiFormatted) {
+        // Preserve the complete source transcript rather than returning HTTP 500
+        // or charging credits for a formatting result that was not produced.
+        notes = `# ${topic || subject || "Lecture notes"}
+
+> AI formatting is temporarily unavailable. Your original lecture transcript has been preserved below. No AI-formatting credits were charged.
+
+## Original lecture transcript
+
+${String(transcript)}`;
+      } else if (user?.email !== REAL_ADMIN_EMAIL) {
         await deductCredits(userId, formatCost);
       }
 
-      res.json({ notes: notes || transcript });
+      res.json({
+        notes,
+        formattingStatus: aiFormatted ? "formatted" : "transcript_preserved",
+        formattingFallback,
+      });
     } catch (error) {
       console.error('Format notes error:', error);
       res.status(500).json({ error: 'Failed to format notes' });
