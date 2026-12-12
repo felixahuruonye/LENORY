@@ -66,7 +66,7 @@ function Router() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-4">
-          <img src="/favicon.png" alt="LENORY" className="h-14 w-14 rounded-2xl object-cover animate-pulse" />
+          <img src="/favicon.svg" alt="LENORY" className="h-14 w-14 object-contain animate-pulse" />
           <p className="text-muted-foreground">Loading...</p>
         </div>
       </div>
