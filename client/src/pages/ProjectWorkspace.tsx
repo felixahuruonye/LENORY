@@ -58,6 +58,11 @@ export default function ProjectWorkspace() {
     if (!authLoading && user) {
       loadProjects();
     }
+    const onOfflineSyncComplete = () => {
+      if (user?.id) void loadProjects();
+    };
+    window.addEventListener("lenory:offline-sync-complete", onOfflineSyncComplete);
+    return () => window.removeEventListener("lenory:offline-sync-complete", onOfflineSyncComplete);
   }, [authLoading, user]);
 
   const loadProjects = async () => {
