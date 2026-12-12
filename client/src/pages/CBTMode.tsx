@@ -500,7 +500,7 @@ export default function CBTModeEnhanced() {
   }
 
   // Exam interface
-  if (view === 'exam' && isExamActive && selectedSubjects.length > 0) {
+  if (view === 'exam' && selectedSubjects.length > 0) {
     const currentSubject = selectedSubjects[currentSubjectIndex];
     const questions = questionsBySubject[currentSubject] || [];
     const currentQuestion = questions[currentQuestionIndex];
@@ -508,6 +508,8 @@ export default function CBTModeEnhanced() {
 
     return (
       <div className="min-h-screen bg-slate-950 p-4 flex flex-col">
+        {!isOnline && <div role="status" className="mb-4 rounded-lg border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">Offline exam mode: this previously generated question set and your answers are saved on this device. New question generation and final grading require internet.</div>}
+        {!isExamActive && <Button onClick={() => setIsExamActive(true)} variant="outline" className="mb-4 self-start">Resume exam timer</Button>}
         {/* Header */}
         <div className="flex justify-between items-center mb-6 text-white">
           <div className="flex-1">
