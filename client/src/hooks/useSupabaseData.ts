@@ -39,7 +39,7 @@ export function useChatSessions() {
 export function useChatMessages(sessionId: string | null) {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ['supabase', 'chat-messages', sessionId],
+    queryKey: ['supabase', 'chat-messages', user?.id, sessionId],
     queryFn: async () => {
       if (!sessionId || !user?.id) return [];
       return getOrFetchOfflineData(user.id, `chat-messages:${sessionId}`, async () => {
