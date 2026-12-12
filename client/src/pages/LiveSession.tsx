@@ -16,6 +16,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAuthHeaders } from "@/lib/queryClient";
+import { getOrFetchOfflineData } from "@/lib/offlineDataCache";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 
 const FOLDER_STORAGE_LIMIT = 100 * 1024 * 1024;
 const TOPIC_STORAGE_LIMIT = 50 * 1024 * 1024;
@@ -200,6 +202,7 @@ async function idbPut(record: { id: string; blobs: Blob[]; meta: any }) {
 export default function LiveSession() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const queryClient = useQueryClient();
   const [, setLocation] = useLocation();
 
@@ -282,10 +285,13 @@ export default function LiveSession() {
   const { data: folders = [], isLoading: foldersLoading } = useQuery<Notebook[]>({
     queryKey: ["/api/kb/folders"],
     queryFn: async () => {
-      const res = await authFetch("/api/kb/folders");
-      if (!res.ok) throw new Error("Failed to load notebooks");
-      const data = await res.json();
-      return (data || []).map((f: any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+      if (!user?.id) return [];
+      return getOrFetchOfflineData(user.id, "knowledge-base-folders", async () => {
+        const res = await authFetch("/api/kb/folders");
+        if (!res.ok) throw new Error("Failed to load notebooks");
+        const data = await res.json();
+        return (data || []).map((f: any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+      });
     },
     enabled: !!user,
   });
@@ -293,12 +299,14 @@ export default function LiveSession() {
   const { data: topicFiles = [], isLoading: topicsLoading, refetch: refetchTopics } = useQuery<TopicFile[]>({
     queryKey: ["/api/kb/folders", selectedNotebook?.id, "files"],
     queryFn: async () => {
-      if (!selectedNotebook) return [];
-      const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}`);
-      if (!res.ok) throw new Error("Failed to load topics");
-      const data = await res.json();
-      const files = Array.isArray(data) ? data : (data.files || []);
-      return files.filter(isTopicFile);
+      if (!user?.id || !selectedNotebook) return [];
+      return getOrFetchOfflineData(user.id, `knowledge-base-topics:${selectedNotebook.id}`, async () => {
+        const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}`);
+        if (!res.ok) throw new Error("Failed to load topics");
+        const data = await res.json();
+        const files = Array.isArray(data) ? data : (data.files || []);
+        return files.filter(isTopicFile);
+      });
     },
     enabled: !!user && !!selectedNotebook,
   });
