@@ -387,6 +387,7 @@ export default function CBTModeEnhanced() {
     return (
       <div className="min-h-screen bg-gradient-to-br from-background to-secondary/5 p-8">
         <div className="max-w-2xl mx-auto">
+          {!isOnline && <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline: only question sets previously generated on this device can be loaded. New questions and grading require internet.</div>}
           <Button onClick={() => setView('dashboard')} variant="outline" className="mb-8">← Back</Button>
           
           <h1 className="text-4xl font-bold mb-2">Configure Exam</h1>
@@ -626,6 +627,7 @@ export default function CBTModeEnhanced() {
     return (
       <div className="min-h-screen bg-gradient-to-br from-background to-secondary/5 p-8">
         <div className="max-w-4xl mx-auto">
+          {!isOnline && <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline: showing the last saved analytics snapshot.</div>}
           <Button onClick={() => setView('dashboard')} variant="outline" className="mb-8">← Back</Button>
           <h1 className="text-4xl font-bold flex items-center gap-3 mb-8">
             <TrendingUp className="w-10 h-10" />
@@ -657,6 +659,7 @@ export default function CBTModeEnhanced() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-background to-secondary/5 p-8">
       <div className="max-w-5xl mx-auto">
+        {!isOnline && <div className="mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline CBT: saved history and analytics are available. You can start only question sets previously generated on this device; grading requires internet.</div>}
         <h1 className="text-4xl font-bold mb-2 flex items-center gap-3">
           <BookOpen className="w-10 h-10 text-blue-500" />
           LENORY CBT Mode
