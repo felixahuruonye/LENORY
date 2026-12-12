@@ -91,7 +91,9 @@ export default function ProjectWorkspace() {
     try {
       const response = await apiRequest("POST", "/api/projects", { name: newProjectName, description: "" });
       const newProject = await response.json();
-      setProjects([...projects, newProject]);
+      const updatedProjects = [...projects, newProject];
+      setProjects(updatedProjects);
+      try { localStorage.setItem(`lenory:projects:${user?.id}`, JSON.stringify(updatedProjects)); } catch {}
       setSelectedProject(newProject);
       setNewProjectName("");
       await loadProjectTasks(newProject.id);
@@ -108,6 +110,7 @@ export default function ProjectWorkspace() {
       await apiRequest("DELETE", `/api/projects/${projectId}`, {});
       const newProjects = projects.filter(p => p.id !== projectId);
       setProjects(newProjects);
+      try { localStorage.setItem(`lenory:projects:${user?.id}`, JSON.stringify(newProjects)); } catch {}
       if (selectedProject?.id === projectId) {
         if (newProjects.length > 0) {
           setSelectedProject(newProjects[0]);
@@ -140,7 +143,9 @@ export default function ProjectWorkspace() {
         status: "pending" 
       });
       const newTask = await response.json();
-      setTasks([...tasks, newTask]);
+      const updatedTasks = [...tasks, newTask];
+      setTasks(updatedTasks);
+      try { localStorage.setItem(`lenory:project-tasks:${user?.id}:${selectedProject.id}`, JSON.stringify(updatedTasks)); } catch {}
       setNewTaskTitle("");
       toast({ title: "Success", description: "Task created!", variant: "default" });
     } catch (error) {
@@ -149,13 +154,17 @@ export default function ProjectWorkspace() {
     }
   };
 
+  const selectedProjectIdForCache = selectedProject?.id;
+
   const handleToggleTask = async (taskId: string, currentStatus: string) => {
     if (!isOnline) return;
     const newStatus = currentStatus === "completed" ? "pending" : "completed";
     try {
       const response = await apiRequest("PATCH", `/api/tasks/${taskId}`, { status: newStatus });
       const updated = await response.json();
-      setTasks(tasks.map(t => t.id === taskId ? updated : t));
+      const updatedTasks = tasks.map(t => t.id === taskId ? updated : t);
+      setTasks(updatedTasks);
+      try { localStorage.setItem(`lenory:project-tasks:${user?.id}:${selectedProjectIdForCache}`, JSON.stringify(updatedTasks)); } catch {}
       toast({ title: "Success", description: `Task marked as ${newStatus}`, variant: "default" });
     } catch (error) {
       console.error("Update task error:", error);
@@ -167,7 +176,9 @@ export default function ProjectWorkspace() {
     if (!isOnline) return;
     try {
       await apiRequest("DELETE", `/api/tasks/${taskId}`, {});
-      setTasks(tasks.filter(t => t.id !== taskId));
+      const updatedTasks = tasks.filter(t => t.id !== taskId);
+      setTasks(updatedTasks);
+      try { localStorage.setItem(`lenory:project-tasks:${user?.id}:${selectedProject?.id}`, JSON.stringify(updatedTasks)); } catch {}
       toast({ title: "Success", description: "Task deleted", variant: "default" });
     } catch (error) {
       console.error("Delete task error:", error);
