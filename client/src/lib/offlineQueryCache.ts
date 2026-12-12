@@ -46,6 +46,83 @@ async function writeCache(userId: string, state: unknown): Promise<void> {
   });
 }
 
+type OfflineProjectOperation =
+  | { id: string; type: "create-project"; localProjectId: string; name: string; description: string }
+  | { id: string; type: "create-task"; projectId: string; localTaskId: string; title: string; status: string };
+
+async function syncOfflineProjectOperations(userId: string, token: string) {
+  const queueKey = "lenory:pending-project-ops:" + userId;
+  const mapKey = "lenory:project-id-map:" + userId;
+  let queue: OfflineProjectOperation[] = [];
+  let idMap: Record<string, string> = {};
+  try {
+    queue = JSON.parse(localStorage.getItem(queueKey) || "[]");
+    idMap = JSON.parse(localStorage.getItem(mapKey) || "{}");
+    if (!Array.isArray(queue)) queue = [];
+  } catch { return; }
+  if (!queue.length) return;
+
+  const pending: OfflineProjectOperation[] = [];
+  for (const operation of queue) {
+    try {
+      if (operation.type === "create-project") {
+        const response = await fetch("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+          credentials: "include",
+          body: JSON.stringify({ name: operation.name, description: operation.description }),
+        });
+        if (!response.ok) { pending.push(operation); continue; }
+        const remote = await response.json();
+        if (!remote?.id) { pending.push(operation); continue; }
+        idMap[operation.localProjectId] = remote.id;
+        try {
+          const key = "lenory:projects:" + userId;
+          const cached = JSON.parse(localStorage.getItem(key) || "[]");
+          const next = (Array.isArray(cached) ? cached : []).map((project: any) =>
+            project.id === operation.localProjectId ? { ...remote, isPendingSync: false } : project
+          );
+          localStorage.setItem(key, JSON.stringify(next));
+        } catch {}
+      } else if (operation.type === "create-task") {
+        const remoteProjectId = idMap[operation.projectId] || operation.projectId;
+        if (String(remoteProjectId).startsWith("local-")) { pending.push(operation); continue; }
+        const response = await fetch("/api/projects/" + encodeURIComponent(remoteProjectId) + "/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+          credentials: "include",
+          body: JSON.stringify({ title: operation.title, status: operation.status }),
+        });
+        if (!response.ok) { pending.push(operation); continue; }
+        const remoteTask = await response.json();
+        if (!remoteTask?.id) { pending.push(operation); continue; }
+        idMap[operation.localTaskId] = remoteTask.id;
+        try {
+          const localKey = "lenory:project-tasks:" + userId + ":" + operation.projectId;
+          const localTasks = JSON.parse(localStorage.getItem(localKey) || "[]");
+          const merged = (Array.isArray(localTasks) ? localTasks : []).map((task: any) =>
+            task.id === operation.localTaskId ? { ...remoteTask, isPendingSync: false } : task
+          );
+          localStorage.setItem(localKey, JSON.stringify(merged));
+          const remoteKey = "lenory:project-tasks:" + userId + ":" + remoteProjectId;
+          localStorage.setItem(remoteKey, JSON.stringify(merged));
+        } catch {}
+      }
+    } catch {
+      pending.push(operation);
+    }
+  }
+  try {
+    localStorage.setItem(queueKey, JSON.stringify(pending));
+    localStorage.setItem(mapKey, JSON.stringify(idMap));
+  } catch {}
+  if (pending.length !== queue.length) {
+    window.dispatchEvent(new CustomEvent("lenory:offline-sync-complete", {
+      detail: { remaining: pending.length },
+    }));
+  }
+}
+
 async function fetchOfflineJson(path: string, token: string): Promise<any | null> {
   try {
     const response = await fetch(path, {
@@ -70,6 +147,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || session.user.id !== userId) return;
   const token = session.access_token || "";
+  await syncOfflineProjectOperations(userId, token);
 
   const [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile] = await Promise.all([
     fetchOfflineJson("/api/chat/sessions", token),
@@ -122,7 +200,13 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
 
   // Keep the legacy ProjectWorkspace local snapshots warm too.
   try {
-    if (projectsRaw !== null) localStorage.setItem("lenory:projects:" + userId, JSON.stringify(projects));
+    if (projectsRaw !== null) {
+      const key = "lenory:projects:" + userId;
+      const cached = JSON.parse(localStorage.getItem(key) || "[]");
+      const pendingLocal = (Array.isArray(cached) ? cached : []).filter((project: any) => project?.isPendingSync);
+      const merged = [...projects, ...pendingLocal.filter((local: any) => !projects.some((remote: any) => remote.id === local.id))];
+      localStorage.setItem(key, JSON.stringify(merged));
+    }
   } catch {}
   for (let i = 0; i < projects.length; i += 3) {
     await Promise.all(projects.slice(i, i + 3).map(async (project: any) => {
@@ -130,7 +214,11 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
       const tasks = await fetchOfflineJson("/api/projects/" + encodeURIComponent(project.id) + "/tasks", token);
       if (!Array.isArray(tasks)) return;
       try {
-        localStorage.setItem("lenory:project-tasks:" + userId + ":" + project.id, JSON.stringify(tasks));
+        const key = "lenory:project-tasks:" + userId + ":" + project.id;
+        const cached = JSON.parse(localStorage.getItem(key) || "[]");
+        const pendingLocal = (Array.isArray(cached) ? cached : []).filter((task: any) => task?.isPendingSync);
+        const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
+        localStorage.setItem(key, JSON.stringify(merged));
       } catch {}
     }));
   }
