@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './useAuth';
+import { getOrFetchOfflineData } from '@/lib/offlineDataCache';
 import {
   chatSessionsDb,
   chatMessagesDb,
@@ -24,9 +25,11 @@ export function useChatSessions() {
     queryKey: ['supabase', 'chat-sessions', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await chatSessionsDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "chat-sessions", async () => {
+        const { data, error } = await chatSessionsDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 30000,
@@ -34,13 +37,16 @@ export function useChatSessions() {
 }
 
 export function useChatMessages(sessionId: string | null) {
+  const { user } = useAuth();
   return useQuery({
     queryKey: ['supabase', 'chat-messages', sessionId],
     queryFn: async () => {
-      if (!sessionId) return [];
-      const { data, error } = await chatMessagesDb.getBySession(sessionId);
-      if (error) throw error;
-      return data || [];
+      if (!sessionId || !user?.id) return [];
+      return getOrFetchOfflineData(user.id, `chat-messages:${sessionId}`, async () => {
+        const { data, error } = await chatMessagesDb.getBySession(sessionId);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!sessionId,
     staleTime: 10000,
@@ -90,9 +96,11 @@ export function useNotifications() {
     queryKey: ['supabase', 'notifications', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await notificationsDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "notifications", async () => {
+        const { data, error } = await notificationsDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 30000,
@@ -105,9 +113,11 @@ export function useUnreadNotifications() {
     queryKey: ['supabase', 'notifications-unread', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await notificationsDb.getUnread(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "notifications", async () => {
+        const { data, error } = await notificationsDb.getUnread(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 10000,
@@ -137,9 +147,11 @@ export function useStudyPlans() {
     queryKey: ['supabase', 'study-plans', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await studyPlansDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "study-plans", async () => {
+        const { data, error } = await studyPlansDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -173,9 +185,11 @@ export function useMemoryEntries() {
     queryKey: ['supabase', 'memory-entries', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await memoryEntriesDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "memory-entries", async () => {
+        const { data, error } = await memoryEntriesDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -189,9 +203,11 @@ export function useExamResults() {
     queryKey: ['supabase', 'exam-results', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await examResultsDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "exam-results", async () => {
+        const { data, error } = await examResultsDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -205,9 +221,11 @@ export function useGeneratedWebsites() {
     queryKey: ['supabase', 'websites', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await generatedWebsitesDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "websites", async () => {
+        const { data, error } = await generatedWebsitesDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -221,9 +239,11 @@ export function useLearningHistory() {
     queryKey: ['supabase', 'learning-history', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await learningHistoryDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "learning-history", async () => {
+        const { data, error } = await learningHistoryDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -237,9 +257,11 @@ export function useUserProgress() {
     queryKey: ['supabase', 'user-progress', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await userProgressDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "user-progress", async () => {
+        const { data, error } = await userProgressDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -253,9 +275,11 @@ export function useProjects() {
     queryKey: ['supabase', 'projects', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await projectsDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "projects", async () => {
+        const { data, error } = await projectsDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -269,9 +293,11 @@ export function useGeneratedImages() {
     queryKey: ['supabase', 'images', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await generatedImagesDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "generated-images", async () => {
+        const { data, error } = await generatedImagesDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
@@ -314,9 +340,11 @@ export function useGeneratedLessons() {
     queryKey: ['supabase', 'lessons', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      const { data, error } = await generatedLessonsDb.getAll(user.id);
-      if (error) throw error;
-      return data || [];
+      return getOrFetchOfflineData(user.id, "generated-lessons", async () => {
+        const { data, error } = await generatedLessonsDb.getAll(user.id);
+        if (error) throw error;
+        return data || [];
+      });
     },
     enabled: !!user?.id,
     staleTime: 60000,
