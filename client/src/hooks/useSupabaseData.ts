@@ -48,7 +48,7 @@ export function useChatMessages(sessionId: string | null) {
         return data || [];
       });
     },
-    enabled: !!sessionId,
+    enabled: !!sessionId && !!user?.id,
     staleTime: 10000,
   });
 }
