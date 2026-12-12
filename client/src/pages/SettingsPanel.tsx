@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useVoice, AVAILABLE_VOICES } from "@/lib/useVoice";
 import { apiRequest } from "@/lib/queryClient";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 
 type TabId = "profile" | "appearance" | "notifications" | "privacy" | "voice" | "shortcuts" | "credits" | "capabilities";
 
@@ -32,6 +33,7 @@ export default function SettingsPanel() {
   const { selectedVoice, setSelectedVoice, speak } = useVoice();
   const { theme, setTheme } = useTheme();
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const [activeTab, setActiveTab] = useState<TabId>("profile");
   const [displayName, setDisplayName] = useState("");
   const [isSavingName, setIsSavingName] = useState(false);
@@ -39,8 +41,8 @@ export default function SettingsPanel() {
     const saved = localStorage.getItem("notifications");
     return saved ? JSON.parse(saved) : { messages: true, suggestions: true, updates: false };
   });
-  const [dataCollection, setDataCollection] = useState(() => localStorage.getItem("dataCollection") !== "false");
-  const [sharedLearning, setSharedLearning] = useState(() => localStorage.getItem("sharedLearning") !== "false");
+  const [dataCollection, setDataCollection] = useState(() => localStorage.getItem("dataCollection") === "true");
+  const [sharedLearning, setSharedLearning] = useState(() => localStorage.getItem("sharedLearning") === "true");
 
   useEffect(() => { if (user) { setDisplayName(`${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email || ""); } }, [user]);
   useEffect(() => { localStorage.setItem("notifications", JSON.stringify(notifications)); }, [notifications]);
@@ -345,14 +347,14 @@ export default function SettingsPanel() {
                   <div className="flex items-center justify-between p-6">
                     <div>
                       <h3 className="font-semibold">Data Collection</h3>
-                      <p className="text-sm text-muted-foreground mt-1">Allow LENORY to analyze learning patterns</p>
+                      <p className="text-sm text-muted-foreground mt-1">Optional preference. Sharing and Admin ingestion are not active yet; this switch does not upload private content.</p>
                     </div>
                     <Switch checked={dataCollection} onCheckedChange={setDataCollection} data-testid="switch-data-collection" />
                   </div>
                   <div className="flex items-center justify-between p-6">
                     <div>
                       <h3 className="font-semibold">Shared Learning</h3>
-                      <p className="text-sm text-muted-foreground mt-1">Share insights with teachers (if student)</p>
+                      <p className="text-sm text-muted-foreground mt-1">Optional preference. This does not share chats, recordings, notes or uploads until a separate informed-consent system is implemented.</p>
                     </div>
                     <Switch checked={sharedLearning} onCheckedChange={setSharedLearning} data-testid="switch-shared-learning" />
                   </div>
@@ -447,10 +449,10 @@ export default function SettingsPanel() {
                 </CardContent>
               </Card>
 <CardContent className="space-y-3">
-                <Button variant="destructive" onClick={() => { if (confirm("Reset all settings?")) { localStorage.clear(); toast({ title: "Settings reset" }); window.location.reload(); } }} data-testid="button-reset-account">
+                <Button variant="destructive" disabled={!isOnline} onClick={() => { if (confirm("Reset all settings?")) { localStorage.clear(); toast({ title: "Settings reset" }); window.location.reload(); } }} data-testid="button-reset-account">
                   Reset Settings
                 </Button>
-                <Button variant="destructive" onClick={() => { if (confirm("Delete account permanently?")) { toast({ title: "Contact support to delete account" }); } }} data-testid="button-delete-account">
+                <Button variant="destructive" disabled={!isOnline} onClick={() => { if (confirm("Delete account permanently?")) { toast({ title: "Contact support to delete account" }); } }} data-testid="button-delete-account">
                   Delete Account Permanently
                 </Button>
               </CardContent>
