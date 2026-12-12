@@ -203,7 +203,8 @@ export default function ProjectWorkspace() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">\n        {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: previously loaded projects and tasks are available to view. Creating, changing or deleting them requires an internet connection.</div>}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: previously loaded projects and tasks are available to view. Creating, changing or deleting them requires an internet connection.</div>}
         {/* Create New Project Section */}
         <Card className="mb-8 hover-elevate">
           <CardHeader>
@@ -334,7 +335,8 @@ export default function ProjectWorkspace() {
                       data-testid={`task-item-${task.id}`}
                     >
                       <button
-                        disabled={!isOnline}\n                      onClick={() => handleToggleTask(task.id, task.status)}
+                        disabled={!isOnline}
+                      onClick={() => handleToggleTask(task.id, task.status)}
                         className="flex-shrink-0 hover-elevate"
                         data-testid={`button-toggle-task-${task.id}`}
                       >
@@ -365,7 +367,8 @@ export default function ProjectWorkspace() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={!isOnline}\n                      onClick={() => handleDeleteTask(task.id)}
+                        disabled={!isOnline}
+                      onClick={() => handleDeleteTask(task.id)}
                         data-testid={`button-delete-task-${task.id}`}
                         className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                       >
