@@ -82,13 +82,15 @@ export function useAuth() {
           // metadata guess as good enough and only patched it in the
           // background, best-effort, with no retry — so a single slow or
           // failed request left the user permanently stuck on stale data.
-          const serverProfile = await fetchServerProfile(session.user.id, session.access_token);
-          if (isMounted) {
-            if (serverProfile) {
+          // The local auth session is enough to open the app offline.
+          // Resolve the server profile in the background so a slow/offline
+          // API never blocks the cached dashboard from rendering.
+          setIsLoading(false);
+          void fetchServerProfile(session.user.id, session.access_token).then((serverProfile) => {
+            if (isMounted && serverProfile) {
               setUser(prev => prev ? { ...prev, ...serverProfile } : prev);
             }
-            setIsLoading(false);
-          }
+          });
           return;
         }
       } catch (err: any) {
@@ -105,13 +107,12 @@ export function useAuth() {
 
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
         setUser(userFromAuth(session.user));
-        const serverProfile = await fetchServerProfile(session.user.id, session.access_token);
-        if (isMounted) {
-          if (serverProfile) {
+        setIsLoading(false);
+        void fetchServerProfile(session.user.id, session.access_token).then((serverProfile) => {
+          if (isMounted && serverProfile) {
             setUser(prev => prev ? { ...prev, ...serverProfile } : prev);
           }
-          setIsLoading(false);
-        }
+        });
       } else if (event === 'SIGNED_OUT') {
         setUser(null);
         setIsLoading(false);
