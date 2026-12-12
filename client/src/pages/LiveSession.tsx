@@ -2491,7 +2491,7 @@ export default function LiveSession() {
                 <div className="w-14 h-14 rounded-full bg-red-500/15 flex items-center justify-center"><Mic className="w-7 h-7 text-red-500" /></div>
                 Record
               </button>
-              <button type="button" className="flex flex-col items-center gap-1 text-sm" onClick={() => {
+              <button type="button" disabled={!isOnline} className="flex flex-col items-center gap-1 text-sm disabled:opacity-40" onClick={() => {
                 if (!topicName.trim()) { toast({ title: "Enter a topic title first", variant: "destructive" }); return; }
                 createTopicMutation.mutate(topicName.trim(), { onSuccess: () => fileInputRef.current?.click() });
               }}>
