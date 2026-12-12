@@ -11,6 +11,7 @@ import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useNotifications, useExamResults, useMarkNotificationRead } from "@/hooks/useSupabaseData";
 import { apiRequest } from "@/lib/queryClient";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 
 interface Notification {
   id: string;
@@ -40,6 +41,7 @@ function Notifications() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const [sendingHistory, setSendingHistory] = useState(false);
   const [permissionStatus, setPermissionStatus] = useState<"default" | "granted" | "denied">("default");
   const [selectedReviewExam, setSelectedReviewExam] = useState<ExamHistory | null>(null);
@@ -261,7 +263,7 @@ function Notifications() {
             )}
             <Button
               onClick={handleSendChatHistory}
-              disabled={sendingHistory || permissionStatus !== "granted"}
+              disabled={!isOnline || sendingHistory || permissionStatus !== "granted"}
               className="gap-2"
               data-testid="button-send-chat-history"
             >
@@ -274,7 +276,7 @@ function Notifications() {
           </div>
         </div>
 
-        <p className="text-gray-400 mb-6">
+        {!isOnline && <p className="text-amber-300 text-sm mb-4">Offline: previously loaded notifications and exam history are viewable. Sending, marking read and deleting require internet.</p>}\n        <p className="text-gray-400 mb-6">
           {unreadCount > 0 ? `${unreadCount} unread` : "All caught up!"}
         </p>
 
@@ -352,7 +354,7 @@ function Notifications() {
                     </div>
                     <div className="flex gap-2">
                       {!n.read && (
-                        <Button size="icon" variant="ghost" onClick={() => markReadMutation.mutate(n.id)}>
+                        <Button size="icon" variant="ghost" disabled={!isOnline} onClick={() => markReadMutation.mutate(n.id)}>
                           <Check className="w-4 h-4" />
                         </Button>
                       )}
@@ -361,7 +363,7 @@ function Notifications() {
                           <ArrowRight className="w-4 h-4" />
                         </Button>
                       )}
-                      <Button size="icon" variant="ghost" onClick={() => deleteMutation.mutate(n.id)}>
+                      <Button size="icon" variant="ghost" disabled={!isOnline} onClick={() => deleteMutation.mutate(n.id)}>
                         <Trash2 className="w-4 h-4 text-red-500" />
                       </Button>
                     </div>
