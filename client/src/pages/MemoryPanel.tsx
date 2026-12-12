@@ -30,7 +30,10 @@ function SavedMemory() {
   const isOnline = useOnlineStatus();
   const { data, isLoading } = useQuery<{ facts: Fact[] }>({
     queryKey: ["/api/memory/facts"],
-    queryFn: async () => {\n      if (!user?.id) return { facts: [] };\n      return getOrFetchOfflineData(user.id, "memory-facts", async () => (await apiRequest("GET", "/api/memory/facts")).json());\n    },
+    queryFn: async () => {
+      if (!user?.id) return { facts: [] };
+      return getOrFetchOfflineData(user.id, "memory-facts", async () => (await apiRequest("GET", "/api/memory/facts")).json());
+    },
   });
   const del = useMutation({
     mutationFn: async (id: string) => { const r = await apiRequest("DELETE", `/api/memory/facts/${id}`); if (!r.ok) throw new Error("failed"); },
@@ -75,7 +78,10 @@ function MemoryPreferences() {
   const isOnline = useOnlineStatus();
   const { data, isLoading } = useQuery<ProfileRes>({
     queryKey: ["/api/memory/profile"],
-    queryFn: async () => {\n      if (!user?.id) throw new Error("Not authenticated");\n      return getOrFetchOfflineData(user.id, "memory-profile", async () => (await apiRequest("GET", "/api/memory/profile")).json());\n    },
+    queryFn: async () => {
+      if (!user?.id) throw new Error("Not authenticated");
+      return getOrFetchOfflineData(user.id, "memory-profile", async () => (await apiRequest("GET", "/api/memory/profile")).json());
+    },
   });
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
