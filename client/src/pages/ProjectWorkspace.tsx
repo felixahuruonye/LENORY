@@ -313,6 +313,7 @@ export default function ProjectWorkspace() {
                   className="flex-1"
                 />
                 <Button 
+                  disabled={!isOnline}
                   onClick={handleCreateTask}
                   data-testid="button-add-task"
                 >
@@ -336,7 +337,7 @@ export default function ProjectWorkspace() {
                     >
                       <button
                         disabled={!isOnline}
-                      onClick={() => handleToggleTask(task.id, task.status)}
+                        onClick={() => handleToggleTask(task.id, task.status)}
                         className="flex-shrink-0 hover-elevate"
                         data-testid={`button-toggle-task-${task.id}`}
                       >
@@ -368,7 +369,7 @@ export default function ProjectWorkspace() {
                         size="sm"
                         variant="ghost"
                         disabled={!isOnline}
-                      onClick={() => handleDeleteTask(task.id)}
+                        onClick={() => handleDeleteTask(task.id)}
                         data-testid={`button-delete-task-${task.id}`}
                         className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                       >
