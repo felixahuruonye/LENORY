@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { queryClient, apiRequest, getQueryFn } from '@/lib/queryClient';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
 const EXAM_TYPES = ['JAMB', 'WAEC', 'NECO', 'SAT', 'GRE', 'GMAT'];
 const SUBJECTS: Record<string, string[]> = {
@@ -22,6 +23,7 @@ const SUBJECTS: Record<string, string[]> = {
 export default function CBTModeEnhanced() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const [view, setView] = useState<'dashboard' | 'config' | 'loading' | 'exam' | 'results' | 'analytics'>('dashboard');
   
   // Exam configuration
@@ -40,6 +42,47 @@ export default function CBTModeEnhanced() {
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingStartTime, setLoadingStartTime] = useState<number | null>(null);
   const [selectedReviewExam, setSelectedReviewExam] = useState<any>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const draftKey = user?.id ? `lenory:cbt-draft:${user.id}` : null;
+
+  // Restore a previously generated exam and its answers on this device.
+  // This does not download or invent a question bank; an exam must first be generated online.
+  useEffect(() => {
+    if (!user?.id || !draftKey) return;
+    setDraftReady(false);
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) {
+        const draft = JSON.parse(raw);
+        if (draft?.savedAt && Date.now() - draft.savedAt < 7 * 24 * 60 * 60 * 1000 && draft.questionsBySubject && Object.keys(draft.questionsBySubject).length) {
+          setSelectedExamType(draft.selectedExamType || '');
+          setSelectedSubjects(Array.isArray(draft.selectedSubjects) ? draft.selectedSubjects : []);
+          setQuestionsBySubject(draft.questionsBySubject);
+          setAnswers(draft.answers || {});
+          setCurrentQuestionIndex(draft.currentQuestionIndex || 0);
+          setCurrentSubjectIndex(draft.currentSubjectIndex || 0);
+          setTimeRemaining(typeof draft.timeRemaining === 'number' ? draft.timeRemaining : 30 * 60);
+          setIsExamActive(false);
+          setView('exam');
+        } else {
+          localStorage.removeItem(draftKey);
+        }
+      }
+    } catch { try { localStorage.removeItem(draftKey); } catch {} }
+    setDraftReady(true);
+  }, [user?.id]);
+
+  // Keep the in-progress exam and answers on the device for offline continuation.
+  useEffect(() => {
+    if (!draftReady || !draftKey) return;
+    if (!Object.keys(questionsBySubject).length) return;
+    try {
+      localStorage.setItem(draftKey, JSON.stringify({
+        savedAt: Date.now(), selectedExamType, selectedSubjects, questionsBySubject,
+        answers, currentQuestionIndex, currentSubjectIndex, timeRemaining,
+      }));
+    } catch (error) { console.warn('Could not save CBT draft offline:', error); }
+  }, [draftReady, draftKey, selectedExamType, selectedSubjects, questionsBySubject, answers, currentQuestionIndex, currentSubjectIndex, timeRemaining]);
 
   // Fetch exam history
   const { data: examHistory = [] } = useQuery<any[]>({
@@ -61,6 +104,9 @@ export default function CBTModeEnhanced() {
       return await res.json();
     },
     onSuccess: (data: any) => {
+      if (draftKey) { try { localStorage.removeItem(draftKey); } catch {} }
+      setQuestionsBySubject({});
+      setAnswers({});
       setExamResult(data.gradingResult);
       setView('results');
       setIsExamActive(false);
@@ -98,6 +144,11 @@ export default function CBTModeEnhanced() {
   // Auto-logout when timer reaches 0
   useEffect(() => {
     if (isExamActive && timeRemaining <= 0) {
+      if (!navigator.onLine) {
+        setIsExamActive(false);
+        toast({ title: 'Time is up', description: 'Your answers are saved on this device. Reconnect to submit and receive your grade.' });
+        return;
+      }
       handleSubmitExam();
       return;
     }
@@ -144,6 +195,7 @@ export default function CBTModeEnhanced() {
   }, [isExamActive, currentQuestionIndex, currentSubjectIndex, selectedSubjects, questionsBySubject]);
 
   const handleStartExam = async () => {
+    if (!isOnline) { toast({ description: 'Connect to the internet to generate a new exam. Previously generated exams can be continued offline.' }); return; }
     if (!selectedExamType || selectedSubjects.length === 0) {
       toast({ description: 'Please select exam type and at least one subject' });
       return;
@@ -201,6 +253,7 @@ export default function CBTModeEnhanced() {
   }, [view, loadingStartTime, selectedSubjects.length]);
 
   const handleSubmitExam = async () => {
+    if (!isOnline) { setIsExamActive(false); toast({ title: 'Answers saved on this device', description: 'Reconnect to submit your exam and receive your grade.' }); return; }
     if (Object.keys(answers).length === 0) {
       toast({ description: 'Answer at least one question before submitting' });
       return;
@@ -428,7 +481,7 @@ export default function CBTModeEnhanced() {
 
             <Button
               onClick={handleStartExam}
-              disabled={isLoadingQuestions || selectedSubjects.length === 0}
+              disabled={!isOnline || isLoadingQuestions || selectedSubjects.length === 0}
               className="w-full text-lg py-6"
             >
               {isLoadingQuestions ? (
@@ -447,7 +500,7 @@ export default function CBTModeEnhanced() {
   }
 
   // Exam interface
-  if (view === 'exam' && isExamActive && selectedSubjects.length > 0) {
+  if (view === 'exam' && selectedSubjects.length > 0) {
     const currentSubject = selectedSubjects[currentSubjectIndex];
     const questions = questionsBySubject[currentSubject] || [];
     const currentQuestion = questions[currentQuestionIndex];
@@ -455,6 +508,8 @@ export default function CBTModeEnhanced() {
 
     return (
       <div className="min-h-screen bg-slate-950 p-4 flex flex-col">
+        {!isOnline && <div role="status" className="mb-4 rounded-lg border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">Offline exam mode: this previously generated question set and your answers are saved on this device. New question generation and final grading require internet.</div>}
+        {!isExamActive && <Button onClick={() => setIsExamActive(true)} variant="outline" className="mb-4 self-start">Resume exam timer</Button>}
         {/* Header */}
         <div className="flex justify-between items-center mb-6 text-white">
           <div className="flex-1">
