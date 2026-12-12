@@ -3,6 +3,7 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,6 +25,7 @@ const when = (iso?: string | null) => {
 
 function SavedMemory() {
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const { data, isLoading } = useQuery<{ facts: Fact[] }>({
     queryKey: ["/api/memory/facts"],
     queryFn: async () => (await apiRequest("GET", "/api/memory/facts")).json(),
@@ -36,6 +38,7 @@ function SavedMemory() {
   const facts = data?.facts || [];
   return (
     <div className="space-y-4">
+      {!isOnline && <p className="text-xs text-amber-600">Offline: saved memories are read-only until you reconnect.</p>}
       <p className="text-sm text-muted-foreground">
         Everything LENORY has saved about you while chatting, and what it reads before it answers. Ask in chat, e.g. "remember that I study Computing", and it appears here. You can delete anything.
       </p>
@@ -54,7 +57,7 @@ function SavedMemory() {
                 <p className="text-sm leading-relaxed break-words">{f.text}</p>
                 {when(f.createdAt) && <p className="text-xs text-muted-foreground mt-1">Saved {when(f.createdAt)}</p>}
               </div>
-              <Button size="icon" variant="ghost" className="shrink-0" onClick={() => del.mutate(f.id)} disabled={del.isPending} aria-label="Delete memory" data-testid={`delete-memory-${f.id}`}>
+              <Button size="icon" variant="ghost" className="shrink-0" onClick={() => del.mutate(f.id)} disabled={del.isPending || !isOnline} aria-label="Delete memory" data-testid={`delete-memory-${f.id}`}>
                 <Trash2 className="w-4 h-4" />
               </Button>
             </li>
@@ -67,6 +70,7 @@ function SavedMemory() {
 
 function MemoryPreferences() {
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const { data, isLoading } = useQuery<ProfileRes>({
     queryKey: ["/api/memory/profile"],
     queryFn: async () => (await apiRequest("GET", "/api/memory/profile")).json(),
@@ -82,6 +86,7 @@ function MemoryPreferences() {
   if (isLoading || !data) return <div className="space-y-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-lg" />)}</div>;
   return (
     <div className="space-y-5">
+      {!isOnline && <p className="text-xs text-amber-600">Offline: preferences can be viewed, but saving changes requires internet.</p>}
       <p className="text-sm text-muted-foreground">
         Fill in what you want. LENORY reads this as extra instructions before every reply, in Chat and in Live AI, so it teaches and writes the way you need. Leave a box empty to skip it.
       </p>
@@ -100,7 +105,7 @@ function MemoryPreferences() {
           <p className="text-[11px] text-muted-foreground text-right">{(draft[f.key] || "").length}/1500</p>
         </div>
       ))}
-      <Button onClick={() => save.mutate()} disabled={save.isPending || !dirty} className="w-full sm:w-auto" data-testid="save-preferences">
+      <Button onClick={() => save.mutate()} disabled={save.isPending || !dirty || !isOnline} className="w-full sm:w-auto" data-testid="save-preferences">
         <Save className="w-4 h-4 mr-2" />{save.isPending ? "Saving..." : "Save preferences"}
       </Button>
       <Card className="p-4 bg-muted/40">

@@ -41,8 +41,8 @@ export default function SettingsPanel() {
     const saved = localStorage.getItem("notifications");
     return saved ? JSON.parse(saved) : { messages: true, suggestions: true, updates: false };
   });
-  const [dataCollection, setDataCollection] = useState(() => localStorage.getItem("dataCollection") === "true");
-  const [sharedLearning, setSharedLearning] = useState(() => localStorage.getItem("sharedLearning") === "true");
+  const [dataCollection, setDataCollection] = useState(() => localStorage.getItem("dataCollection") === "true" && localStorage.getItem("dataCollectionExplicitV1") === "true");
+  const [sharedLearning, setSharedLearning] = useState(() => localStorage.getItem("sharedLearning") === "true" && localStorage.getItem("sharedLearningExplicitV1") === "true");
 
   useEffect(() => { if (user) { setDisplayName(`${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email || ""); } }, [user]);
   useEffect(() => { localStorage.setItem("notifications", JSON.stringify(notifications)); }, [notifications]);
@@ -350,14 +350,14 @@ export default function SettingsPanel() {
                       <h3 className="font-semibold">Data Collection</h3>
                       <p className="text-sm text-muted-foreground mt-1">Optional preference. Sharing and Admin ingestion are not active yet; this switch does not upload private content.</p>
                     </div>
-                    <Switch checked={dataCollection} onCheckedChange={setDataCollection} data-testid="switch-data-collection" />
+                    <Switch checked={dataCollection} onCheckedChange={(checked) => { localStorage.setItem("dataCollectionExplicitV1", String(checked)); setDataCollection(checked); }} data-testid="switch-data-collection" />
                   </div>
                   <div className="flex items-center justify-between p-6">
                     <div>
                       <h3 className="font-semibold">Shared Learning</h3>
                       <p className="text-sm text-muted-foreground mt-1">Optional preference. This does not share chats, recordings, notes or uploads until a separate informed-consent system is implemented.</p>
                     </div>
-                    <Switch checked={sharedLearning} onCheckedChange={setSharedLearning} data-testid="switch-shared-learning" />
+                    <Switch checked={sharedLearning} onCheckedChange={(checked) => { localStorage.setItem("sharedLearningExplicitV1", String(checked)); setSharedLearning(checked); }} data-testid="switch-shared-learning" />
                   </div>
                 </CardContent>
               </Card>
