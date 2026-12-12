@@ -3,6 +3,8 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { getOrFetchOfflineData } from "@/lib/offlineDataCache";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,9 +26,11 @@ const when = (iso?: string | null) => {
 
 function SavedMemory() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const { data, isLoading } = useQuery<{ facts: Fact[] }>({
     queryKey: ["/api/memory/facts"],
-    queryFn: async () => (await apiRequest("GET", "/api/memory/facts")).json(),
+    queryFn: async () => {\n      if (!user?.id) return { facts: [] };\n      return getOrFetchOfflineData(user.id, "memory-facts", async () => (await apiRequest("GET", "/api/memory/facts")).json());\n    },
   });
   const del = useMutation({
     mutationFn: async (id: string) => { const r = await apiRequest("DELETE", `/api/memory/facts/${id}`); if (!r.ok) throw new Error("failed"); },
@@ -54,7 +58,7 @@ function SavedMemory() {
                 <p className="text-sm leading-relaxed break-words">{f.text}</p>
                 {when(f.createdAt) && <p className="text-xs text-muted-foreground mt-1">Saved {when(f.createdAt)}</p>}
               </div>
-              <Button size="icon" variant="ghost" className="shrink-0" onClick={() => del.mutate(f.id)} disabled={del.isPending} aria-label="Delete memory" data-testid={`delete-memory-${f.id}`}>
+              <Button size="icon" variant="ghost" className="shrink-0" onClick={() => del.mutate(f.id)} disabled={del.isPending || !isOnline} aria-label="Delete memory" data-testid={`delete-memory-${f.id}`}>
                 <Trash2 className="w-4 h-4" />
               </Button>
             </li>
@@ -67,9 +71,11 @@ function SavedMemory() {
 
 function MemoryPreferences() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const { data, isLoading } = useQuery<ProfileRes>({
     queryKey: ["/api/memory/profile"],
-    queryFn: async () => (await apiRequest("GET", "/api/memory/profile")).json(),
+    queryFn: async () => {\n      if (!user?.id) throw new Error("Not authenticated");\n      return getOrFetchOfflineData(user.id, "memory-profile", async () => (await apiRequest("GET", "/api/memory/profile")).json());\n    },
   });
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [dirty, setDirty] = useState(false);
@@ -100,7 +106,7 @@ function MemoryPreferences() {
           <p className="text-[11px] text-muted-foreground text-right">{(draft[f.key] || "").length}/1500</p>
         </div>
       ))}
-      <Button onClick={() => save.mutate()} disabled={save.isPending || !dirty} className="w-full sm:w-auto" data-testid="save-preferences">
+      <Button onClick={() => save.mutate()} disabled={save.isPending || !dirty || !isOnline} className="w-full sm:w-auto" data-testid="save-preferences">
         <Save className="w-4 h-4 mr-2" />{save.isPending ? "Saving..." : "Save preferences"}
       </Button>
       <Card className="p-4 bg-muted/40">
