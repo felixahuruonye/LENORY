@@ -4,7 +4,7 @@ import { supabase } from "@/lib/supabase";
 const DB_NAME = "lenory-offline-cache";
 const STORE_NAME = "query-cache";
 const CACHE_VERSION = 1;
-const MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 
 type StoredCache = { userId: string; updatedAt: number; version: number; state: unknown };
 
@@ -27,9 +27,9 @@ async function readCache(userId: string): Promise<StoredCache | null> {
     const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(userId);
     request.onsuccess = () => {
       const value = request.result as StoredCache | undefined;
+      db.close();
       if (!value || value.version !== CACHE_VERSION || Date.now() - value.updatedAt > MAX_AGE) resolve(null);
       else resolve(value);
-      db.close();
     };
     request.onerror = () => { db.close(); reject(request.error); };
   });
@@ -50,28 +50,46 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
   let activeUserId: string | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let switchingUser = false;
+  let writeQueue = Promise.resolve();
 
-  const persist = () => {
-    if (!activeUserId || switchingUser) return;
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      try {
-        await writeCache(activeUserId!, dehydrate(queryClient, {
-          shouldDehydrateQuery: (query) => query.state.status === "success",
-          shouldDehydrateMutation: () => false,
-        }));
-      } catch (error) {
-        console.warn("LENORY offline cache could not be saved:", error);
-      }
-    }, 350);
+  const saveNow = () => {
+    const userId = activeUserId;
+    if (!userId || switchingUser) return;
+    const state = dehydrate(queryClient, {
+      shouldDehydrateQuery: (query) => query.state.status === "success",
+      shouldDehydrateMutation: () => false,
+    });
+    writeQueue = writeQueue.then(() => writeCache(userId, state)).catch((error) => {
+      console.warn("LENORY offline cache could not be saved:", error);
+    });
   };
 
-  const unsubscribeCache = queryClient.getQueryCache().subscribe(persist);
+  const scheduleSave = () => {
+    if (!activeUserId || switchingUser) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 250);
+  };
+
+  const flush = () => {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    saveNow();
+  };
+
+  const unsubscribeCache = queryClient.getQueryCache().subscribe(scheduleSave);
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") flush();
+  };
+  window.addEventListener("pagehide", flush);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   const activateUser = async (userId: string | null) => {
     if (userId === activeUserId) return;
     switchingUser = true;
     if (saveTimer) clearTimeout(saveTimer);
+    await writeQueue;
     activeUserId = userId;
     queryClient.clear();
     if (userId) {
@@ -83,10 +101,12 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
       }
     }
     switchingUser = false;
-    persist();
+    scheduleSave();
   };
 
   try {
+    // Supabase persists the auth session locally; getSession reads that
+    // session without requiring a fresh profile/API request.
     const { data: { session } } = await supabase.auth.getSession();
     await activateUser(session?.user?.id || null);
   } catch (error) {
@@ -104,6 +124,9 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
   return () => {
     subscription.unsubscribe();
     unsubscribeCache();
+    window.removeEventListener("pagehide", flush);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     if (saveTimer) clearTimeout(saveTimer);
+    flush();
   };
 }
