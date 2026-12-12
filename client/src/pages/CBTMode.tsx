@@ -7,7 +7,7 @@ import { Clock, CheckCircle2, BookOpen, TrendingUp, History, Loader2, Trash2, Ey
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { queryClient, apiRequest, getQueryFn } from '@/lib/queryClient';
+import { queryClient, apiRequest } from '@/lib/queryClient';
 import { getOrFetchOfflineData } from '@/lib/offlineDataCache';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
@@ -54,6 +54,7 @@ export default function CBTModeEnhanced() {
         return res.json();
       });
     },
+    enabled: !!user?.id,
   });
 
   // Fetch analytics
@@ -66,6 +67,7 @@ export default function CBTModeEnhanced() {
         return res.json();
       });
     },
+    enabled: !!user?.id,
   });
 
   // Grade exam mutation
@@ -102,7 +104,7 @@ export default function CBTModeEnhanced() {
       return await res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/cbt/history'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/cbt/history', user?.id] });
       toast({ title: '✅ Exam deleted', description: 'Exam removed from history' });
     },
     onError: () => {
