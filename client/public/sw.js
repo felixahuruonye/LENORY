@@ -2,28 +2,29 @@ const CACHE_PREFIX = 'lenory-cache-';
 const CACHE_NAME = `${CACHE_PREFIX}__BUILD_VERSION__`;
 const OFFLINE_URL = '/offline.html';
 
-// Keep this list small and reliable. The app entry document is cached separately
-// so a previously opened LENORY installation can boot when the network is down.
+// Core documents and public PWA metadata.
 const CORE_ASSETS = [
   '/',
   '/manifest.json',
-  '/icon-192.png',
-  '/icon-512.png',
   '/offline.html',
   '/favicon.png',
 ];
 
+// Replaced during the production build with the exact hashed JS/CSS files
+// emitted by Vite. These are required to render the React application offline.
+const APP_ASSETS = __PRECACHE_ASSETS__;
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // One missing optional icon must not prevent the rest of the app shell
-      // from being installed.
+      // Cache each file independently: one unavailable optional file must not
+      // prevent the remaining app shell and entry bundles from being saved.
       await Promise.allSettled(
-        CORE_ASSETS.map((asset) => cache.add(asset))
+        [...CORE_ASSETS, ...APP_ASSETS].map((asset) => cache.add(asset))
       );
     })
   );
-  // A new worker waits until the user confirms the update in the app banner.
+  // Keep the existing user-confirmed update flow; don't interrupt active work.
 });
 
 self.addEventListener('activate', (event) => {
@@ -42,7 +43,6 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('message', (event) => {
   if (event.data?.type === 'SKIP_WAITING') {
-    // UpdateAvailableBanner sends this only after the user taps Refresh.
     self.skipWaiting();
   }
 });
@@ -52,13 +52,9 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-
-  // Never intercept third-party requests (including Supabase, model providers,
-  // fonts, and other external services).
   if (url.origin !== self.location.origin) return;
 
-  // Authenticated API data is never stored in Cache Storage. The application
-  // can decide how to present an offline API failure.
+  // Never store API responses, which may contain private or account-specific data.
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(request).catch(() => new Response(
@@ -96,8 +92,6 @@ self.addEventListener('fetch', (event) => {
         return response;
       } catch {
         const cache = await caches.open(CACHE_NAME);
-        // Prefer the exact route if it was visited before. Otherwise serve the
-        // cached SPA entry point so the client router can render the route.
         return (
           await cache.match(request) ||
           await cache.match('/') ||
@@ -112,8 +106,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for same-origin static assets. Successful responses are saved
-  // for the next offline launch; API and private user data are excluded above.
+  // Cache-first for same-origin static assets. API/private data is excluded.
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request);
