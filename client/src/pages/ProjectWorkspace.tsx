@@ -226,7 +226,6 @@ export default function ProjectWorkspace() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: showing the last projects and tasks saved on this device. Editing requires an internet connection.</div>}
         {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: showing the last projects and tasks saved on this device. Creating, editing and deleting require an internet connection.</div>}
         {/* Create New Project Section */}
         <Card className="mb-8 hover-elevate">
@@ -287,7 +286,6 @@ export default function ProjectWorkspace() {
                         e.stopPropagation();
                         handleDeleteProject(project.id);
                       }}
-                      disabled={!isOnline}
                       disabled={!isOnline}
                       data-testid={`button-delete-project-${project.id}`}
                       className="h-8 w-8 p-0"
@@ -395,7 +393,6 @@ export default function ProjectWorkspace() {
                         size="sm"
                         variant="ghost"
                         onClick={() => handleDeleteTask(task.id)}
-                        disabled={!isOnline}
                         disabled={!isOnline}
                         data-testid={`button-delete-task-${task.id}`}
                         className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
