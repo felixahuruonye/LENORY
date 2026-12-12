@@ -16,6 +16,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAuthHeaders } from "@/lib/queryClient";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 
 const FOLDER_STORAGE_LIMIT = 100 * 1024 * 1024;
 const TOPIC_STORAGE_LIMIT = 50 * 1024 * 1024;
@@ -230,6 +231,7 @@ async function idbDeleteDraft(id: string) {
 export default function LiveSession() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
+  const isOnline = useOnlineStatus();
   const queryClient = useQueryClient();
   const [, setLocation] = useLocation();
 
@@ -335,6 +337,7 @@ export default function LiveSession() {
 
   const createNotebookMutation = useMutation({
     mutationFn: async () => {
+      if (!navigator.onLine) throw new Error("Reconnect to create a notebook.");
       const meta: NotebookMeta = {
         academicSession: nbSession || undefined, semester: nbSemester || undefined,
         lecturer: nbLecturer || undefined,
@@ -359,6 +362,7 @@ export default function LiveSession() {
 
   const createTopicMutation = useMutation({
     mutationFn: async (name: string) => {
+      if (!navigator.onLine) throw new Error("Reconnect to create a topic.");
       if (!selectedNotebook) throw new Error("No notebook selected");
       const used = selectedNotebook.storageUsed ?? selectedNotebook.storage_used ?? 0;
       if (used >= FOLDER_STORAGE_LIMIT) throw new Error("Notebook storage full (100 MB). Upgrade or delete topics.");
@@ -380,6 +384,7 @@ export default function LiveSession() {
 
   const deleteTopicMutation = useMutation({
     mutationFn: async (fileId: string) => {
+      if (!navigator.onLine) throw new Error("Reconnect to delete a topic.");
       if (!selectedNotebook) throw new Error("No notebook");
       const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}/files/${fileId}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Failed to delete");
@@ -1935,7 +1940,7 @@ export default function LiveSession() {
                           </p>
                         </div>
                       </button>
-                      <Button variant="ghost" size="icon" className="shrink-0" onClick={() => { if (confirm(`Delete "${t.name}" permanently?`)) deleteTopicMutation.mutate(t.id); }}><Trash2 className="w-4 h-4 text-destructive" /></Button>
+                      <Button variant="ghost" size="icon" className="shrink-0" disabled={!isOnline} onClick={() => { if (confirm(`Delete "${t.name}" permanently?`)) deleteTopicMutation.mutate(t.id); }}><Trash2 className="w-4 h-4 text-destructive" /></Button>
                       <Button variant="ghost" size="icon" className="shrink-0" onClick={() => { setSelectedTopic(t); openShare(); }}><Share2 className="w-4 h-4" /></Button>
                     </div>
                   );
@@ -2517,7 +2522,7 @@ export default function LiveSession() {
               </div>
               <p className="text-xs text-muted-foreground">Each notebook gets <strong>100 MB</strong> storage. Topics inside are capped at <strong>50 MB</strong> each.</p>
             </div>
-            <Button className="w-full" disabled={!nbName.trim() || createNotebookMutation.isPending} onClick={() => createNotebookMutation.mutate()}>
+            <Button className="w-full" disabled={!isOnline || !nbName.trim() || createNotebookMutation.isPending} onClick={() => createNotebookMutation.mutate()}>
               {createNotebookMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Create Notebook"}
             </Button>
           </div>
@@ -2536,7 +2541,7 @@ export default function LiveSession() {
               <input value={topicName} onChange={(e) => setTopicName(e.target.value)} placeholder="e.g. Cell Division — Week 3" className="mt-1 w-full px-3 py-2 text-sm rounded-lg border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
             <div className="flex items-center justify-center gap-6 py-4 border rounded-xl bg-muted/20">
-              <button type="button" className="flex flex-col items-center gap-1 text-sm" onClick={() => {
+              <button type="button" disabled={!isOnline} className="flex flex-col items-center gap-1 text-sm disabled:opacity-40" onClick={() => {
                 if (!topicName.trim()) { toast({ title: "Enter a topic title first", variant: "destructive" }); return; }
                 createTopicMutation.mutate(topicName.trim(), { onSuccess: () => setShowStartRecCard(true) });
               }}>
@@ -2551,7 +2556,7 @@ export default function LiveSession() {
                 Upload
               </button>
             </div>
-            <Button className="w-full" disabled={!topicName.trim() || createTopicMutation.isPending} onClick={() => createTopicMutation.mutate(topicName.trim())}>
+            <Button className="w-full" disabled={!isOnline || !topicName.trim() || createTopicMutation.isPending} onClick={() => createTopicMutation.mutate(topicName.trim())}>
               {createTopicMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Create Topic"}
             </Button>
           </div>
