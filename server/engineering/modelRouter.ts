@@ -69,8 +69,7 @@ export async function callModel(
     } catch (groqErr: any) {
       console.error(`[ENGINEERING] Groq failed for ${role}:`, groqErr.message);
       if (taskId) {
-        emitError(taskId, `Groq error: ${groqErr.message}. Check GROQ_API_KEY is valid.`);
-        emitLog(taskId, `Groq failed for ${role}: ${groqErr.message}`, "error");
+        emitLog(taskId, `Groq failed for ${role}; trying OpenRouter fallback: ${groqErr.message}`, "info");
       }
       console.warn(`[ENGINEERING] Falling back to OpenRouter for ${role} after Groq failure.`);
 
