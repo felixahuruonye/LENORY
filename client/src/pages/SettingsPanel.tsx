@@ -210,6 +210,7 @@ export default function SettingsPanel() {
                   <CardTitle>Credits &amp; Billing</CardTitle>
                 </div>
                 <CardContent className="p-6 space-y-6">
+                  {!isOnline && <div role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Credits, subscription details and billing actions require an internet connection. Reconnect to refresh your balance or make a payment.</div>}
                   {credits ? (
                     <>
                       {/* Balance */}
@@ -253,7 +254,7 @@ export default function SettingsPanel() {
                         <p className="text-sm text-muted-foreground mb-4">₦1,000 = 10 AI credits. No subscription required.</p>
                         <div className="grid grid-cols-3 gap-2">
                           {[10, 20, 50].map((amt) => (
-                            <Button key={amt} variant="outline" size="sm" onClick={() => topup(amt)} disabled={isTopupPending} data-testid={`button-topup-${amt}`}>
+                            <Button key={amt} variant="outline" size="sm" onClick={() => topup(amt)} disabled={!isOnline || isTopupPending} data-testid={`button-topup-${amt}`}>
                               {amt} credits<br />
                               <span className="text-xs text-muted-foreground">₦{(amt * 100).toLocaleString()}</span>
                             </Button>
@@ -273,7 +274,7 @@ export default function SettingsPanel() {
                       </div>
 
                       <Link href="/pricing">
-                        <Button className="w-full gap-2" data-testid="button-upgrade-plan">
+                        <Button className="w-full gap-2" disabled={!isOnline} data-testid="button-upgrade-plan">
                           <Crown className="h-4 w-4" />
                           Upgrade for More Credits
                         </Button>
