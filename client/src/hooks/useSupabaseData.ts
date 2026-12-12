@@ -113,7 +113,7 @@ export function useUnreadNotifications() {
     queryKey: ['supabase', 'notifications-unread', user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
-      return getOrFetchOfflineData(user.id, "notifications", async () => {
+      return getOrFetchOfflineData(user.id, "notifications-unread", async () => {
         const { data, error } = await notificationsDb.getUnread(user.id);
         if (error) throw error;
         return data || [];
