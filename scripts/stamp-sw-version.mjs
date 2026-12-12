@@ -31,11 +31,12 @@ for (const entry of Object.values(manifest)) {
   if (Array.isArray(record.assets)) manifestAssets.push(...record.assets);
 }
 
-const appAssets = [...new Set([...htmlAssets, ...manifestAssets]
+const candidates = [...htmlAssets, ...manifestAssets]
   .filter((asset) => typeof asset === "string")
   .map((asset) => asset.startsWith("/") ? asset : `/${asset}`)
   .filter((asset) => asset.startsWith("/assets/") && allowedAsset.test(asset))
-  .filter((asset) => existsSync(path.join(publicDir, asset.replace(/^\//, ""))))];
+  .filter((asset) => existsSync(path.join(publicDir, asset.replace(/^\//, ""))));
+const appAssets = [...new Set(candidates)];
 
 if (!appAssets.some((asset) => /\.(?:js|mjs)$/i.test(asset))) {
   throw new Error("[stamp-sw-version] No built JavaScript assets were found; refusing to publish an incomplete offline worker.");
