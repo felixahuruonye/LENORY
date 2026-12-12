@@ -51,9 +51,7 @@ const OR_GEM = M("openrouter", "google/gemini-2.5-flash", "Gemini 2.5 Flash (OR)
 // Groq: production IDs that stay on the free/paid catalog; OSS models when available
 const OSS120 = M("groq", "openai/gpt-oss-120b", "GPT-OSS 120B");
 const QWEN = M("groq", "qwen/qwen3.8-27b", "Qwen3.8 27B"); // updated from qwen3-32b which 404'd
-const LLAMA70 = M("groq", "llama-3.3-70b-versatile", "Llama 3.3 70B");
 const OSS20 = M("groq", "openai/gpt-oss-20b", "GPT-OSS 20B");
-const LLAMA8 = M("groq", "llama-3.1-8b-instant", "Llama 3.1 8B");
 // Gemini Vision/chat — stable 2.x first, then 3.x if the key has them
 const G25 = M("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash");
 const G20 = M("gemini", "gemini-2.0-flash", "Gemini 2.0 Flash");
@@ -62,8 +60,8 @@ const G3 = M("gemini", "gemini-3.6-flash", "Gemini 3.6 Flash");
 const GLITE = M("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite");
 export type ChatLane = "ultra" | "fast" | "vision";
 export const LANE_ORDER: Record<ChatLane, { heavy: ModelSpec[]; simple: ModelSpec[] }> = {
-  ultra: { heavy: [SONNET, GLM, DSEEK, SONNET_ALT, OR_GEM], simple: [DSEEK, OR_GEM, GLM, SONNET] },
-  fast: { heavy: [OSS120, QWEN, LLAMA70, OSS20], simple: [LLAMA8, OSS20, QWEN, LLAMA70] },
+  ultra: { heavy: [SONNET, GLM, OR_GEM, DSEEK, SONNET_ALT], simple: [GLM, OR_GEM, SONNET, DSEEK] },
+  fast: { heavy: [OSS120, QWEN, OSS20], simple: [OSS20, QWEN, OSS120] },
   vision: { heavy: [G25, G20, G35, G3, GLITE], simple: [G20, G25, GLITE, G35] },
 };
 
@@ -265,8 +263,13 @@ export async function chatCompletionWithFailover(
 
 /** Best currently-working Gemini model id (used by every direct Gemini feature call). */
 export function pickGeminiModel(heavy = false): string {
-  for (const spec of laneChain("vision", heavy)) if (!isOnCooldown(spec)) return spec.model;
-  return laneChain("vision", heavy)[0].model;
+  const chain = laneChain("vision", heavy);
+  for (const spec of chain) {
+    if (!isDead(spec) && !isOnCooldown(spec) && laneKeyOk(spec)) return spec.model;
+  }
+  const fallback = chain.find((spec) => !isDead(spec) && laneKeyOk(spec));
+  if (fallback) return fallback.model;
+  throw new Error("No available Gemini model is configured for this LENORY request.");
 }
 
 // Lets Felix (or an admin panel) check what's currently on cooldown and when
@@ -610,7 +613,7 @@ export async function validateLaneModels(): Promise<ModelCheck[]> {
   try { const k = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY; if (k) { const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${k}`, { signal: AbortSignal.timeout(10000) }); if (r.ok) lists.gemini = ((await r.json()) as any).models.filter((m: any) => (m.supportedGenerationMethods || []).includes("generateContent")).map((m: any) => String(m.name).replace(/^models\//, "")); } } catch {}
   const seen = new Set<ModelSpec>();
   for (const lane of ["ultra", "fast", "vision"] as ChatLane[]) {
-    for (const spec of LANE_ORDER[lane].heavy) {
+    for (const spec of [...LANE_ORDER[lane].heavy, ...LANE_ORDER[lane].simple]) {
       if (seen.has(spec)) continue; seen.add(spec);
       const list = lists[spec.provider];
       if (!list) { out.push({ lane, label: spec.label, model: spec.model, status: "unknown", detail: "could not read the provider's model list (key missing or provider down)" }); continue; }
@@ -624,7 +627,7 @@ export async function validateLaneModels(): Promise<ModelCheck[]> {
   }
   return out;
 }
-setTimeout(() => { validateLaneModels().then((r) => { const bad = r.filter((x) => x.status !== "ok"); console.log(`[models] self-check: ${r.length - bad.length}/${r.length} lane models confirmed${bad.length ? "; problems: " + bad.map((b) => `${b.label} ${b.status}`).join(", ") : ""}`); }).catch(() => {}); }, 8000).unref?.();
+setTimeout(() => { validateLaneModels().then((r) => { const available = r.filter((x) => x.status === "ok" || x.status === "renamed"); const bad = r.filter((x) => x.status === "missing" || x.status === "unknown"); console.log(`[models] self-check: ${available.length}/${r.length} lane models available${bad.length ? "; unavailable: " + bad.map((b) => `${b.label} ${b.status}`).join(", ") : ""}`); }).catch(() => {}); }, 8000).unref?.();
 setInterval(() => { validateLaneModels().catch(() => {}); }, 6 * 3600_000).unref?.();
 
 /** Fire a tiny request against the preferred model of each lane so the first
@@ -636,7 +639,7 @@ export async function warmPreferredModels(): Promise<void> {
   // Prefer the cheapest/simple model per lane so we don't burn expensive quota.
   for (const lane of ["fast", "ultra", "vision"] as ChatLane[]) {
     const chain = laneChain(lane, false);
-    const spec = chain.find((s) => !isOnCooldown(s) && laneKeyOk(s)) || chain[0];
+    const spec = chain.find((s) => !isDead(s) && !isOnCooldown(s) && laneKeyOk(s));
     if (!spec || !laneKeyOk(spec)) continue;
     jobs.push(
       callModel(spec, tiny as ChatMsg[])
