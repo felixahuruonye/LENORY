@@ -9,6 +9,7 @@ export default defineConfig({
   root: 'client',
   build: {
     outDir: '../dist/public',
+    manifest: true,
     emptyOutDir: true,
   },
   plugins: [react()],
