@@ -8,6 +8,8 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { queryClient, apiRequest, getQueryFn } from '@/lib/queryClient';
+import { getOrFetchOfflineData } from '@/lib/offlineDataCache';
+import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 
 const EXAM_TYPES = ['JAMB', 'WAEC', 'NECO', 'SAT', 'GRE', 'GMAT'];
 const SUBJECTS: Record<string, string[]> = {
@@ -21,6 +23,7 @@ const SUBJECTS: Record<string, string[]> = {
 
 export default function CBTModeEnhanced() {
   const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const { toast } = useToast();
   const [view, setView] = useState<'dashboard' | 'config' | 'loading' | 'exam' | 'results' | 'analytics'>('dashboard');
   
@@ -43,14 +46,26 @@ export default function CBTModeEnhanced() {
 
   // Fetch exam history
   const { data: examHistory = [] } = useQuery<any[]>({
-    queryKey: ['/api/cbt/history'],
-    queryFn: getQueryFn({ on401: 'throw' }),
+    queryKey: ['/api/cbt/history', user?.id],
+    queryFn: async () => {
+      if (!user?.id) return [];
+      return getOrFetchOfflineData(user.id, 'cbt-history', async () => {
+        const res = await apiRequest('GET', '/api/cbt/history');
+        return res.json();
+      });
+    },
   });
 
   // Fetch analytics
   const { data: analytics = [] } = useQuery<any[]>({
-    queryKey: ['/api/cbt/analytics'],
-    queryFn: getQueryFn({ on401: 'throw' }),
+    queryKey: ['/api/cbt/analytics', user?.id],
+    queryFn: async () => {
+      if (!user?.id) return [];
+      return getOrFetchOfflineData(user.id, 'cbt-analytics', async () => {
+        const res = await apiRequest('GET', '/api/cbt/analytics');
+        return res.json();
+      });
+    },
   });
 
   // Grade exam mutation
@@ -64,8 +79,8 @@ export default function CBTModeEnhanced() {
       setExamResult(data.gradingResult);
       setView('results');
       setIsExamActive(false);
-      queryClient.invalidateQueries({ queryKey: ['/api/cbt/history'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/cbt/analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/cbt/history', user?.id] });
+      queryClient.invalidateQueries({ queryKey: ['/api/cbt/analytics', user?.id] });
       toast({ title: '✅ Exam Graded by LENORY!', description: `Your score: ${data.gradingResult.score}%` });
     },
     onError: (error: any) => {
@@ -156,13 +171,17 @@ export default function CBTModeEnhanced() {
     try {
       const questions: Record<string, any[]> = {};
       for (const subject of selectedSubjects) {
-        const res = await apiRequest('POST', '/api/cbt/generate-questions', {
-          examType: selectedExamType,
-          subject,
-          count: 50,
+        if (!user?.id) throw new Error('Please sign in to load exam questions.');
+        questions[subject] = await getOrFetchOfflineData(user.id, `cbt-questions:${selectedExamType}:${subject}`, async () => {
+          const res = await apiRequest('POST', '/api/cbt/generate-questions', {
+            examType: selectedExamType,
+            subject,
+            count: 50,
+          });
+          const data = await res.json();
+          if (!Array.isArray(data.questions) || data.questions.length === 0) throw new Error('No questions were returned for this subject.');
+          return data.questions;
         });
-        const data = await res.json();
-        questions[subject] = data.questions || [];
         setLoadingProgress((prev) => Math.min(prev + Math.floor(100 / selectedSubjects.length), 90));
       }
 
@@ -309,6 +328,7 @@ export default function CBTModeEnhanced() {
   if (view === 'results' && examResult) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-background to-secondary/5 p-8">
+        {!isOnline && <div className="max-w-4xl mx-auto mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline CBT: you can view saved exam history and analytics, and start only question sets previously generated on this device. Online grading and deleting history require internet.</div>}
         <div className="max-w-4xl mx-auto">
           <div className="flex items-center justify-between mb-8">
             <h1 className="text-4xl font-bold flex items-center gap-3">
