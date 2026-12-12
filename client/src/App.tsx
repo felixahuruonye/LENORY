@@ -7,6 +7,7 @@ import { ThemeProvider } from "@/components/ThemeProvider";
 import { VoiceCallProvider } from "@/contexts/VoiceCallContext";
 import VoiceOrb from "@/components/VoiceOrb";
 import UpdateAvailableBanner from "@/components/UpdateAvailableBanner";
+import OfflineStatusBanner from "@/components/OfflineStatusBanner";
 import { useAuth } from "@/hooks/useAuth";
 import HeyLenoryButton from "@/components/HeyLenoryButton";
 import Landing from "@/pages/Landing";
@@ -195,6 +196,7 @@ function App() {
             <GlobalVoiceButton />
             <VoiceOrb />
             <UpdateAvailableBanner />
+            <OfflineStatusBanner />
           </VoiceCallProvider>
         </TooltipProvider>
       </ThemeProvider>
