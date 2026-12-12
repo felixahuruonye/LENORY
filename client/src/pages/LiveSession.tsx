@@ -182,11 +182,14 @@ async function authFetch(url: string, init: RequestInit = {}) {
   return fetch(url, { ...init, headers: { ...headers, ...(init.headers || {}) } });
 }
 
-const IDB_NAME = "lenory-wmn-recordings"; const IDB_STORE = "chunks";
+const IDB_NAME = "lenory-wmn-recordings"; const IDB_STORE = "chunks"; const IDB_DRAFTS = "drafts";
 function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
-    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE, { keyPath: "id" }); };
+    const req = indexedDB.open(IDB_NAME, 2);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE, { keyPath: "id" });
+      if (!req.result.objectStoreNames.contains(IDB_DRAFTS)) req.result.createObjectStore(IDB_DRAFTS, { keyPath: "id" });
+    };
     req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
   });
 }
@@ -195,6 +198,33 @@ async function idbPut(record: { id: string; blobs: Blob[]; meta: any }) {
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, "readwrite");
     tx.objectStore(IDB_STORE).put(record); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
+  });
+}
+async function idbPutDraft(record: { id: string; userId: string; notebookId: string; topicId: string; pageIndex: number; content: string; savedAt: number }) {
+  const db = await openIdb();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_DRAFTS, "readwrite");
+    tx.objectStore(IDB_DRAFTS).put(record);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error || new Error("Offline note save aborted")); };
+  });
+}
+async function idbGetDraft(id: string): Promise<any | null> {
+  const db = await openIdb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(IDB_DRAFTS, "readonly").objectStore(IDB_DRAFTS).get(id);
+    req.onsuccess = () => { db.close(); resolve(req.result || null); };
+    req.onerror = () => { db.close(); reject(req.error); };
+  });
+}
+async function idbDeleteDraft(id: string) {
+  const db = await openIdb();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_DRAFTS, "readwrite");
+    tx.objectStore(IDB_DRAFTS).delete(id);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
   });
 }
 
@@ -867,10 +897,6 @@ export default function LiveSession() {
     noteText?: string;
   }) => {
     if (!selectedNotebook || !selectedTopic) return;
-    if (!navigator.onLine) {
-      toast({ title: "Offline", description: "Changes are on screen only until you are online.", variant: "destructive" });
-      return;
-    }
     try {
       const existingDoc = parseTopicPayload(selectedTopic.extracted_text || selectedTopic.extractedText);
       let pages = getTopicPages(existingDoc);
@@ -904,6 +930,18 @@ export default function LiveSession() {
       pages = pages.map((pg, i) => (i === idx ? updated : pg));
       const doc: TopicPayload = { version: 2, pages };
       const content = JSON.stringify(doc);
+      const offlineDraftId = user?.id ? `${user.id}:${selectedNotebook.id}:${selectedTopic.id}:${idx}` : null;
+      if (!navigator.onLine) {
+        if (!user?.id || !offlineDraftId) throw new Error("Sign in to save an offline note on this device.");
+        await idbPutDraft({
+          id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id,
+          topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now(),
+        });
+        setTopicPages(pages);
+        setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content, size_bytes: content.length });
+        toast({ title: "Saved on this device", description: "Your lecture notes and transcript are stored locally. Reconnect and use Save to sync them to LENORY." });
+        return;
+      }
       const res = await authFetch(
         `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
         {
@@ -923,6 +961,7 @@ export default function LiveSession() {
         extractedText: content,
         size_bytes: content.length,
       });
+      if (offlineDraftId) { try { await idbDeleteDraft(offlineDraftId); } catch {} }
     } catch (e: any) {
       console.warn("persistLiveClassPage", e);
       toast({
@@ -930,6 +969,23 @@ export default function LiveSession() {
         description: e?.message || "Try Save Transcription again.",
         variant: "destructive",
       });
+    }
+  };
+
+  const restoreOfflineTopicDraft = async (topic: TopicFile, pageIndex: number) => {
+    if (!user?.id || !selectedNotebook) return;
+    const id = `${user.id}:${selectedNotebook.id}:${topic.id}:${pageIndex}`;
+    try {
+      const draft = await idbGetDraft(id);
+      if (!draft || Date.now() - draft.savedAt > 7 * 24 * 60 * 60 * 1000) return;
+      const pages = getTopicPages(parseTopicPayload(draft.content));
+      if (!pages.length) return;
+      setTopicPages(pages);
+      setSelectedTopic({ ...topic, extracted_text: draft.content, extractedText: draft.content, size_bytes: draft.content.length });
+      applyTopicPage(pages[Math.min(pageIndex, pages.length - 1)]);
+      toast({ title: "Offline draft restored", description: "Your latest locally saved lecture notes are available on this device." });
+    } catch (error) {
+      console.warn("Could not restore offline lecture draft:", error);
     }
   };
 
@@ -1871,6 +1927,7 @@ export default function LiveSession() {
                         setSelectedPageIndex(idx);
                         const page = pages[idx] || null;
                         applyTopicPage(page);
+                        void restoreOfflineTopicDraft(t, idx);
                         setTopicTab(page?.formattedNotes ? "note" : "live");
                         setView("topic");
                       }}>
@@ -2491,7 +2548,7 @@ export default function LiveSession() {
                 <div className="w-14 h-14 rounded-full bg-red-500/15 flex items-center justify-center"><Mic className="w-7 h-7 text-red-500" /></div>
                 Record
               </button>
-              <button type="button" disabled={!isOnline} className="flex flex-col items-center gap-1 text-sm disabled:opacity-40" onClick={() => {
+              <button type="button" className="flex flex-col items-center gap-1 text-sm" onClick={() => {
                 if (!topicName.trim()) { toast({ title: "Enter a topic title first", variant: "destructive" }); return; }
                 createTopicMutation.mutate(topicName.trim(), { onSuccess: () => fileInputRef.current?.click() });
               }}>
