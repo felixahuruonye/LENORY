@@ -276,7 +276,8 @@ function Notifications() {
           </div>
         </div>
 
-        {!isOnline && <p className="text-amber-300 text-sm mb-4">Offline: previously loaded notifications and exam history are viewable. Sending, marking read and deleting require internet.</p>}\n        <p className="text-gray-400 mb-6">
+        {!isOnline && <p className="text-amber-300 text-sm mb-4">Offline: previously loaded notifications and exam history are viewable. Sending, marking read and deleting require internet.</p>}
+        <p className="text-gray-400 mb-6">
           {unreadCount > 0 ? `${unreadCount} unread` : "All caught up!"}
         </p>
 
