@@ -2484,7 +2484,7 @@ export default function LiveSession() {
               <input value={topicName} onChange={(e) => setTopicName(e.target.value)} placeholder="e.g. Cell Division — Week 3" className="mt-1 w-full px-3 py-2 text-sm rounded-lg border bg-muted/30 focus:outline-none focus:ring-1 focus:ring-primary" />
             </div>
             <div className="flex items-center justify-center gap-6 py-4 border rounded-xl bg-muted/20">
-              <button type="button" className="flex flex-col items-center gap-1 text-sm" onClick={() => {
+              <button type="button" disabled={!isOnline} className="flex flex-col items-center gap-1 text-sm disabled:opacity-40" onClick={() => {
                 if (!topicName.trim()) { toast({ title: "Enter a topic title first", variant: "destructive" }); return; }
                 createTopicMutation.mutate(topicName.trim(), { onSuccess: () => setShowStartRecCard(true) });
               }}>
