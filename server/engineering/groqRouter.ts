@@ -13,24 +13,24 @@ interface GroqModelConfig {
 // Groq model pools per role — ordered by preference
 const GROQ_MODEL_POOLS: Record<ModelRole, GroqModelConfig[]> = {
   investigator: [
-    { model: "llama-3.3-70b-versatile", temperature: 0.2, maxTokens: 8000, label: "Llama 3.3 70B" },
-    { model: "llama-3.1-70b-versatile", temperature: 0.2, maxTokens: 8000, label: "Llama 3.1 70B" },
-    { model: "deepseek-r1-distill-llama-70b", temperature: 0.2, maxTokens: 8000, label: "DeepSeek R1 70B" },
+    { model: "openai/gpt-oss-120b", temperature: 0.2, maxTokens: 8000, label: "GPT-OSS 120B" },
+    { model: "qwen/qwen3.8-27b", temperature: 0.2, maxTokens: 8000, label: "Qwen 3.8 27B" },
+    { model: "openai/gpt-oss-20b", temperature: 0.2, maxTokens: 8000, label: "GPT-OSS 20B" },
   ],
   coder: [
-    { model: "llama-3.3-70b-versatile", temperature: 0.1, maxTokens: 16000, label: "Llama 3.3 70B" },
-    { model: "llama-3.1-70b-versatile", temperature: 0.1, maxTokens: 16000, label: "Llama 3.1 70B" },
-    { model: "deepseek-r1-distill-llama-70b", temperature: 0.1, maxTokens: 16000, label: "DeepSeek R1 70B" },
+    { model: "openai/gpt-oss-120b", temperature: 0.1, maxTokens: 16000, label: "GPT-OSS 120B" },
+    { model: "qwen/qwen3.8-27b", temperature: 0.1, maxTokens: 16000, label: "Qwen 3.8 27B" },
+    { model: "openai/gpt-oss-20b", temperature: 0.1, maxTokens: 16000, label: "GPT-OSS 20B" },
   ],
   reviewer_1: [
-    { model: "llama-3.1-70b-versatile", temperature: 0.2, maxTokens: 8000, label: "Llama 3.1 70B" },
-    { model: "gemma2-9b-it", temperature: 0.2, maxTokens: 8000, label: "Gemma 2 9B" },
-    { model: "llama-3.3-70b-versatile", temperature: 0.2, maxTokens: 8000, label: "Llama 3.3 70B" },
+    { model: "qwen/qwen3.8-27b", temperature: 0.2, maxTokens: 8000, label: "Qwen 3.8 27B" },
+    { model: "openai/gpt-oss-20b", temperature: 0.2, maxTokens: 8000, label: "GPT-OSS 20B" },
+    { model: "openai/gpt-oss-120b", temperature: 0.2, maxTokens: 8000, label: "GPT-OSS 120B" },
   ],
   reviewer_2: [
-    { model: "gemma2-9b-it", temperature: 0.2, maxTokens: 8000, label: "Gemma 2 9B" },
-    { model: "llama-3.1-8b-instant", temperature: 0.2, maxTokens: 8000, label: "Llama 3.1 8B" },
-    { model: "llama-3.1-70b-versatile", temperature: 0.2, maxTokens: 8000, label: "Llama 3.1 70B" },
+    { model: "openai/gpt-oss-20b", temperature: 0.2, maxTokens: 8000, label: "GPT-OSS 20B" },
+    { model: "qwen/qwen3.8-27b", temperature: 0.2, maxTokens: 8000, label: "Qwen 3.8 27B" },
+    { model: "openai/gpt-oss-120b", temperature: 0.2, maxTokens: 8000, label: "GPT-OSS 120B" },
   ],
 };
 
