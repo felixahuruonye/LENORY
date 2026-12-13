@@ -365,19 +365,18 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     if (!navigator.onLine) break;
     const file = item.file;
     try {
-      const downloaded = await fetchWithTimeout(item.originalUrl, {
+      const maxOriginalBytes = 80 * 1024 * 1024;
+      const blob = await fetchWithTimeout(item.originalUrl, {
         headers: token ? { Authorization: "Bearer " + token } : {},
         cache: "no-store",
       }, 60000, async (response) => {
         if (!response.ok) throw new Error("HTTP " + response.status);
         const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
-        const maxOriginalBytes = 80 * 1024 * 1024;
         if (announcedSize > maxOriginalBytes || !await hasOfflineStorageRoom(announcedSize)) {
           throw new Error("File exceeds the offline storage limit or available device space");
         }
-        return { announcedSize, blob: await response.blob() };
+        return await response.blob();
       });
-      const blob = downloaded.blob;
       if (blob.size > maxOriginalBytes || !await hasOfflineStorageRoom(blob.size)) {
         throw new Error("File exceeds the offline storage limit or available device space");
       }
