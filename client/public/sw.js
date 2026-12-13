@@ -97,8 +97,15 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
-      // App-shell first: direct routes such as /dashboard must still boot
-      // when Android has killed the PWA and there is no network.
+      // A cold PWA launch must not wait for the network. Serve the already
+      // precached app shell first (including direct routes such as /dashboard),
+      // then refresh the root shell in the background when connectivity exists.
+      const cachedShell =
+        (await cache.match(request, { ignoreSearch: true })) ||
+        (await cache.match('/')) ||
+        (await cache.match('/index.html'));
+      if (cachedShell) return cachedShell;
+
       try {
         const response = await fetch(request);
         if (response.ok) {
@@ -107,11 +114,8 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       } catch {
-        return (await cache.match(request, { ignoreSearch: true })) ||
-          (await cache.match('/')) ||
-          (await cache.match('/index.html')) ||
-          (await cache.match(OFFLINE_URL)) ||
-          new Response('LENORY is offline and its app shell is not available on this device yet. Connect once to load and save the app.', {
+        return (await cache.match(OFFLINE_URL)) ||
+          new Response('LENORY app shell is not cached yet. Connect once to install the offline app, then reopen it.', {
             status: 503,
             headers: { 'Content-Type': 'text/plain; charset=utf-8' },
           });
