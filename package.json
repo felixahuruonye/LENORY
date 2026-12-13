@@ -114,7 +114,8 @@
     "yaml": "^2.9.1",
     "zod": "^3.25.76",
     "zod-validation-error": "^3.5.4",
-    "livekit-server-sdk": "^2.13.3"
+    "livekit-server-sdk": "^2.13.3",
+    "dexie": "^4.0.11"
   },
   "devDependencies": {
     "@replit/vite-plugin-cartographer": "^0.4.4",
