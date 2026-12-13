@@ -256,14 +256,14 @@ async function runOfflinePreload(queryClient: QueryClient, userId: string): Prom
 
   // PRIORITY 1 — Chat sessions and their messages. Save the session list
   // immediately, then save each conversation as soon as its response arrives.
-  publishProgress("Downloading chat history first");
+  publishProgress("Checking saved chats for new messages");
   const sessionsRaw = await fetchOfflineJson("/api/chat/sessions", token);
   const sessions = Array.isArray(sessionsRaw) ? sessionsRaw : [];
   if (sessionsRaw === null) downloadFailures += 1;
   else {
     downloadTotal += sessions.length + 1;
     await setAndPersist(["/api/chat/sessions"], sessions);
-    publishProgress("Chat list saved on this device");
+    publishProgress("Chat list checked and saved");
   }
 
   if (sessionsRaw !== null) {
