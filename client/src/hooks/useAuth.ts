@@ -69,41 +69,49 @@ export function useAuth() {
   useEffect(() => {
     let isMounted = true;
 
+    // Restore the last same-device identity immediately. navigator.onLine is
+    // not a reliable test for real internet access (mobile networks can report
+    // online while DNS/API access is unavailable), so do not make local app
+    // visibility depend on a cloud round-trip.
+    let cachedProfile: User | null = null;
+    try {
+      const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null');
+      if (cached?.id) cachedProfile = cached as User;
+    } catch {}
+    if (cachedProfile && isMounted) {
+      setUser(cachedProfile);
+      setIsLoading(false);
+    }
+
     const initAuth = async () => {
-      // Paint the saved same-device identity immediately; do not wait for an
-      // expired access token's network refresh before showing the dashboard.
-      if (!navigator.onLine) {
-        try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id && isMounted) { setUser(cached); setIsLoading(false); } } catch {}
-      }
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        // Supabase normally restores from local storage. Bound this wait so a
+        // stalled auth lock/storage operation cannot leave the app on a blank
+        // startup screen. A cached identity remains usable for local data.
+        const sessionResult: any = await Promise.race([
+          supabase.auth.getSession(),
+          new Promise((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]);
         if (!isMounted) return;
-        if (session?.user) {
-          // Paint instantly from auth metadata so the UI isn't blank...
+        if (sessionResult?.data?.session?.user) {
+          const session = sessionResult.data.session;
           const localUser = userFromAuth(session.user);
           setUser(localUser);
           try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(localUser)); } catch {}
-          // ...but the tier/plan shown is not trustworthy until this resolves.
-          // This was the root cause of "payment fixed in the database but the
-          // app still shows free everywhere": the old code treated the
-          // metadata guess as good enough and only patched it in the
-          // background, best-effort, with no retry — so a single slow or
-          // failed request left the user permanently stuck on stale data.
-          // The local auth session is enough to open the app offline.
-          // Resolve the server profile in the background so a slow/offline
-          // API never blocks the cached dashboard from rendering.
           setIsLoading(false);
           void fetchServerProfile(session.user.id, session.access_token).then((serverProfile) => {
             if (isMounted && serverProfile) {
               setUser(prev => prev ? { ...prev, ...serverProfile } : prev);
             }
           });
-          return;
+        } else if (sessionResult && !sessionResult?.data?.session && navigator.onLine) {
+          // A completed online session check confirms sign-out. A timeout or
+          // rejected/offline check must never erase the cached local identity.
+          setUser(null);
+          try { localStorage.removeItem('lenory:offline-auth-profile'); } catch {}
         }
-        if (!navigator.onLine) { try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id && isMounted) setUser(cached); } catch {} }
       } catch (err: any) {
-        console.warn('Auth init error:', err?.message);
-        if (!navigator.onLine) { try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id) setUser(cached); } catch {} }
+        console.warn('Auth init error; retaining same-device offline identity:', err?.message);
       } finally {
         if (isMounted) setIsLoading(false);
       }
