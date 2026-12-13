@@ -1,6 +1,6 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getLocalMeta, putLocalMeta, getLocalRecord, putLocalRecord } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getLocalMeta, putLocalMeta, getLocalRecord, getLocalRecords, putLocalRecord } from "@/lib/offlineDatabase";
 
 const LEGACY_DB_NAME = "lenory-offline-cache";
 const LEGACY_STORE_NAME = "query-cache";
@@ -118,7 +118,15 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
 
   if (sessionsRaw !== null) queryClient.setQueryData(["/api/chat/sessions"], sessions);
   if (foldersRaw !== null) queryClient.setQueryData(["/api/kb/folders"], folders);
-  if (history !== null) queryClient.setQueryData(["/api/cbt/history"], history);
+  const localAttempts = await getLocalRecords<any>(userId, "cbtAttempts");
+  const localHistory = localAttempts.map((row) => ({ ...row.value, id: row.id }));
+  if (history !== null || localHistory.length) {
+    const cloudHistory = Array.isArray(history) ? history : [];
+    const mergedHistory = [...cloudHistory, ...localHistory.filter((attempt: any) =>
+      !cloudHistory.some((remote: any) => String(remote.sessionId || remote.session_id || remote.id) === String(attempt.sessionId || attempt.id))
+    )];
+    queryClient.setQueryData(["/api/cbt/history"], mergedHistory);
+  }
   if (analytics !== null) queryClient.setQueryData(["/api/cbt/analytics"], analytics);
   if (facts !== null) queryClient.setQueryData(["/api/memory/facts"], facts);
   if (profile !== null) queryClient.setQueryData(["/api/memory/profile"], profile);
