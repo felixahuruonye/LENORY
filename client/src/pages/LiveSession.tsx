@@ -158,7 +158,9 @@ function loadPageIntoState(page: TopicPage | null | undefined) {
       segments: [] as TranscriptSegment[],
       duration: 0,
       photos: [] as string[],
+      photoBlobIds: [] as string[],
       recordingUrl: undefined as string | undefined,
+      recordingBlobId: undefined as string | undefined,
       language: "",
     };
   }
@@ -176,6 +178,7 @@ function loadPageIntoState(page: TopicPage | null | undefined) {
     segments: page.segments || [],
     duration: page.duration || 0,
     photos: page.photos || [],
+    photoBlobIds: page.photoBlobIds || [],
     recordingUrl,
     recordingBlobId: page.recordingBlobId,
     language: page.language || "",
@@ -847,12 +850,12 @@ export default function LiveSession() {
     setRecordingDuration(s.duration);
     setPhotos(s.photos);
     if (user?.id && s.photoBlobIds?.length) {
-      void Promise.all(s.photoBlobIds.map(async (blobId: string) => {
+      void Promise.all(s.photoBlobIds.map(async (blobId: string): Promise<string | null> => {
         const saved = await getOfflineBlob(user.id, blobId);
         return saved ? URL.createObjectURL(saved.blob) : null;
-      })).then((urls) => {
+      })).then((urls: Array<string | null>) => {
         const localUrls = urls.filter((url): url is string => !!url);
-        if (localUrls.length) setPhotos((current) => [...s.photos, ...localUrls]);
+        if (localUrls.length) setPhotos([...s.photos, ...localUrls]);
       }).catch((error) => console.warn("Could not restore offline lecture photos:", error));
     }
     setDetectedLanguage(s.language || "");
