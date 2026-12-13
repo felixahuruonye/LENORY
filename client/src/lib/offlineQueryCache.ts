@@ -74,6 +74,17 @@ async function migrateLegacyProjectQueue(userId: string) {
   }
   localStorage.removeItem(queueKey);
 }
+async function hasOfflineStorageRoom(requiredBytes = 0): Promise<boolean> {
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    if (!estimate?.quota || typeof estimate.usage !== "number") return true;
+    const safetyMargin = 8 * 1024 * 1024;
+    return estimate.quota - estimate.usage >= requiredBytes + safetyMargin;
+  } catch {
+    return true;
+  }
+}
+
 async function fetchOfflineJson(path: string, token: string): Promise<any | null> {
   try {
     const response = await fetch(path, {
@@ -113,7 +124,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   ]);
 
   const sessions = Array.isArray(sessionsRaw) ? sessionsRaw.slice(0, 100) : [];
-  const folders = Array.isArray(foldersRaw) ? foldersRaw.slice(0, 60) : [];
+  const folders = Array.isArray(foldersRaw) ? foldersRaw : [];
   const projects = Array.isArray(projectsRaw) ? projectsRaw.slice(0, 60) : [];
 
   if (sessionsRaw !== null) queryClient.setQueryData(["/api/chat/sessions"], sessions);
@@ -193,15 +204,20 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
             }
           } catch {}
         }
-        const originalUrl = file?.original_url || file?.file_url || file?.download_url || file?.url || file?.storage_url || file?.full_text_url || null;
+        // full_text_url may point to extracted text rather than the uploaded binary.
+        const originalUrl = file?.original_url || file?.file_url || file?.download_url || file?.url || file?.storage_url || null;
         if (file?.id && originalUrl && !await getOfflineBlob(userId, "kb-file-" + file.id)) {
           try {
             const response = await fetch(originalUrl, { headers: token ? { Authorization: "Bearer " + token } : {}, cache: "no-store" });
             if (response.ok) {
-              const blob = await response.blob();
-              if (blob.size <= 25 * 1024 * 1024) {
-                await putOfflineBlob(userId, "kb-file-" + file.id, blob, { name: file.name, mimeType: file.mime_type || blob.type, source: "knowledge-base-original" });
-                enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
+              const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
+              const maxOriginalBytes = 80 * 1024 * 1024;
+              if (announcedSize <= maxOriginalBytes && await hasOfflineStorageRoom(announcedSize)) {
+                const blob = await response.blob();
+                if (blob.size <= maxOriginalBytes && await hasOfflineStorageRoom(blob.size)) {
+                  await putOfflineBlob(userId, "kb-file-" + file.id, blob, { name: file.name, mimeType: file.mime_type || blob.type, source: "knowledge-base-original", size: blob.size });
+                  enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
+                }
               }
             }
           } catch {}
