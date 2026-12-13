@@ -64,7 +64,7 @@ async function uploadKbMediaBuffer(
     await ensureKbMediaBucket();
     ({ error } = await supabaseDb.storage
       .from(KB_MEDIA_BUCKET)
-      .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: false }));
+      .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: !!safeStableKey }));
   }
   if (error) {
     console.error("[kb media] upload error:", error.message);
