@@ -77,6 +77,7 @@ export default function ProjectWorkspace() {
       const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
       setProjects(merged);
       try { localStorage.setItem(cacheKey, JSON.stringify(merged)); } catch {}
+      void putLocalRecord(user.id, 'projects', 'all', merged).catch((error) => console.warn('Project snapshot save failed:', error));
       if (merged.length > 0) {
         setSelectedProject(merged[0]);
         void loadProjectTasks(merged[0].id);
