@@ -687,21 +687,36 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
     }
   };
 
-  try {
-    // Supabase persists the auth session locally; getSession reads that
-    // session without requiring a fresh profile/API request.
-    const { data: { session } } = await supabase.auth.getSession();
-    await activateUser(session?.user?.id || null);
-  } catch (error) {
-    console.warn("LENORY offline cache initialization skipped:", error);
-  }
-
+  // Attach auth listeners immediately, then restore the local account's
+  // IndexedDB records without waiting for Supabase. getSession can stall on a
+  // cold mobile launch (auth lock, storage contention, or a broken connection);
+  // it must never be a prerequisite for showing data already on this device.
   const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
     if (event === "SIGNED_OUT") {
       void activateUser(null);
     } else if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "INITIAL_SESSION") && session?.user?.id) {
       void activateUser(session.user.id);
     }
+  });
+
+  let cachedUserId: string | null = null;
+  try {
+    const cachedProfile = JSON.parse(localStorage.getItem("lenory:offline-auth-profile") || "null");
+    if (cachedProfile?.id) cachedUserId = String(cachedProfile.id);
+  } catch {}
+  if (cachedUserId) void activateUser(cachedUserId);
+
+  // Validate/refresh the Supabase session in the background with a hard bound.
+  // A timeout preserves the cached account and local database; it is not a sign-out.
+  void Promise.race([
+    supabase.auth.getSession(),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
+  ]).then(async (result: any) => {
+    const sessionUserId = result?.data?.session?.user?.id;
+    if (sessionUserId) await activateUser(String(sessionUserId));
+    else if (!cachedUserId && result) await activateUser(null);
+  }).catch((error) => {
+    console.warn("LENORY could not validate auth during startup; retaining local cache:", error);
   });
 
   const onReconnect = () => {
