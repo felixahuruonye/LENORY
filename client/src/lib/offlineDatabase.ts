@@ -195,6 +195,9 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
     if (operation.entity === 'memory') {
       if (operation.action === 'delete-fact') { url = '/api/memory/facts/' + encodeURIComponent(operation.recordId); method = 'DELETE'; }
       else if (operation.action === 'update-profile') { url = '/api/memory/profile'; method = 'PUT'; body = JSON.stringify(operation.payload); }
+    } else if (operation.entity === 'settings' && operation.action === 'update-preferences') {
+      url = '/api/user/preferences'; method = 'PATCH';
+      body = JSON.stringify({ preferences: payload.preferences || {} });
     } else if (operation.entity === 'project') {
       if (operation.action === 'create-project') {
         url = '/api/projects'; method = 'POST';
