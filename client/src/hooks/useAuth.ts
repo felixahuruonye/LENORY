@@ -70,6 +70,11 @@ export function useAuth() {
     let isMounted = true;
 
     const initAuth = async () => {
+      // Paint the saved same-device identity immediately; do not wait for an
+      // expired access token's network refresh before showing the dashboard.
+      if (!navigator.onLine) {
+        try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id && isMounted) { setUser(cached); setIsLoading(false); } } catch {}
+      }
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!isMounted) return;
