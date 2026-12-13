@@ -1,6 +1,6 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
 
 const DB_NAME = "lenory-offline-cache";
 const STORE_NAME = "query-cache";
@@ -47,83 +47,31 @@ async function writeCache(userId: string, state: unknown): Promise<void> {
   });
 }
 
-type OfflineProjectOperation =
-  | { id: string; type: "create-project"; localProjectId: string; name: string; description: string }
-  | { id: string; type: "create-task"; projectId: string; localTaskId: string; title: string; status: string };
-
-async function syncOfflineProjectOperations(userId: string, token: string) {
+/** Move the legacy project queue into the shared IndexedDB outbox exactly once. */
+async function migrateLegacyProjectQueue(userId: string) {
   const queueKey = "lenory:pending-project-ops:" + userId;
-  const mapKey = "lenory:project-id-map:" + userId;
-  let queue: OfflineProjectOperation[] = [];
-  let idMap: Record<string, string> = {};
+  let queue: any[] = [];
   try {
-    queue = JSON.parse(localStorage.getItem(queueKey) || "[]");
-    idMap = JSON.parse(localStorage.getItem(mapKey) || "{}");
-    if (!Array.isArray(queue)) queue = [];
+    const parsed = JSON.parse(localStorage.getItem(queueKey) || "[]");
+    queue = Array.isArray(parsed) ? parsed : [];
   } catch { return; }
   if (!queue.length) return;
-
-  const pending: OfflineProjectOperation[] = [];
   for (const operation of queue) {
-    try {
-      if (operation.type === "create-project") {
-        const response = await fetch("/api/projects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
-          credentials: "include",
-          body: JSON.stringify({ name: operation.name, description: operation.description }),
-        });
-        if (!response.ok) { pending.push(operation); continue; }
-        const remote = await response.json();
-        if (!remote?.id) { pending.push(operation); continue; }
-        idMap[operation.localProjectId] = remote.id;
-        try {
-          const key = "lenory:projects:" + userId;
-          const cached = JSON.parse(localStorage.getItem(key) || "[]");
-          const next = (Array.isArray(cached) ? cached : []).map((project: any) =>
-            project.id === operation.localProjectId ? { ...remote, isPendingSync: false } : project
-          );
-          localStorage.setItem(key, JSON.stringify(next));
-        } catch {}
-      } else if (operation.type === "create-task") {
-        const remoteProjectId = idMap[operation.projectId] || operation.projectId;
-        if (String(remoteProjectId).startsWith("local-")) { pending.push(operation); continue; }
-        const response = await fetch("/api/projects/" + encodeURIComponent(remoteProjectId) + "/tasks", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
-          credentials: "include",
-          body: JSON.stringify({ title: operation.title, status: operation.status }),
-        });
-        if (!response.ok) { pending.push(operation); continue; }
-        const remoteTask = await response.json();
-        if (!remoteTask?.id) { pending.push(operation); continue; }
-        idMap[operation.localTaskId] = remoteTask.id;
-        try {
-          const localKey = "lenory:project-tasks:" + userId + ":" + operation.projectId;
-          const localTasks = JSON.parse(localStorage.getItem(localKey) || "[]");
-          const merged = (Array.isArray(localTasks) ? localTasks : []).map((task: any) =>
-            task.id === operation.localTaskId ? { ...remoteTask, isPendingSync: false } : task
-          );
-          localStorage.setItem(localKey, JSON.stringify(merged));
-          const remoteKey = "lenory:project-tasks:" + userId + ":" + remoteProjectId;
-          localStorage.setItem(remoteKey, JSON.stringify(merged));
-        } catch {}
-      }
-    } catch {
-      pending.push(operation);
+    const operationId = String(operation.id || ("project-" + crypto.randomUUID()));
+    if (operation.type === "create-project") {
+      await enqueueOfflineOperation({
+        userId, operationId, entity: "project", action: "create-project",
+        recordId: String(operation.localProjectId), payload: { name: operation.name, description: operation.description || "" },
+      });
+    } else if (operation.type === "create-task") {
+      await enqueueOfflineOperation({
+        userId, operationId, entity: "project", action: "create-task",
+        recordId: String(operation.localTaskId), payload: { projectId: operation.projectId, title: operation.title, status: operation.status || "pending" },
+      });
     }
   }
-  try {
-    localStorage.setItem(queueKey, JSON.stringify(pending));
-    localStorage.setItem(mapKey, JSON.stringify(idMap));
-  } catch {}
-  if (pending.length !== queue.length) {
-    window.dispatchEvent(new CustomEvent("lenory:offline-sync-complete", {
-      detail: { remaining: pending.length },
-    }));
-  }
+  localStorage.removeItem(queueKey);
 }
-
 async function fetchOfflineJson(path: string, token: string): Promise<any | null> {
   try {
     const response = await fetch(path, {
@@ -148,8 +96,8 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || session.user.id !== userId) return;
   const token = session.access_token || "";
+  await migrateLegacyProjectQueue(userId);
   await syncOfflineOperations(userId, token);
-  await syncOfflineProjectOperations(userId, token);
 
   const [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile] = await Promise.all([
     fetchOfflineJson("/api/chat/sessions", token),
