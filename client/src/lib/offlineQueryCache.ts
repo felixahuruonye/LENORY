@@ -329,6 +329,10 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
         const cached = await readCache(userId);
         if (activation !== activationVersion) return;
         if (cached?.state) hydrate(queryClient, cached.state as Parameters<typeof hydrate>[1]);
+      } catch (error) {
+        console.warn("LENORY legacy offline cache could not be restored:", error);
+      }
+      try {
         const durableRecords = await loadQueryRecords(userId);
         if (activation !== activationVersion) return;
         for (const record of durableRecords) {
@@ -339,7 +343,7 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
         }
         console.info("[LENORY offline] Restored durable local query records:", durableRecords.length);
       } catch (error) {
-        console.warn("LENORY offline cache could not be restored:", error);
+        console.warn("LENORY durable local query records could not be restored:", error);
       }
     }
     if (activation !== activationVersion) return;
