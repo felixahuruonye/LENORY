@@ -181,7 +181,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   if (imageHistory !== null) queryClient.setQueryData(["/api/images/history"], { images: generatedImages });
   for (let i = 0; i < generatedImages.length; i += 3) {
     await Promise.all(generatedImages.slice(i, i + 3).map(async (image: any) => {
-      if (!image?.id || !image?.imageUrl) return;
+      if (!image?.id || !image?.imageUrl) { reportDownload("Checking saved images"); return; }
       try {
         if (await getOfflineBlob(userId, "generated-image-" + image.id)) return;
         const response = await fetch(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
@@ -193,7 +193,10 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
           mimeType: blob.type, size: blob.size,
         });
       } catch (error) {
+        downloadFailures += 1;
         console.warn("[LENORY offline] Generated image binary cache failed:", image.id, error);
+      } finally {
+        reportDownload("Saving your generated images");
       }
     }));
   }
@@ -201,7 +204,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   // Cache every folder's file metadata and extracted text, even if unopened.
   for (let i = 0; i < folders.length; i += 3) {
     await Promise.all(folders.slice(i, i + 3).map(async (folder: any) => {
-      if (!folder?.id) return;
+      if (!folder?.id) { reportDownload("Checking your Knowledge Base"); return; }
       const detail = await fetchOfflineJson("/api/kb/folders/" + encodeURIComponent(folder.id), token);
       if (detail === null) { downloadFailures += 1; reportDownload("Checking your Knowledge Base"); return; }
       const files = Array.isArray(detail) ? detail : (Array.isArray(detail.files) ? detail.files : []);
