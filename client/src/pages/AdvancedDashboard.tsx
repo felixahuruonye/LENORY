@@ -1,4 +1,5 @@
 import ImageHistoryDialog from "@/components/ImageHistoryDialog";
+import OfflineSyncFooter from "@/components/OfflineSyncFooter";
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useCredits } from "@/hooks/useCredits";
@@ -322,7 +323,7 @@ export default function AdvancedDashboard() {
         </div>
       </header>
 
-      <main className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-28">
         {/* Greeting Section */}
         <div className="mb-8 sm:mb-12">
           <div className="flex items-start justify-between flex-wrap gap-4">
@@ -574,6 +575,7 @@ export default function AdvancedDashboard() {
         </DialogContent>
       </Dialog>
 
+      <OfflineSyncFooter />
     </div>
   );
 }

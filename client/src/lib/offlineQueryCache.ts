@@ -93,9 +93,13 @@ async function fetchOfflineJson(path: string, token: string): Promise<any | null
       credentials: "include",
       cache: "no-store",
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.warn("[LENORY offline] Cloud download failed:", path, "HTTP", response.status);
+      return null;
+    }
     return await response.json();
-  } catch {
+  } catch (error) {
+    console.warn("[LENORY offline] Cloud download request failed:", path, error);
     return null;
   }
 }
@@ -125,10 +129,10 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     fetchOfflineJson("/api/images/history", token),
   ]);
 
-  const sessions = Array.isArray(sessionsRaw) ? sessionsRaw.slice(0, 100) : [];
+  const sessions = Array.isArray(sessionsRaw) ? sessionsRaw : [];
   const folders = Array.isArray(foldersRaw) ? foldersRaw : [];
-  const projects = Array.isArray(projectsRaw) ? projectsRaw.slice(0, 60) : [];
-  const generatedImages = Array.isArray(imageHistory?.images) ? imageHistory.images.slice(0, 30) : [];
+  const projects = Array.isArray(projectsRaw) ? projectsRaw : [];
+  const generatedImages = Array.isArray(imageHistory?.images) ? imageHistory.images : [];
   let downloadFailures = [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile, imageHistory].filter((value) => value === null).length;
   let downloadCompleted = 0;
   let downloadTotal = Math.max(1, sessions.length + generatedImages.length + folders.length + projects.length);
