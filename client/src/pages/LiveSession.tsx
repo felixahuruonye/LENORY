@@ -987,7 +987,6 @@ export default function LiveSession() {
     }
   };
 
-  const liveSaveTimer = (globalThis as any).__lenoryLiveSaveTimer as { id?: any } | undefined;
   if (!(globalThis as any).__lenoryLiveSaveTimer) (globalThis as any).__lenoryLiveSaveTimer = { id: null };
 
   const commitSegments = (segs: TranscriptSegment[], syncNote = true) => {
@@ -1184,11 +1183,11 @@ export default function LiveSession() {
       const newSegs: TranscriptSegment[] = (data.segments || []).map((s: any) => ({
         text: String(s.text || "").trim(),
         start: Number(s.start) || startSec,
-        end: Number(s.end) || undefined,
+        end: Number(s.end) || startSec,
         speaker: s.speaker,
       })).filter((s: TranscriptSegment) => s.text);
       if (!newSegs.length && data.text) {
-        newSegs.push({ text: String(data.text).trim(), start: startSec, end: undefined });
+        newSegs.push({ text: String(data.text).trim(), start: startSec, end: startSec });
       }
       if (!newSegs.length) {
         toast({ title: "No more speech found", description: `Nothing clear after ${formatDuration(startSec)}.` });
