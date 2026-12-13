@@ -1,5 +1,6 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
+import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage } from "@/lib/offlineDatabase";
 
 const DB_NAME = "lenory-offline-cache";
 const STORE_NAME = "query-cache";
@@ -250,6 +251,26 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
   let switchingUser = false;
   let activationVersion = 0;
   let writeQueue = Promise.resolve();
+  let recordSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  let recordWriteQueue = Promise.resolve();
+
+  const persistSuccessfulQueryRecords = () => {
+    const userId = activeUserId;
+    if (!userId || switchingUser) return;
+    const records = queryClient.getQueryCache().getAll()
+      .filter((query) => query.state.status === "success" && query.state.data !== undefined)
+      .map((query) => ({ userId, queryHash: query.queryHash, queryKey: query.queryKey, data: query.state.data, updatedAt: query.state.dataUpdatedAt || Date.now(), schemaVersion: 1 }));
+    if (!records.length) return;
+    recordWriteQueue = recordWriteQueue.then(() => saveQueryRecords(userId, records)).catch((error) => {
+      console.warn("[LENORY offline] Durable query record save failed:", error);
+    });
+  };
+
+  const scheduleRecordSave = () => {
+    if (!activeUserId || switchingUser) return;
+    if (recordSaveTimer) clearTimeout(recordSaveTimer);
+    recordSaveTimer = setTimeout(persistSuccessfulQueryRecords, 100);
+  };
 
   const saveNow = () => {
     const userId = activeUserId;
@@ -275,9 +296,13 @@ export async function initializeOfflineQueryCache(queryClient: QueryClient) {
       saveTimer = undefined;
     }
     saveNow();
+    persistSuccessfulQueryRecords();
   };
 
-  const unsubscribeCache = queryClient.getQueryCache().subscribe(scheduleSave);
+  const unsubscribeCache = queryClient.getQueryCache().subscribe(() => {
+    scheduleSave();
+    scheduleRecordSave();
+  });
   const onVisibilityChange = () => {
     if (document.visibilityState === "hidden") flush();
   };
