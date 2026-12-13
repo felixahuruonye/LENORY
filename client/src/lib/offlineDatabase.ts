@@ -1,3 +1,4 @@
+import { publishOfflineSyncSnapshot } from "@/lib/offlineSyncStatus";
 /**
  * LENORY Local-First Storage — Dexie-backed IndexedDB.
  *
@@ -188,7 +189,12 @@ export async function getLocalMeta<T>(userId: string, key: string): Promise<T | 
 export async function syncOfflineOperations(userId: string, accessToken: string): Promise<{ synced: number; remaining: number }> {
   if (!userId || !navigator.onLine) return { synced: 0, remaining: 0 };
   const pending = await getPendingOfflineOperations(userId);
+  const total = pending.length;
   let synced = 0;
+  publishOfflineSyncSnapshot({
+    phase: "syncing", percent: total ? 5 : 8, completed: 0, total,
+    remaining: total, stage: total ? "Uploading saved changes" : "Checking saved changes",
+  });
   for (const operation of pending) {
     let url = ''; let method = ''; let body: string | undefined;
     const payload: any = operation.payload || {};
@@ -223,7 +229,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         const projectId = mappedProjectId || localProjectId;
         if (!projectId || projectId.startsWith('local-')) {
           await completeOfflineOperation(userId, operation.operationId);
-          synced += 1;
+          synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" });
           continue;
         }
         url = '/api/projects/' + encodeURIComponent(projectId);
@@ -247,12 +253,12 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, content: payload.content }) });
         } else if (operation.action === 'delete-folder') {
           const folderId = idMap[payload.folderId] || payload.folderId;
-          if (String(folderId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; continue; }
+          if (String(folderId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" }); continue; }
           response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include' });
         } else if (operation.action === 'delete-file') {
           const folderId = idMap[payload.folderId] || payload.folderId;
           const fileId = idMap[payload.fileId] || payload.fileId;
-          if (String(fileId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; continue; }
+          if (String(fileId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" }); continue; }
           response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include' });
         } else if (operation.action === 'upload-file') {
           const folderId = idMap[payload.folderId] || payload.folderId;
@@ -270,7 +276,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
             if (remote?.id) { idMap['local-' + operation.operationId] = remote.id; await putLocalRecord(userId, 'kbIdMap', 'all', idMap); }
           }
           if (payload.blobId) await deleteOfflineBlob(userId, payload.blobId);
-          await completeOfflineOperation(userId, operation.operationId); synced += 1;
+          await completeOfflineOperation(userId, operation.operationId); synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" });
         } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
       } catch (error) {
         await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
@@ -301,7 +307,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         if (!remote?.url) throw new Error('The media upload did not return a permanent URL.');
         await putLocalRecord(userId, 'liveMediaUrlMap', blobId, String(remote.url));
         await completeOfflineOperation(userId, operation.operationId);
-        synced += 1;
+        synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" });
       } catch (error) {
         await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
         break;
@@ -346,7 +352,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         if (response.ok) {
           await completeOfflineOperation(userId, operation.operationId);
           if (page.offlineDraftId) await deleteLocalRecord(userId, 'liveSessionDrafts', page.offlineDraftId);
-          synced += 1;
+          synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" });
         } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
       } catch (error) {
         await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
@@ -410,7 +416,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
             });
           }
         }
-        await completeOfflineOperation(userId, operation.operationId); synced += 1;
+        await completeOfflineOperation(userId, operation.operationId); synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" });
       } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
     } catch (error) {
       await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
@@ -418,6 +424,12 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
     }
   }
   const remaining = (await getPendingOfflineOperations(userId)).length;
+  publishOfflineSyncSnapshot({
+    phase: remaining ? "waiting" : "syncing",
+    percent: remaining ? 30 : 32,
+    completed: synced, total: Math.max(total, synced), remaining,
+    stage: remaining ? "Some saved changes are waiting to upload" : "Saved changes uploaded; downloading your latest data",
+  });
   if (synced) window.dispatchEvent(new CustomEvent('lenory:offline-sync-complete', { detail: { synced, remaining, entities: ['memory', 'project', 'knowledge-base', 'live-session', 'cbt'] } }));
   return { synced, remaining };
 }
