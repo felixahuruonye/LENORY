@@ -9,6 +9,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { queryClient, apiRequest, getQueryFn } from '@/lib/queryClient';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { getLocalRecord, putLocalRecord, deleteLocalRecord } from '@/lib/offlineDatabase';
 
 const EXAM_TYPES = ['JAMB', 'WAEC', 'NECO', 'SAT', 'GRE', 'GMAT'];
 const SUBJECTS: Record<string, string[]> = {
@@ -44,17 +45,28 @@ export default function CBTModeEnhanced() {
   const [selectedReviewExam, setSelectedReviewExam] = useState<any>(null);
   const [draftReady, setDraftReady] = useState(false);
   const draftKey = user?.id ? `lenory:cbt-draft:${user.id}` : null;
+  const draftRecordId = 'active-exam-draft';
 
   // Restore a previously generated exam and its answers on this device.
   // This does not download or invent a question bank; an exam must first be generated online.
   useEffect(() => {
     if (!user?.id || !draftKey) return;
+    let active = true;
     setDraftReady(false);
-    try {
-      const raw = localStorage.getItem(draftKey);
-      if (raw) {
-        const draft = JSON.parse(raw);
-        if (draft?.savedAt && Date.now() - draft.savedAt < 7 * 24 * 60 * 60 * 1000 && draft.questionsBySubject && Object.keys(draft.questionsBySubject).length) {
+    void (async () => {
+      try {
+        let draft = await getLocalRecord<any>(user.id, 'cbt', draftRecordId);
+        if (!draft) {
+          const raw = localStorage.getItem(draftKey);
+          if (raw) {
+            draft = JSON.parse(raw);
+            if (draft?.questionsBySubject && Object.keys(draft.questionsBySubject).length) {
+              await putLocalRecord(user.id, 'cbt', draftRecordId, draft);
+            }
+          }
+        }
+        if (!active) return;
+        if (draft?.questionsBySubject && Object.keys(draft.questionsBySubject).length) {
           setSelectedExamType(draft.selectedExamType || '');
           setSelectedSubjects(Array.isArray(draft.selectedSubjects) ? draft.selectedSubjects : []);
           setQuestionsBySubject(draft.questionsBySubject);
@@ -64,24 +76,29 @@ export default function CBTModeEnhanced() {
           setTimeRemaining(typeof draft.timeRemaining === 'number' ? draft.timeRemaining : 30 * 60);
           setIsExamActive(false);
           setView('exam');
-        } else {
-          localStorage.removeItem(draftKey);
         }
+      } catch (error) {
+        console.warn('[LENORY offline] Could not restore CBT draft:', error);
+      } finally {
+        if (active) setDraftReady(true);
       }
-    } catch { try { localStorage.removeItem(draftKey); } catch {} }
-    setDraftReady(true);
+    })();
+    return () => { active = false; };
   }, [user?.id]);
 
   // Keep the in-progress exam and answers on the device for offline continuation.
   useEffect(() => {
     if (!draftReady || !draftKey) return;
     if (!Object.keys(questionsBySubject).length) return;
-    try {
-      localStorage.setItem(draftKey, JSON.stringify({
-        savedAt: Date.now(), selectedExamType, selectedSubjects, questionsBySubject,
-        answers, currentQuestionIndex, currentSubjectIndex, timeRemaining,
-      }));
-    } catch (error) { console.warn('Could not save CBT draft offline:', error); }
+    const draft = {
+      savedAt: Date.now(), selectedExamType, selectedSubjects, questionsBySubject,
+      answers, currentQuestionIndex, currentSubjectIndex, timeRemaining,
+    };
+    void putLocalRecord(user!.id, 'cbt', draftRecordId, draft).catch((error) => {
+      console.warn('Could not save CBT draft to IndexedDB:', error);
+      try { localStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
+    });
+    try { localStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
   }, [draftReady, draftKey, selectedExamType, selectedSubjects, questionsBySubject, answers, currentQuestionIndex, currentSubjectIndex, timeRemaining]);
 
   // Fetch exam history
@@ -105,6 +122,7 @@ export default function CBTModeEnhanced() {
     },
     onSuccess: (data: any) => {
       if (draftKey) { try { localStorage.removeItem(draftKey); } catch {} }
+      if (user?.id) void deleteLocalRecord(user.id, 'cbt', draftRecordId).catch((error) => console.warn('Could not remove completed CBT draft:', error));
       setQuestionsBySubject({});
       setAnswers({});
       setExamResult(data.gradingResult);

@@ -104,6 +104,13 @@ export async function putLocalRecord<T>(userId: string, storeName: string, id: s
   try { await transactionDone(tx); } finally { db.close(); }
 }
 
+export async function deleteLocalRecord(userId: string, storeName: string, id: string): Promise<void> {
+  const db = await openLocalDb();
+  const tx = db.transaction('records', 'readwrite');
+  tx.objectStore('records').delete([userId, storeName, id]);
+  try { await transactionDone(tx); } finally { db.close(); }
+}
+
 export async function getLocalRecord<T>(userId: string, storeName: string, id: string): Promise<T | null> {
   const db = await openLocalDb();
   const tx = db.transaction("records", "readonly");
