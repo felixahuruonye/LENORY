@@ -129,6 +129,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   const folders = Array.isArray(foldersRaw) ? foldersRaw : [];
   const projects = Array.isArray(projectsRaw) ? projectsRaw.slice(0, 60) : [];
   const generatedImages = Array.isArray(imageHistory?.images) ? imageHistory.images.slice(0, 30) : [];
+  let downloadFailures = [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile, imageHistory].filter((value) => value === null).length;
   let downloadCompleted = 0;
   let downloadTotal = Math.max(1, sessions.length + generatedImages.length + folders.length + projects.length);
   let lastPercent = 42;
@@ -184,9 +185,9 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
       try {
         if (await getOfflineBlob(userId, "generated-image-" + image.id)) return;
         const response = await fetch(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
-        if (!response.ok) return;
+        if (!response.ok) { downloadFailures += 1; return; }
         const blob = await response.blob();
-        if (!blob.type.startsWith("image/") || blob.size > 20 * 1024 * 1024) return;
+        if (!blob.type.startsWith("image/") || blob.size > 20 * 1024 * 1024) { downloadFailures += 1; return; }
         await putOfflineBlob(userId, "generated-image-" + image.id, blob, {
           prompt: image.prompt || "", createdAt: image.createdAt || "", sourceUrl: image.imageUrl,
           mimeType: blob.type, size: blob.size,
@@ -202,7 +203,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     await Promise.all(folders.slice(i, i + 3).map(async (folder: any) => {
       if (!folder?.id) return;
       const detail = await fetchOfflineJson("/api/kb/folders/" + encodeURIComponent(folder.id), token);
-      if (detail === null) { reportDownload("Checking your Knowledge Base"); return; }
+      if (detail === null) { downloadFailures += 1; reportDownload("Checking your Knowledge Base"); return; }
       const files = Array.isArray(detail) ? detail : (Array.isArray(detail.files) ? detail.files : []);
       downloadTotal += files.length;
       // Keep extracted contents locally, not only their cloud URL.
@@ -218,8 +219,8 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
                 await putOfflineBlob(userId, "kb-text-" + file.id, new Blob([textContent], { type: "text/plain;charset=utf-8" }), { name: file.name || "document.txt", mimeType: "text/plain", source: "knowledge-base-extracted-text" });
                 enriched = { ...enriched, extracted_text: textContent };
               }
-            }
-          } catch {}
+            } else downloadFailures += 1;
+          } catch { downloadFailures += 1; }
         }
         // full_text_url may point to extracted text rather than the uploaded binary.
         const originalUrl = file?.original_url || file?.file_url || file?.download_url || file?.url || file?.storage_url || null;
@@ -234,10 +235,10 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
                 if (blob.size <= maxOriginalBytes && await hasOfflineStorageRoom(blob.size)) {
                   await putOfflineBlob(userId, "kb-file-" + file.id, blob, { name: file.name, mimeType: file.mime_type || blob.type, source: "knowledge-base-original", size: blob.size });
                   enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
-                }
-              }
-            }
-          } catch {}
+                } else downloadFailures += 1;
+              } else downloadFailures += 1;
+            } else downloadFailures += 1;
+          } catch { downloadFailures += 1; }
         }
         return enriched;
       }));
@@ -257,7 +258,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     await Promise.all(projects.slice(i, i + 3).map(async (project: any) => {
       if (!project?.id) return;
       const tasks = await fetchOfflineJson("/api/projects/" + encodeURIComponent(project.id) + "/tasks", token);
-      if (!Array.isArray(tasks)) return;
+      if (!Array.isArray(tasks)) { downloadFailures += 1; reportDownload("Waiting to download your projects"); return; }
       const cached = (await getLocalRecord<any[]>(userId, "projectTasks", project.id)) || [];
       const pendingLocal = cached.filter((task: any) => task?.isPendingSync);
       const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
@@ -267,10 +268,18 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   }
 
   const pendingAfterDownload = await getPendingOfflineOperations(userId);
-  if (pendingAfterDownload.length === 0) {
+  if (pendingAfterDownload.length === 0 && downloadFailures === 0 && navigator.onLine) {
     publishOfflineSyncSnapshot({ phase: "complete", percent: 100, completed: downloadTotal, total: downloadTotal, remaining: 0, stage: "Everything is up to date" });
   } else {
-    publishOfflineSyncSnapshot({ phase: "waiting", percent: Math.min(99, lastPercent), completed: downloadCompleted, total: downloadTotal, remaining: pendingAfterDownload.length, stage: pendingAfterDownload.length + " saved change(s) still waiting to upload" });
+    const remaining = pendingAfterDownload.length + downloadFailures;
+    publishOfflineSyncSnapshot({
+      phase: navigator.onLine ? "waiting" : "offline",
+      percent: Math.min(99, lastPercent), completed: downloadCompleted, total: downloadTotal,
+      remaining, stage: pendingAfterDownload.length
+        ? pendingAfterDownload.length + " saved change(s) still waiting to upload"
+        : downloadFailures + " item(s) could not be downloaded yet",
+      error: navigator.onLine ? "Check your internet connection or available device storage. LENORY will try again." : undefined,
+    });
   }
 
   console.info("[LENORY offline] Background cache warm-up completed", {
