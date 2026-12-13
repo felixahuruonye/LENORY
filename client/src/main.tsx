@@ -10,7 +10,7 @@ async function startApp() {
   const cacheInitialization = initializeOfflineQueryCache(queryClient);
   await Promise.race([
     cacheInitialization,
-    new Promise<void>((resolve) => setTimeout(resolve, 1200)),
+    new Promise<void>((resolve) => setTimeout(resolve, 150)),
   ]);
   createRoot(document.getElementById("root")!).render(<App />);
   void cacheInitialization.catch((error) => {
