@@ -183,7 +183,7 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-28">
         {/* Welcome Section */}
         <ScrollReveal>
           <div className="mb-8">
@@ -624,11 +624,11 @@ export default function Dashboard() {
               <p className="mt-1 text-muted-foreground">{syncDescription}</p>
               <p className="mt-2 text-muted-foreground">
                 {syncIsComplete
-                  ? "Your saved changes and the learning data LENORY could download are now on this account and device. You can continue using your mobile data or Wi-Fi normally."
+                  ? "Your saved changes and the data LENORY could download have been copied to your LENORY account and saved on this phone. You can keep using your mobile data or Wi-Fi normally."
                   : syncIsOffline
                     ? "Turn on mobile data or connect to Wi-Fi. LENORY will continue syncing when the internet is back."
                     : syncIsWaiting
-                      ? "Some files or changes could not finish uploading. Check your internet connection. LENORY will try again when it reconnects or when you open the app."
+                      ? "Some saved changes or files could not finish syncing. Check your internet connection. LENORY will try again when it reconnects or when you open the app."
                       : "Please keep LENORY open and connected to the internet until the progress reaches 100%. You can keep using other parts of LENORY while it works."}
               </p>
               <p className="mt-2 text-xs text-muted-foreground">
