@@ -1,6 +1,6 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
 
 const DB_NAME = "lenory-offline-cache";
 const STORE_NAME = "query-cache";
@@ -99,7 +99,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   await migrateLegacyProjectQueue(userId);
   await syncOfflineOperations(userId, token);
 
-  const [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile] = await Promise.all([
+  const [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile, imageHistory] = await Promise.all([
     fetchOfflineJson("/api/chat/sessions", token),
     fetchOfflineJson("/api/kb/folders", token),
     fetchOfflineJson("/api/projects", token),
@@ -107,6 +107,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     fetchOfflineJson("/api/cbt/analytics", token),
     fetchOfflineJson("/api/memory/facts", token),
     fetchOfflineJson("/api/memory/profile", token),
+    fetchOfflineJson("/api/images/history", token),
   ]);
 
   const sessions = Array.isArray(sessionsRaw) ? sessionsRaw.slice(0, 100) : [];
@@ -133,6 +134,27 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
           new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
         );
         queryClient.setQueryData(["/api/chat/messages", sessionRecord.id], messages);
+      }
+    }));
+  }
+
+  // Cache real generated image bytes, not just image-history metadata or remote URLs.
+  const generatedImages = Array.isArray(imageHistory?.images) ? imageHistory.images.slice(0, 30) : [];
+  for (let i = 0; i < generatedImages.length; i += 3) {
+    await Promise.all(generatedImages.slice(i, i + 3).map(async (image: any) => {
+      if (!image?.id || !image?.imageUrl) return;
+      try {
+        if (await getOfflineBlob(userId, "generated-image-" + image.id)) return;
+        const response = await fetch(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (!blob.type.startsWith("image/") || blob.size > 20 * 1024 * 1024) return;
+        await putOfflineBlob(userId, "generated-image-" + image.id, blob, {
+          prompt: image.prompt || "", createdAt: image.createdAt || "", sourceUrl: image.imageUrl,
+          mimeType: blob.type, size: blob.size,
+        });
+      } catch (error) {
+        console.warn("[LENORY offline] Generated image binary cache failed:", image.id, error);
       }
     }));
   }
