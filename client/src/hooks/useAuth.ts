@@ -75,7 +75,9 @@ export function useAuth() {
         if (!isMounted) return;
         if (session?.user) {
           // Paint instantly from auth metadata so the UI isn't blank...
-          setUser(userFromAuth(session.user));
+          const localUser = userFromAuth(session.user);
+          setUser(localUser);
+          try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(localUser)); } catch {}
           // ...but the tier/plan shown is not trustworthy until this resolves.
           // This was the root cause of "payment fixed in the database but the
           // app still shows free everywhere": the old code treated the
@@ -95,6 +97,7 @@ export function useAuth() {
         }
       } catch (err: any) {
         console.warn('Auth init error:', err?.message);
+        if (!navigator.onLine) { try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id) setUser(cached); } catch {} }
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -114,6 +117,7 @@ export function useAuth() {
           }
         });
       } else if (event === 'SIGNED_OUT') {
+        try { localStorage.removeItem('lenory:offline-auth-profile'); } catch {}
         setUser(null);
         setIsLoading(false);
         queryClient.clear();
@@ -135,6 +139,7 @@ export function useAuth() {
     const { error } = await supabaseSignOut();
     if (!error) {
       setUser(null);
+      localStorage.removeItem('lenory:offline-auth-profile');
       localStorage.removeItem('lernory_device_token');
       localStorage.removeItem('lernory_user_id');
       queryClient.clear();
