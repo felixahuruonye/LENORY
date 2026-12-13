@@ -30,7 +30,7 @@ import {
   type Recording, type InsertRecording, type GeneratedLesson, type InsertGeneratedLesson,
 } from "@shared/schema";
 import { db, supabaseDb } from "./db";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, gt } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
 // ─── NEW: INTEGRATION TYPES ───────────────────────────────────────────────
@@ -106,6 +106,7 @@ export interface IStorage {
   // Chat message operations
   getChatMessagesByUser(userId: string, limit?: number): Promise<ChatMessage[]>;
   getChatMessagesBySession(sessionId: string): Promise<ChatMessage[]>;
+  getChatMessagesBySessionAfter(sessionId: string, after: Date): Promise<ChatMessage[]>;
   createChatMessage(message: InsertChatMessage): Promise<ChatMessage>;
   deleteChatMessagesByUser(userId: string): Promise<void>;
 
@@ -441,6 +442,12 @@ export class DatabaseStorage implements IStorage {
 
   async getChatMessagesBySession(sessionId: string): Promise<ChatMessage[]> {
     return await db.select().from(chatMessages).where(eq(chatMessages.sessionId, sessionId)).orderBy(chatMessages.createdAt);
+  }
+
+  async getChatMessagesBySessionAfter(sessionId: string, after: Date): Promise<ChatMessage[]> {
+    return await db.select().from(chatMessages)
+      .where(and(eq(chatMessages.sessionId, sessionId), gt(chatMessages.createdAt, after)))
+      .orderBy(chatMessages.createdAt);
   }
 
   async createChatMessage(message: InsertChatMessage): Promise<ChatMessage> {
