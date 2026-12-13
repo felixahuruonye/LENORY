@@ -85,7 +85,7 @@ export default function ProjectWorkspace() {
     } catch (error) {
       console.error("Load projects error:", error);
       try {
-        const cached = JSON.parse(localStorage.getItem(cacheKey) || "[]");
+        const cached = (await getLocalRecord<any[]>(user.id, "projects", "all")) || JSON.parse(localStorage.getItem(cacheKey) || "[]");
         setProjects(Array.isArray(cached) ? cached : []);
         if (cached.length > 0) { setSelectedProject(cached[0]); await loadProjectTasks(cached[0].id); }
       } catch { setProjects([]); }
@@ -125,6 +125,7 @@ export default function ProjectWorkspace() {
         const updatedProjects = [...projects, newProject];
         setProjects(updatedProjects);
         localStorage.setItem(`lenory:projects:${user!.id}`, JSON.stringify(updatedProjects));
+        await putLocalRecord(user!.id, "projects", "all", updatedProjects);
         setSelectedProject(newProject);
         setTasks([]);
         setNewProjectName("");
@@ -190,6 +191,7 @@ export default function ProjectWorkspace() {
         const updatedTasks = [...tasks, newTask];
         setTasks(updatedTasks);
         localStorage.setItem(`lenory:project-tasks:${user!.id}:${selectedProject.id}`, JSON.stringify(updatedTasks));
+        await putLocalRecord(user!.id, "projectTasks", selectedProject.id, updatedTasks);
         setNewTaskTitle("");
         toast({ title: "Task saved on this device", description: "It will sync automatically when the project is online." });
       } catch (error: any) {
