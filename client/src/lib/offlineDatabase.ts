@@ -266,7 +266,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           const folderId = idMap[payload.folderId] || payload.folderId;
           const fileId = idMap[payload.fileId] || payload.fileId;
           if (String(fileId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" }); continue; }
-          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include' });
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include', signal: createOfflineTimeoutSignal() });
         } else if (operation.action === 'upload-file') {
           const folderId = idMap[payload.folderId] || payload.folderId;
           if (String(folderId).startsWith('local-')) { await updateOfflineOperation(userId, operation.operationId, { status: 'pending' }); continue; }
@@ -374,7 +374,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
     if (!url || !method) continue;
     try {
       await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
-      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId, 'Idempotency-Key': operation.operationId }, credentials: 'include', body });
+      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId, 'Idempotency-Key': operation.operationId }, credentials: 'include', body, signal: createOfflineTimeoutSignal() });
       if (response.ok || (method === 'DELETE' && response.status === 404)) {
         if (operation.entity === 'project' && operation.action === 'create-project') {
           const remote = await response.json().catch(() => null);
