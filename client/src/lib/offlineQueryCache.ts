@@ -59,21 +59,52 @@ async function migrateLegacyProjectQueue(userId: string) {
     queue = Array.isArray(parsed) ? parsed : [];
   } catch { return; }
   if (!queue.length) return;
+  const notMigrated: any[] = [];
   for (const operation of queue) {
     const operationId = String(operation.id || ("project-" + crypto.randomUUID()));
     if (operation.type === "create-project") {
       await enqueueOfflineOperation({
         userId, operationId, entity: "project", action: "create-project",
-        recordId: String(operation.localProjectId), payload: { name: operation.name, description: operation.description || "" },
+        recordId: String(operation.localProjectId || operation.projectId || operationId),
+        payload: { name: operation.name, description: operation.description || "" },
       });
     } else if (operation.type === "create-task") {
       await enqueueOfflineOperation({
         userId, operationId, entity: "project", action: "create-task",
-        recordId: String(operation.localTaskId), payload: { projectId: operation.projectId, title: operation.title, status: operation.status || "pending" },
+        recordId: String(operation.localTaskId || operation.taskId || operationId),
+        payload: { projectId: operation.projectId, title: operation.title, status: operation.status || "pending" },
       });
+    } else if (operation.type === "update-task") {
+      const taskId = String(operation.taskId || operation.localTaskId || "");
+      if (!taskId || !operation.projectId) { notMigrated.push(operation); continue; }
+      await enqueueOfflineOperation({
+        userId, operationId, entity: "project", action: "update-task",
+        recordId: taskId,
+        payload: { taskId, projectId: operation.projectId, status: operation.status },
+      });
+    } else if (operation.type === "delete-task") {
+      const taskId = String(operation.taskId || operation.localTaskId || "");
+      if (!taskId || !operation.projectId) { notMigrated.push(operation); continue; }
+      await enqueueOfflineOperation({
+        userId, operationId, entity: "project", action: "delete-task",
+        recordId: taskId,
+        payload: { taskId, projectId: operation.projectId },
+      });
+    } else if (operation.type === "delete-project") {
+      const projectId = String(operation.projectId || operation.localProjectId || "");
+      if (!projectId) { notMigrated.push(operation); continue; }
+      await enqueueOfflineOperation({
+        userId, operationId, entity: "project", action: "delete-project",
+        recordId: projectId,
+        payload: { projectId },
+      });
+    } else {
+      // Never discard an older queue entry whose shape this version does not understand.
+      notMigrated.push(operation);
     }
   }
-  localStorage.removeItem(queueKey);
+  if (notMigrated.length) localStorage.setItem(queueKey, JSON.stringify(notMigrated));
+  else localStorage.removeItem(queueKey);
 }
 async function hasOfflineStorageRoom(requiredBytes = 0): Promise<boolean> {
   try {
@@ -86,20 +117,39 @@ async function hasOfflineStorageRoom(requiredBytes = 0): Promise<boolean> {
   }
 }
 
+async function fetchWithTimeout<T>(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 25000,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException("LENORY request timed out", "TimeoutError")), timeoutMs);
+  try {
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    // Keep the abort timer active until the response body has been fully consumed.
+    // Fetch resolves at headers; clearing the timer there leaves slow body transfers unbounded.
+    return await consume(response);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchOfflineJson(path: string, token: string): Promise<any | null> {
   try {
-    const response = await fetch(path, {
+    return await fetchWithTimeout(path, {
       headers: token ? { Authorization: "Bearer " + token } : {},
       credentials: "include",
       cache: "no-store",
+    }, 25000, async (response) => {
+      if (!response.ok) {
+        console.warn("[LENORY offline] Cloud download failed:", path, "HTTP", response.status);
+        return null;
+      }
+      return await response.json();
     });
-    if (!response.ok) {
-      console.warn("[LENORY offline] Cloud download failed:", path, "HTTP", response.status);
-      return null;
-    }
-    return await response.json();
   } catch (error) {
-    console.warn("[LENORY offline] Cloud download request failed:", path, error);
+    console.warn("[LENORY offline] Cloud download request failed or timed out:", path, error);
     return null;
   }
 }
@@ -114,6 +164,38 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || session.user.id !== userId) return;
   const token = session.access_token || "";
+
+  // navigator.onLine only describes the device's network interface. Confirm that
+  // this Render-backed LENORY API is reachable before reporting cloud sync status.
+  try {
+    const cloudReady = await fetchWithTimeout("/api/health", {
+      credentials: "include",
+      cache: "no-store",
+    }, 45000, async (response) => {
+      if (!response.ok) return false;
+      const health = await response.json().catch(() => null);
+      return health?.ok === true;
+    });
+    if (!cloudReady) throw new Error("LENORY health check did not confirm the cloud service");
+  } catch (error) {
+    publishOfflineSyncSnapshot({
+      phase: "waiting",
+      percent: 0,
+      completed: 0,
+      total: 1,
+      remaining: 1,
+      stage: "LENORY cloud service is not reachable",
+      error: "Your phone may still have internet for other apps. LENORY will retry its Render cloud connection; saved device data is not being deleted.",
+    });
+    console.warn("[LENORY offline] Render cloud health check failed:", error);
+    window.setTimeout(() => {
+      if (navigator.onLine) void preloadOfflineData(queryClient, userId).catch((retryError) => {
+        console.warn("[LENORY offline] Cloud reconnect retry failed:", retryError);
+      });
+    }, 30000);
+    return;
+  }
+
   let downloadFailures = 0;
   let downloadCompleted = 0;
   let downloadTotal = 1;
@@ -173,22 +255,28 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   }
 
   if (sessionsRaw !== null) {
-    const messageResults = await Promise.all(sessions.map(async (sessionRecord: any) => {
-      if (!navigator.onLine) return;
-      if (!sessionRecord?.id) { downloadFailures += 1; return; }
-      const messages = await fetchOfflineJson(
-        "/api/chat/messages?sessionId=" + encodeURIComponent(sessionRecord.id),
-        token,
-      );
-      if (!Array.isArray(messages)) { downloadFailures += 1; return; }
-      messages.sort((a: any, b: any) =>
-        new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
-      );
-      await setAndPersist(["/api/chat/messages", sessionRecord.id], messages);
-      publishProgress("Saving chat: " + String(sessionRecord.title || "conversation").slice(0, 48));
-    }));
-    void messageResults;
+    // Two concurrent conversations avoid flooding a slow mobile connection.
+    const chatQueue = sessions.filter((item: any) => item?.id);
+    let chatCursor = 0;
+    const chatWorker = async () => {
+      while (chatCursor < chatQueue.length && navigator.onLine) {
+        const sessionRecord: any = chatQueue[chatCursor++];
+        const messages = await fetchOfflineJson(
+          "/api/chat/messages?sessionId=" + encodeURIComponent(sessionRecord.id),
+          token,
+        );
+        if (!Array.isArray(messages)) { downloadFailures += 1; continue; }
+        messages.sort((a: any, b: any) =>
+          new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+        );
+        await setAndPersist(["/api/chat/messages", sessionRecord.id], messages);
+        publishProgress("Saved chat: " + String(sessionRecord.title || "conversation").slice(0, 48));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(2, chatQueue.length) }, () => chatWorker()));
   }
+
+  const deferredOriginalFiles: Array<{ file: any; originalUrl: string }> = [];
 
   // PRIORITY 2 — Knowledge Base and note content. Folder metadata is durable
   // before any large file download begins. Each file's text/binary is saved
@@ -229,9 +317,11 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
 
         if (!file.extracted_text && file.full_text_url && textLike && !await getOfflineBlob(userId, "kb-text-" + file.id)) {
           try {
-            const response = await fetch(file.full_text_url, { cache: "no-store" });
-            if (response.ok) {
-              const textContent = await response.text();
+            const textContent = await fetchWithTimeout(file.full_text_url, { cache: "no-store" }, 25000, async (response) => {
+              if (!response.ok) return null;
+              return await response.text();
+            });
+            if (textContent !== null) {
               if (textContent.length <= 5 * 1024 * 1024) {
                 await putOfflineBlob(userId, "kb-text-" + file.id,
                   new Blob([textContent], { type: "text/plain;charset=utf-8" }),
@@ -246,30 +336,10 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
         }
 
         const originalUrl = file.original_url || file.file_url || file.download_url || file.url || file.storage_url || null;
+        // Large original binaries are deferred until chat, notes, CBT, memory,
+        // settings and project metadata are safely cached. Metadata remains local now.
         if (originalUrl && !await getOfflineBlob(userId, "kb-file-" + file.id)) {
-          try {
-            const response = await fetch(originalUrl, {
-              headers: token ? { Authorization: "Bearer " + token } : {},
-              cache: "no-store",
-            });
-            if (response.ok) {
-              const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
-              const maxOriginalBytes = 80 * 1024 * 1024;
-              if (announcedSize <= maxOriginalBytes && await hasOfflineStorageRoom(announcedSize)) {
-                const blob = await response.blob();
-                if (blob.size <= maxOriginalBytes && await hasOfflineStorageRoom(blob.size)) {
-                  await putOfflineBlob(userId, "kb-file-" + file.id, blob, {
-                    name: file.name, mimeType: file.mime_type || blob.type,
-                    source: "knowledge-base-original", size: blob.size,
-                  });
-                  enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
-                } else downloadFailures += 1;
-              } else downloadFailures += 1;
-            } else downloadFailures += 1;
-          } catch (error) {
-            downloadFailures += 1;
-            console.warn("[LENORY offline] Original Knowledge Base file download failed:", file.id, error);
-          }
+          deferredOriginalFiles.push({ file: { ...file, folder_id: folder.id }, originalUrl });
         }
 
         offlineFiles[index] = enriched;
@@ -350,6 +420,49 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     publishProgress("Saving Project Workspace tasks");
   }
 
+  // Deferred original Knowledge Base binaries: never let a large PDF/video block
+  // the higher-priority chat, notes text, CBT, memory, settings or project metadata.
+  downloadTotal += deferredOriginalFiles.length;
+  publishProgress("Downloading original Knowledge Base files");
+  for (const item of deferredOriginalFiles) {
+    if (!navigator.onLine) break;
+    const file = item.file;
+    try {
+      const maxOriginalBytes = 80 * 1024 * 1024;
+      const blob = await fetchWithTimeout(item.originalUrl, {
+        headers: token ? { Authorization: "Bearer " + token } : {},
+        cache: "no-store",
+      }, 60000, async (response) => {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
+        if (announcedSize > maxOriginalBytes || !await hasOfflineStorageRoom(announcedSize)) {
+          throw new Error("File exceeds the offline storage limit or available device space");
+        }
+        return await response.blob();
+      });
+      if (blob.size > maxOriginalBytes || !await hasOfflineStorageRoom(blob.size)) {
+        throw new Error("File exceeds the offline storage limit or available device space");
+      }
+      await putOfflineBlob(userId, "kb-file-" + file.id, blob, {
+        name: file.name, mimeType: file.mime_type || blob.type,
+        source: "knowledge-base-original", size: blob.size,
+      });
+      const fileKey = ["/api/kb/folders", file.folder_id || file.folderId, "files"];
+      const cachedFiles = queryClient.getQueryData<any[]>(fileKey as any);
+      if (Array.isArray(cachedFiles)) {
+        queryClient.setQueryData(fileKey as any, cachedFiles.map((entry: any) =>
+          entry.id === file.id ? { ...entry, offlineBlobId: "kb-file-" + file.id } : entry
+        ));
+        await persistQueryKeys([fileKey]);
+      }
+      downloadCompleted += 1;
+      publishProgress("Saved original file: " + String(file.name || "file").slice(0, 44));
+    } catch (error) {
+      downloadFailures += 1;
+      console.warn("[LENORY offline] Deferred original Knowledge Base file failed:", file.id, error);
+    }
+  }
+
   // PRIORITY 6 — Image history and image binaries deliberately run last.
   publishProgress("Downloading image history last");
   const imageHistory = await fetchOfflineJson("/api/images/history", token);
@@ -364,9 +477,10 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     if (!image?.id || !image?.imageUrl) { downloadFailures += 1; continue; }
     try {
       if (!await getOfflineBlob(userId, "generated-image-" + image.id)) {
-        const response = await fetch(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
-        if (!response.ok) throw new Error("Image download returned HTTP " + response.status);
-        const blob = await response.blob();
+        const blob = await fetchWithTimeout(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" }, 45000, async (response) => {
+          if (!response.ok) throw new Error("Image download returned HTTP " + response.status);
+          return await response.blob();
+        });
         if (!blob.type.startsWith("image/") || blob.size > 20 * 1024 * 1024) {
           throw new Error("Image type or size is not supported for offline storage");
         }

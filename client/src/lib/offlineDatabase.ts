@@ -59,6 +59,13 @@ class LenoryLocalDatabase extends Dexie {
 
 const localDb = new LenoryLocalDatabase();
 
+function createOfflineTimeoutSignal(timeoutMs = 30000): AbortSignal {
+  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(timeoutMs);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new DOMException("LENORY sync request timed out", "TimeoutError")), timeoutMs);
+  return controller.signal;
+}
+
 async function ensureLocalDb(): Promise<void> {
   if (typeof indexedDB === "undefined") throw new Error("IndexedDB is unavailable");
   await localDb.open();
@@ -241,25 +248,25 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
         let response: Response;
         if (operation.action === 'create-folder') {
-          response = await fetch('/api/kb/folders', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, description: payload.description, clientMutationId: payload.clientMutationId }) });
+          response = await fetch('/api/kb/folders', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, description: payload.description, clientMutationId: payload.clientMutationId }), signal: createOfflineTimeoutSignal() });
         } else if (operation.action === 'create-text') {
           const folderId = idMap[payload.folderId] || payload.folderId;
           if (String(folderId).startsWith('local-')) { await updateOfflineOperation(userId, operation.operationId, { status: 'pending' }); continue; }
-          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/text', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, content: payload.content, clientMutationId: payload.clientMutationId }) });
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/text', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, content: payload.content, clientMutationId: payload.clientMutationId }), signal: createOfflineTimeoutSignal() });
         } else if (operation.action === 'update-file') {
           const folderId = idMap[payload.folderId] || payload.folderId;
           const fileId = idMap[payload.fileId] || payload.fileId;
           if (String(folderId).startsWith('local-') || String(fileId).startsWith('local-')) { await updateOfflineOperation(userId, operation.operationId, { status: 'pending' }); continue; }
-          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, content: payload.content }) });
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, content: payload.content }), signal: createOfflineTimeoutSignal() });
         } else if (operation.action === 'delete-folder') {
           const folderId = idMap[payload.folderId] || payload.folderId;
           if (String(folderId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" }); continue; }
-          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include' });
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include', signal: createOfflineTimeoutSignal() });
         } else if (operation.action === 'delete-file') {
           const folderId = idMap[payload.folderId] || payload.folderId;
           const fileId = idMap[payload.fileId] || payload.fileId;
           if (String(fileId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" }); continue; }
-          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include' });
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include', signal: createOfflineTimeoutSignal() });
         } else if (operation.action === 'upload-file') {
           const folderId = idMap[payload.folderId] || payload.folderId;
           if (String(folderId).startsWith('local-')) { await updateOfflineOperation(userId, operation.operationId, { status: 'pending' }); continue; }
@@ -268,7 +275,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           const form = new FormData(); form.append('file', saved.blob, payload.name);
           form.append('clientMutationId', operation.operationId); form.append('skipExtract', '1');
           if (payload.description) form.append('description', payload.description);
-          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files', { method: 'POST', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include', body: form });
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files', { method: 'POST', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include', body: form, signal: createOfflineTimeoutSignal(120000) });
         } else continue;
         if (response.ok || ((operation.action === 'delete-folder' || operation.action === 'delete-file') && response.status === 404)) {
           if (operation.action === 'create-folder' || operation.action === 'create-text' || operation.action === 'upload-file') {
@@ -298,6 +305,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId },
           credentials: 'include',
           body: form,
+          signal: createOfflineTimeoutSignal(120000),
         });
         if (!response.ok) {
           await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
@@ -348,7 +356,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
       body = JSON.stringify({ name: page.name, content: resolvedContent });
       try {
         await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
-        const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body });
+        const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body, signal: createOfflineTimeoutSignal() });
         if (response.ok) {
           await completeOfflineOperation(userId, operation.operationId);
           if (page.offlineDraftId) await deleteLocalRecord(userId, 'liveSessionDrafts', page.offlineDraftId);
@@ -366,7 +374,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
     if (!url || !method) continue;
     try {
       await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
-      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId, 'Idempotency-Key': operation.operationId }, credentials: 'include', body });
+      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId, 'Idempotency-Key': operation.operationId }, credentials: 'include', body, signal: createOfflineTimeoutSignal() });
       if (response.ok || (method === 'DELETE' && response.status === 404)) {
         if (operation.entity === 'project' && operation.action === 'create-project') {
           const remote = await response.json().catch(() => null);
