@@ -271,19 +271,70 @@ export default function CBTModeEnhanced() {
   }, [view, loadingStartTime, selectedSubjects.length]);
 
   const handleSubmitExam = async () => {
-    if (!isOnline) { setIsExamActive(false); toast({ title: 'Answers saved on this device', description: 'Reconnect to submit your exam and receive your grade.' }); return; }
     if (Object.keys(answers).length === 0) {
       toast({ description: 'Answer at least one question before submitting' });
       return;
     }
-
     const allQuestions = Object.values(questionsBySubject).flat();
-    gradeMutation.mutate({ 
-      questions: allQuestions, 
-      answers,
-      examType: selectedExamType,
-      subjects: selectedSubjects,
-    });
+    const submission = { questions: allQuestions, answers, examType: selectedExamType, subjects: selectedSubjects };
+    if (!isOnline) {
+      // Offline auto-marking is intentionally limited to objective questions with an embedded answer key.
+      const objective = allQuestions.map((question: any, index: number) => {
+        const subject = question.subject || selectedSubjects.find((name) => (questionsBySubject[name] || []).includes(question)) || selectedSubjects[0] || 'General';
+        const subjectQuestions = questionsBySubject[subject] || [];
+        const questionIndex = subjectQuestions.indexOf(question);
+        const key = question.id || `${subject}_${questionIndex >= 0 ? questionIndex : index}`;
+        const rawCorrect = question.correctAnswer ?? question.correct_answer ?? question.answerKey ?? question.answer;
+        if (rawCorrect === undefined || rawCorrect === null || question.questionType === 'theory' || question.questionType === 'essay') return null;
+        const options = Array.isArray(question.options) ? question.options : [];
+        const correctText = String(rawCorrect).trim();
+        const optionIndex = options.findIndex((option: any) => String(option).trim().toLowerCase() === correctText.toLowerCase());
+        const correctLetter = /^[A-D]$/i.test(correctText) ? correctText.toUpperCase() : optionIndex >= 0 ? String.fromCharCode(65 + optionIndex) : correctText.toUpperCase();
+        return { key, subject, topic: question.topic || subject, correctLetter };
+      }).filter(Boolean) as Array<{ key: string; subject: string; topic: string; correctLetter: string }>;
+      if (!objective.length) {
+        toast({ title: 'Offline grading unavailable', description: 'This downloaded exam has no locally available objective answer key. Your answers remain saved on this device.' });
+        setIsExamActive(false);
+        return;
+      }
+      let correct = 0;
+      const topicStats: Record<string, { correct: number; total: number }> = {};
+      objective.forEach((question) => {
+        const answer = String(answers[question.key] || '').trim().toUpperCase();
+        const hit = answer === question.correctLetter;
+        if (hit) correct++;
+        topicStats[question.topic] ||= { correct: 0, total: 0 };
+        topicStats[question.topic].total++;
+        if (hit) topicStats[question.topic].correct++;
+      });
+      const score = Math.round((correct / objective.length) * 100);
+      const weakTopics = Object.entries(topicStats).filter(([, stats]) => stats.correct / stats.total < 0.6).map(([topic]) => topic);
+      const strongTopics = Object.entries(topicStats).filter(([, stats]) => stats.correct / stats.total >= 0.8).map(([topic]) => topic);
+      const result = {
+        score, correctAnswers: correct, totalQuestions: objective.length,
+        weakTopics, strongTopics,
+        summary: `Offline objective grading: ${correct} of ${objective.length} marked questions correct. Theory questions are excluded until cloud review.`,
+        recommendations: ['Reconnect to LENORY Cloud to sync this attempt and complete any AI-assisted review.'],
+        offline: true,
+      };
+      const attemptId = `cbt-attempt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      try {
+        await putLocalRecord(user!.id, 'cbtAttempts', attemptId, { ...submission, gradingResult: result, createdAt: new Date().toISOString(), syncStatus: 'pending' });
+        await enqueueOfflineOperation({
+          userId: user!.id, operationId: attemptId, entity: 'cbt', action: 'grade-attempt',
+          recordId: attemptId, payload: { url: '/api/cbt/grade', method: 'POST', body: submission },
+        });
+      } catch (error) {
+        toast({ title: 'Could not save exam result', description: 'Check device storage and try again.', variant: 'destructive' });
+        return;
+      }
+      setExamResult(result);
+      setIsExamActive(false);
+      setView('results');
+      toast({ title: 'Exam graded offline', description: `Your objective score is ${score}%. It will sync when you reconnect.` });
+      return;
+    }
+    gradeMutation.mutate(submission);
   };
 
   const formatTime = (seconds: number) => {
