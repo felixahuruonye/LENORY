@@ -161,6 +161,38 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || session.user.id !== userId) return;
   const token = session.access_token || "";
+
+  // navigator.onLine only describes the device's network interface. Confirm that
+  // this Render-backed LENORY API is reachable before reporting cloud sync status.
+  try {
+    const cloudReady = await fetchWithTimeout("/api/health", {
+      credentials: "include",
+      cache: "no-store",
+    }, 45000, async (response) => {
+      if (!response.ok) return false;
+      const health = await response.json().catch(() => null);
+      return health?.ok === true;
+    });
+    if (!cloudReady) throw new Error("LENORY health check did not confirm the cloud service");
+  } catch (error) {
+    publishOfflineSyncSnapshot({
+      phase: "waiting",
+      percent: 0,
+      completed: 0,
+      total: 1,
+      remaining: 1,
+      stage: "LENORY cloud service is not reachable",
+      error: "Your phone may still have internet for other apps. LENORY will retry its Render cloud connection; saved device data is not being deleted.",
+    });
+    console.warn("[LENORY offline] Render cloud health check failed:", error);
+    window.setTimeout(() => {
+      if (navigator.onLine) void preloadOfflineData(queryClient, userId).catch((retryError) => {
+        console.warn("[LENORY offline] Cloud reconnect retry failed:", retryError);
+      });
+    }, 30000);
+    return;
+  }
+
   let downloadFailures = 0;
   let downloadCompleted = 0;
   let downloadTotal = 1;
