@@ -21,8 +21,17 @@ import {
   Flame,
   Zap,
   Coins,
+  CloudUpload,
+  CloudCheck,
+  WifiOff,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { getOfflineSyncSnapshot, publishOfflineSyncSnapshot, subscribeOfflineSyncSnapshot, type OfflineSyncSnapshot } from "@/lib/offlineSyncStatus";
 import { useToast } from "@/hooks/use-toast";
 import { isUnauthorizedError } from "@/lib/authUtils";
 
@@ -47,6 +56,9 @@ export default function Dashboard() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
   const [time, setTime] = useState(new Date());
+  const [syncSnapshot, setSyncSnapshot] = useState<OfflineSyncSnapshot>(() => getOfflineSyncSnapshot());
+  const [syncDetailsOpen, setSyncDetailsOpen] = useState(false);
+  const previousSyncPhase = useRef(syncSnapshot.phase);
 
   // Fetch dashboard stats
   const { data: stats, isLoading: statsLoading } = useQuery<DashboardStats>({
@@ -77,6 +89,48 @@ export default function Dashboard() {
     const timer = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeOfflineSyncSnapshot((snapshot) => {
+      const previous = previousSyncPhase.current;
+      setSyncSnapshot(snapshot);
+      if (snapshot.phase === "complete" && previous === "syncing") {
+        toast({
+          title: "Sync complete!",
+          description: "Your saved changes have finished syncing. You can continue using LENORY normally.",
+        });
+      }
+      previousSyncPhase.current = snapshot.phase;
+    });
+    const handleOffline = () => publishOfflineSyncSnapshot({
+      phase: "offline", stage: "No internet connection", error: undefined,
+    });
+    const handleOnline = () => publishOfflineSyncSnapshot({
+      phase: "syncing", percent: 1, stage: "Internet is back. LENORY is continuing sync",
+    });
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    if (!navigator.onLine) handleOffline();
+    return () => {
+      unsubscribe();
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [toast]);
+
+  const syncIsActive = syncSnapshot.phase === "syncing";
+  const syncIsComplete = syncSnapshot.phase === "complete";
+  const syncIsOffline = syncSnapshot.phase === "offline";
+  const syncIsWaiting = syncSnapshot.phase === "waiting" || syncSnapshot.phase === "error";
+  const syncPercent = Math.max(0, Math.min(100, syncSnapshot.percent));
+  const syncRemainingPercent = Math.max(0, 100 - syncPercent);
+  const syncDescription = syncIsComplete
+    ? "Your saved changes are up to date."
+    : syncIsOffline
+      ? "Your saved data is safe on this phone. Sync will continue when internet returns."
+      : syncIsWaiting
+        ? "Some items are still waiting to sync. Keep internet on and open LENORY again if needed."
+        : "Please keep LENORY open and your internet on while syncing.";
 
   if (authLoading || !user) {
     return (
@@ -507,9 +561,96 @@ export default function Dashboard() {
         )}
       </main>
 
+      {/* Always-visible local-first sync status */}
+      <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-border bg-background/95 backdrop-blur-xl shadow-[0_-8px_30px_rgba(0,0,0,0.08)]">
+        <div className="mx-auto max-w-7xl px-3 py-2 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setSyncDetailsOpen((open) => !open)}
+            aria-expanded={syncDetailsOpen}
+            aria-label="Show LENORY synchronisation status"
+            className="flex w-full items-center gap-3 text-left"
+            data-testid="button-sync-status"
+          >
+            <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+              syncIsComplete ? "bg-emerald-500/10 text-emerald-600" :
+              syncIsOffline ? "bg-muted text-muted-foreground" :
+              syncIsWaiting ? "bg-amber-500/10 text-amber-600" :
+              "bg-primary/10 text-primary"
+            }`}>
+              {syncIsComplete ? <CloudCheck className="h-5 w-5" /> :
+               syncIsOffline ? <WifiOff className="h-5 w-5" /> :
+               syncIsWaiting ? <AlertCircle className="h-5 w-5" /> :
+               <RefreshCw className={`h-5 w-5 ${syncIsActive ? "animate-spin" : ""}`} />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+                <span className="text-sm font-semibold">
+                  {syncIsComplete ? "LENORY is up to date" :
+                   syncIsOffline ? "Waiting for internet" :
+                   syncIsWaiting ? "Sync is waiting" :
+                   syncIsActive ? "Syncing your saved data" : "Checking your saved data"}
+                </span>
+                <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                  {syncIsComplete ? "100% complete" :
+                   syncIsOffline ? "Paused" :
+                   syncIsWaiting ? (syncSnapshot.remaining + " item(s) waiting") :
+                   syncIsActive ? (syncRemainingPercent + "% left") : "Checking"}
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    syncIsComplete ? "bg-emerald-500" : syncIsWaiting ? "bg-amber-500" : "bg-primary"
+                  }`}
+                  style={{ width: (syncIsOffline ? "0%" : syncPercent + "%") }}
+                />
+              </div>
+            </div>
+            {syncDetailsOpen ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground" />}
+          </button>
+          {syncDetailsOpen && (
+            <div className="mt-3 rounded-lg bg-muted/60 p-3 text-sm" data-testid="sync-status-details">
+              <div className="flex items-center gap-2 font-semibold">
+                {syncIsComplete ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> :
+                 syncIsOffline ? <WifiOff className="h-4 w-4" /> :
+                 syncIsWaiting ? <AlertCircle className="h-4 w-4 text-amber-600" /> :
+                 <CloudUpload className="h-4 w-4 text-primary" />}
+                {syncIsComplete ? "Sync finished" :
+                 syncIsOffline ? "No internet connection" :
+                 syncIsWaiting ? "A few things are still waiting" :
+                 "LENORY is working"}
+              </div>
+              <p className="mt-1 text-muted-foreground">{syncDescription}</p>
+              <p className="mt-2 text-muted-foreground">
+                {syncIsComplete
+                  ? "Your saved changes and the learning data LENORY could download are now on this account and device. You can continue using your mobile data or Wi-Fi normally."
+                  : syncIsOffline
+                    ? "Turn on mobile data or connect to Wi-Fi. LENORY will continue syncing when the internet is back."
+                    : syncIsWaiting
+                      ? "Some files or changes could not finish uploading. Check your internet connection. LENORY will try again when it reconnects or when you open the app."
+                      : "Please keep LENORY open and connected to the internet until the progress reaches 100%. You can keep using other parts of LENORY while it works."}
+              </p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                If you close the app or switch off your phone, syncing may pause. Open LENORY again with internet access to continue.
+              </p>
+              {syncIsActive && (
+                <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>{syncSnapshot.stage}</span>
+                  <span className="tabular-nums">{syncPercent}% done</span>
+                </div>
+              )}
+              {syncIsWaiting && syncSnapshot.error && (
+                <p className="mt-2 text-xs text-amber-700">{syncSnapshot.error}</p>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Floating Action Button */}
       <button
-        className="fixed bottom-8 right-8 h-14 w-14 rounded-full bg-gradient-to-br from-primary to-chart-2 shadow-lg hover:scale-110 active:scale-95 transition-transform flex items-center justify-center group z-40"
+        className="fixed bottom-20 right-8 h-14 w-14 rounded-full bg-gradient-to-br from-primary to-chart-2 shadow-lg hover:scale-110 active:scale-95 transition-transform flex items-center justify-center group z-40"
         data-testid="button-fab"
         onClick={() => {
           if (isTeacher) {
