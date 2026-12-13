@@ -3,7 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
-import { getLocalRecord, putLocalRecord } from "@/lib/offlineDatabase";
+import { getLocalRecord, putLocalRecord, enqueueOfflineOperation } from "@/lib/offlineDatabase";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,14 +27,23 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 
-function queueOfflineProjectOperation(userId: string, operation: Record<string, any>) {
-  const key = `lenory:pending-project-ops:${userId}`;
+async function queueOfflineProjectOperation(userId: string, operation: Record<string, any>) {
+  const operationId = `project-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   try {
-    const queue = JSON.parse(localStorage.getItem(key) || "[]");
-    const safeQueue = Array.isArray(queue) ? queue : [];
-    safeQueue.push({ id: `op-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, ...operation });
-    localStorage.setItem(key, JSON.stringify(safeQueue));
-  } catch (error) {
+    if (operation.type === "create-project") {
+      await enqueueOfflineOperation({
+        userId, operationId, entity: "project", action: "create-project",
+        recordId: String(operation.localProjectId),
+        payload: { name: operation.name, description: operation.description || "" },
+      });
+    } else if (operation.type === "create-task") {
+      await enqueueOfflineOperation({
+        userId, operationId, entity: "project", action: "create-task",
+        recordId: String(operation.localTaskId),
+        payload: { projectId: operation.projectId, title: operation.title, status: operation.status || "pending" },
+      });
+    }
+  } catch {
     throw new Error("This device could not save the offline change. Check available browser storage and try again.");
   }
 }
@@ -121,7 +130,7 @@ export default function ProjectWorkspace() {
       const localId = localRecordId("project");
       const newProject = { id: localId, name: newProjectName.trim(), description: "", createdAt: new Date().toISOString(), isPendingSync: true };
       try {
-        queueOfflineProjectOperation(user!.id, { type: "create-project", localProjectId: localId, name: newProject.name, description: "" });
+        await queueOfflineProjectOperation(user!.id, { type: "create-project", localProjectId: localId, name: newProject.name, description: "" });
         const updatedProjects = [...projects, newProject];
         setProjects(updatedProjects);
         localStorage.setItem(`lenory:projects:${user!.id}`, JSON.stringify(updatedProjects));
@@ -187,7 +196,7 @@ export default function ProjectWorkspace() {
       const localTaskId = localRecordId("task");
       const newTask = { id: localTaskId, title: newTaskTitle.trim(), status: "pending", isPendingSync: true };
       try {
-        queueOfflineProjectOperation(user!.id, { type: "create-task", projectId: selectedProject.id, localTaskId, title: newTask.title, status: "pending" });
+        await queueOfflineProjectOperation(user!.id, { type: "create-task", projectId: selectedProject.id, localTaskId, title: newTask.title, status: "pending" });
         const updatedTasks = [...tasks, newTask];
         setTasks(updatedTasks);
         localStorage.setItem(`lenory:project-tasks:${user!.id}:${selectedProject.id}`, JSON.stringify(updatedTasks));
