@@ -420,6 +420,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (sessionId) {
         const session = await storage.getChatSession(sessionId);
         if (!session || session.userId !== userId) return res.status(403).json({ message: "Unauthorized" });
+        const afterParam = typeof req.query.after === "string" ? req.query.after : "";
+        if (afterParam) {
+          const afterDate = new Date(afterParam);
+          if (Number.isNaN(afterDate.getTime())) return res.status(400).json({ message: "Invalid message cursor" });
+          const messages = await storage.getChatMessagesBySessionAfter(sessionId, afterDate);
+          return res.json(messages);
+        }
         const messages = await storage.getChatMessagesBySession(sessionId);
         res.json(messages);
       } else {
