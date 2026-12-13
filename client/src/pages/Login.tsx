@@ -111,6 +111,19 @@ export default function Login() {
   }, []);
 
   async function checkAuth() {
+    // Offline reopen on a previously authenticated device is not a fresh login.
+    if (!navigator.onLine) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) { navigateAfterAuth(setLocation); return; }
+      } catch {}
+      try {
+        const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null');
+        if (cached?.id) { navigateAfterAuth(setLocation); return; }
+      } catch {}
+      setView('email-login');
+      return;
+    }
     // 1. Check trusted device token
     const deviceToken = localStorage.getItem(DEVICE_TOKEN_KEY);
     if (deviceToken) {
@@ -129,9 +142,9 @@ export default function Login() {
             return;
           }
         }
-      } catch {}
-      localStorage.removeItem(DEVICE_TOKEN_KEY);
-      localStorage.removeItem(LENORY_ID_KEY);
+      } catch {
+        // A temporary verification failure must not erase the device token.
+      }
     }
 
     // 2. Check for an existing active session
@@ -296,9 +309,7 @@ export default function Login() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-primary/5">
         <div className="flex flex-col items-center gap-4">
-          <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center animate-pulse">
-            <Zap className="h-7 w-7 text-primary-foreground" />
-          </div>
+          <img src="/favicon.png" alt="LENORY" className="h-16 w-16 object-contain animate-pulse" />
           <p className="text-muted-foreground">Checking your session...</p>
         </div>
       </div>
@@ -311,9 +322,7 @@ export default function Login() {
         <div className="container mx-auto px-4 h-16 flex items-center justify-between">
           <Link href="/">
             <div className="flex items-center gap-2 cursor-pointer">
-              <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center">
-                <Zap className="h-5 w-5 text-primary-foreground" />
-              </div>
+              <img src="/favicon.png" alt="LENORY" className="h-9 w-9 object-contain" />
               <span className="font-display font-bold text-xl">LENORY</span>
             </div>
           </Link>
@@ -380,9 +389,7 @@ export default function Login() {
         {view === "active-session" && activeSessionUser && (
           <Card className="w-full max-w-md">
             <CardHeader className="text-center">
-              <div className="mx-auto mb-4 h-12 w-12 rounded-xl bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center">
-                <Zap className="h-7 w-7 text-primary-foreground" />
-              </div>
+              <img src="/favicon.png" alt="LENORY" className="mx-auto mb-4 h-14 w-14 object-contain" />
               <CardTitle className="text-2xl font-display">You're Signed In</CardTitle>
               {activeSessionUser.email && (
                 <CardDescription>{activeSessionUser.email}</CardDescription>
