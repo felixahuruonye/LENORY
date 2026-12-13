@@ -206,7 +206,7 @@ export default function Signup() {
           <Link href="/">
             <div className="flex items-center gap-2 cursor-pointer">
               <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center">
-                <Zap className="h-5 w-5 text-primary-foreground" />
+                <img src="/favicon.png" alt="LENORY" className="h-9 w-9 object-contain" />
               </div>
               <span className="font-display font-bold text-xl">LENORY</span>
             </div>
@@ -237,7 +237,7 @@ export default function Signup() {
           <Card className="w-full">
             <CardHeader className="text-center">
               <div className="mx-auto mb-4 h-12 w-12 rounded-xl bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center">
-                <Zap className="h-7 w-7 text-primary-foreground" />
+                <img src="/favicon.png" alt="LENORY" className="h-14 w-14 object-contain" />
               </div>
               <CardTitle className="text-2xl font-display">Create Account</CardTitle>
               <CardDescription>Sign up to start learning with AI</CardDescription>
