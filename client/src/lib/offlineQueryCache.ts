@@ -1,50 +1,52 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getLocalMeta, putLocalMeta, getLocalRecord, getLocalRecords, putLocalRecord } from "@/lib/offlineDatabase";
 
-const DB_NAME = "lenory-offline-cache";
-const STORE_NAME = "query-cache";
+const LEGACY_DB_NAME = "lenory-offline-cache";
+const LEGACY_STORE_NAME = "query-cache";
 const CACHE_VERSION = 1;
 const MAX_AGE = Number.POSITIVE_INFINITY; // Saved device data does not expire automatically.
 
 type StoredCache = { userId: string; updatedAt: number; version: number; state: unknown };
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));
-    const request = indexedDB.open(DB_NAME, CACHE_VERSION);
+/** Read the former cache database once so existing installations keep their saved sessions. */
+async function readLegacyCache(userId: string): Promise<StoredCache | null> {
+  if (typeof indexedDB === "undefined") return null;
+  if (typeof indexedDB.databases === "function") {
+    const known = await indexedDB.databases();
+    if (!known.some((entry) => entry.name === LEGACY_DB_NAME)) return null;
+  }
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(LEGACY_DB_NAME, CACHE_VERSION);
     request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "userId" });
+      if (!request.result.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+        request.result.createObjectStore(LEGACY_STORE_NAME, { keyPath: "userId" });
+      }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("Could not open offline cache"));
+    request.onerror = () => reject(request.error || new Error("Could not open legacy offline cache"));
   });
-}
-
-async function readCache(userId: string): Promise<StoredCache | null> {
-  const db = await openDb();
   return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(userId);
+    const request = db.transaction(LEGACY_STORE_NAME, "readonly").objectStore(LEGACY_STORE_NAME).get(userId);
     request.onsuccess = () => {
       const value = request.result as StoredCache | undefined;
       db.close();
-      if (!value || value.version !== CACHE_VERSION || Date.now() - value.updatedAt > MAX_AGE) resolve(null);
-      else resolve(value);
+      resolve(value && value.version === CACHE_VERSION && Date.now() - value.updatedAt <= MAX_AGE ? value : null);
     };
     request.onerror = () => { db.close(); reject(request.error); };
   });
 }
 
+async function readCache(userId: string): Promise<StoredCache | null> {
+  const current = await getLocalMeta<StoredCache>(userId, "query-cache");
+  if (current && current.version === CACHE_VERSION && Date.now() - current.updatedAt <= MAX_AGE) return current;
+  const legacy = await readLegacyCache(userId).catch(() => null);
+  if (legacy) await putLocalMeta(userId, "query-cache", legacy);
+  return legacy;
+}
+
 async function writeCache(userId: string, state: unknown): Promise<void> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put({ userId, state, updatedAt: Date.now(), version: CACHE_VERSION } satisfies StoredCache);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-    tx.onabort = () => { db.close(); reject(tx.error || new Error("Offline cache write aborted")); };
-  });
+  await putLocalMeta(userId, "query-cache", { userId, state, updatedAt: Date.now(), version: CACHE_VERSION } satisfies StoredCache);
 }
 
 /** Move the legacy project queue into the shared IndexedDB outbox exactly once. */
@@ -72,6 +74,17 @@ async function migrateLegacyProjectQueue(userId: string) {
   }
   localStorage.removeItem(queueKey);
 }
+async function hasOfflineStorageRoom(requiredBytes = 0): Promise<boolean> {
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    if (!estimate?.quota || typeof estimate.usage !== "number") return true;
+    const safetyMargin = 8 * 1024 * 1024;
+    return estimate.quota - estimate.usage >= requiredBytes + safetyMargin;
+  } catch {
+    return true;
+  }
+}
+
 async function fetchOfflineJson(path: string, token: string): Promise<any | null> {
   try {
     const response = await fetch(path, {
@@ -111,12 +124,20 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   ]);
 
   const sessions = Array.isArray(sessionsRaw) ? sessionsRaw.slice(0, 100) : [];
-  const folders = Array.isArray(foldersRaw) ? foldersRaw.slice(0, 60) : [];
+  const folders = Array.isArray(foldersRaw) ? foldersRaw : [];
   const projects = Array.isArray(projectsRaw) ? projectsRaw.slice(0, 60) : [];
 
   if (sessionsRaw !== null) queryClient.setQueryData(["/api/chat/sessions"], sessions);
   if (foldersRaw !== null) queryClient.setQueryData(["/api/kb/folders"], folders);
-  if (history !== null) queryClient.setQueryData(["/api/cbt/history"], history);
+  const localAttempts = await getLocalRecords<any>(userId, "cbtAttempts");
+  const localHistory = localAttempts.map((row) => ({ ...row.value, id: row.id }));
+  if (history !== null || localHistory.length) {
+    const cloudHistory = Array.isArray(history) ? history : [];
+    const mergedHistory = [...cloudHistory, ...localHistory.filter((attempt: any) =>
+      !cloudHistory.some((remote: any) => String(remote.sessionId || remote.session_id || remote.id) === String(attempt.sessionId || attempt.id))
+    )];
+    queryClient.setQueryData(["/api/cbt/history"], mergedHistory);
+  }
   if (analytics !== null) queryClient.setQueryData(["/api/cbt/analytics"], analytics);
   if (facts !== null) queryClient.setQueryData(["/api/memory/facts"], facts);
   if (profile !== null) queryClient.setQueryData(["/api/memory/profile"], profile);
@@ -183,15 +204,20 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
             }
           } catch {}
         }
-        const originalUrl = file?.original_url || file?.file_url || file?.download_url || file?.url || file?.storage_url || file?.full_text_url || null;
+        // full_text_url may point to extracted text rather than the uploaded binary.
+        const originalUrl = file?.original_url || file?.file_url || file?.download_url || file?.url || file?.storage_url || null;
         if (file?.id && originalUrl && !await getOfflineBlob(userId, "kb-file-" + file.id)) {
           try {
             const response = await fetch(originalUrl, { headers: token ? { Authorization: "Bearer " + token } : {}, cache: "no-store" });
             if (response.ok) {
-              const blob = await response.blob();
-              if (blob.size <= 25 * 1024 * 1024) {
-                await putOfflineBlob(userId, "kb-file-" + file.id, blob, { name: file.name, mimeType: file.mime_type || blob.type, source: "knowledge-base-original" });
-                enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
+              const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
+              const maxOriginalBytes = 80 * 1024 * 1024;
+              if (announcedSize <= maxOriginalBytes && await hasOfflineStorageRoom(announcedSize)) {
+                const blob = await response.blob();
+                if (blob.size <= maxOriginalBytes && await hasOfflineStorageRoom(blob.size)) {
+                  await putOfflineBlob(userId, "kb-file-" + file.id, blob, { name: file.name, mimeType: file.mime_type || blob.type, source: "knowledge-base-original", size: blob.size });
+                  enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
+                }
               }
             }
           } catch {}
@@ -202,28 +228,22 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     }));
   }
 
-  // Keep the legacy ProjectWorkspace local snapshots warm too.
-  try {
-    if (projectsRaw !== null) {
-      const key = "lenory:projects:" + userId;
-      const cached = JSON.parse(localStorage.getItem(key) || "[]");
-      const pendingLocal = (Array.isArray(cached) ? cached : []).filter((project: any) => project?.isPendingSync);
-      const merged = [...projects, ...pendingLocal.filter((local: any) => !projects.some((remote: any) => remote.id === local.id))];
-      localStorage.setItem(key, JSON.stringify(merged));
-    }
-  } catch {}
+  // Keep Project Workspace snapshots in the shared Dexie database.
+  if (projectsRaw !== null) {
+    const cached = (await getLocalRecord<any[]>(userId, "projects", "all")) || [];
+    const pendingLocal = cached.filter((project: any) => project?.isPendingSync);
+    const merged = [...projects, ...pendingLocal.filter((local: any) => !projects.some((remote: any) => remote.id === local.id))];
+    await putLocalRecord(userId, "projects", "all", merged);
+  }
   for (let i = 0; i < projects.length; i += 3) {
     await Promise.all(projects.slice(i, i + 3).map(async (project: any) => {
       if (!project?.id) return;
       const tasks = await fetchOfflineJson("/api/projects/" + encodeURIComponent(project.id) + "/tasks", token);
       if (!Array.isArray(tasks)) return;
-      try {
-        const key = "lenory:project-tasks:" + userId + ":" + project.id;
-        const cached = JSON.parse(localStorage.getItem(key) || "[]");
-        const pendingLocal = (Array.isArray(cached) ? cached : []).filter((task: any) => task?.isPendingSync);
-        const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
-        localStorage.setItem(key, JSON.stringify(merged));
-      } catch {}
+      const cached = (await getLocalRecord<any[]>(userId, "projectTasks", project.id)) || [];
+      const pendingLocal = cached.filter((task: any) => task?.isPendingSync);
+      const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
+      await putLocalRecord(userId, "projectTasks", project.id, merged);
     }));
   }
 

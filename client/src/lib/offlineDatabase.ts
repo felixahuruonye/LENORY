@@ -1,13 +1,15 @@
 /**
- * LENORY Local-First Storage
+ * LENORY Local-First Storage — Dexie-backed IndexedDB.
  *
- * Durable, account-scoped IndexedDB stores. This database is intentionally
- * separate from the legacy dehydrated React Query snapshot so upgrades never
- * delete or rewrite the user's existing cache.
+ * The database name and existing object-store key paths are deliberately
+ * preserved. Dexie schema v3 upgrades the existing native IndexedDB v2
+ * database in place; existing query records, records, outbox entries and
+ * binary blobs are retained.
  */
+import Dexie, { type Table } from "dexie";
+
 const DB_NAME = "lenory-local-first";
-const DB_VERSION = 2;
-const STORES = ["queryRecords", "records", "outbox", "blobs", "meta"] as const;
+const DB_VERSION = 3;
 
 type QueryRecord = {
   userId: string;
@@ -31,209 +33,158 @@ export type OfflineOperation = {
   lastError?: string;
 };
 
-function openLocalDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB is unavailable"));
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains("queryRecords")) {
-        const store = db.createObjectStore("queryRecords", { keyPath: ["userId", "queryHash"] });
-        store.createIndex("by-user", "userId", { unique: false });
-      }
-      if (!db.objectStoreNames.contains("records")) {
-        const store = db.createObjectStore("records", { keyPath: ["userId", "store", "id"] });
-        store.createIndex("by-user-store", ["userId", "store"], { unique: false });
-      }
-      if (!db.objectStoreNames.contains("outbox")) {
-        const store = db.createObjectStore("outbox", { keyPath: ["userId", "operationId"] });
-        store.createIndex("by-user-status", ["userId", "status"], { unique: false });
-        store.createIndex("by-user", "userId", { unique: false });
-      } else {
-        const store = request.transaction!.objectStore("outbox");
-        if (!store.indexNames.contains("by-user")) store.createIndex("by-user", "userId", { unique: false });
-      }
-      if (!db.objectStoreNames.contains("blobs")) {
-        const store = db.createObjectStore("blobs", { keyPath: ["userId", "id"] });
-        store.createIndex("by-user", "userId", { unique: false });
-      }
-      if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: ["userId", "key"] });
-    };
-    request.onsuccess = () => {
-      const db = request.result;
-      db.onversionchange = () => db.close();
-      resolve(db);
-    };
-    request.onerror = () => reject(request.error || new Error("Could not open LENORY local database"));
-    request.onblocked = () => reject(new Error("LENORY local database upgrade is blocked by another open tab"));
-  });
+type LocalRecord = { userId: string; store: string; id: string; value: unknown; updatedAt: number; schemaVersion: number };
+type OfflineBlob = { userId: string; id: string; blob: Blob; metadata: Record<string, unknown>; updatedAt: number };
+type MetaRecord = { userId: string; key: string; value: unknown; updatedAt?: number };
+
+class LenoryLocalDatabase extends Dexie {
+  queryRecords!: Table<QueryRecord, [string, string]>;
+  records!: Table<LocalRecord, [string, string, string]>;
+  outbox!: Table<OfflineOperation, [string, string]>;
+  blobs!: Table<OfflineBlob, [string, string]>;
+  meta!: Table<MetaRecord, [string, string]>;
+
+  constructor() {
+    super(DB_NAME);
+    this.version(DB_VERSION).stores({
+      queryRecords: "[userId+queryHash], userId",
+      records: "[userId+store+id], [userId+store]",
+      outbox: "[userId+operationId], [userId+status], userId",
+      blobs: "[userId+id], userId",
+      meta: "[userId+key]",
+    });
+  }
 }
 
-function transactionDone(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error("Local database transaction failed"));
-    tx.onabort = () => reject(tx.error || new Error("Local database transaction aborted"));
-  });
+const localDb = new LenoryLocalDatabase();
+
+async function ensureLocalDb(): Promise<void> {
+  if (typeof indexedDB === "undefined") throw new Error("IndexedDB is unavailable");
+  await localDb.open();
 }
 
 export async function saveQueryRecords(userId: string, records: QueryRecord[]): Promise<void> {
   if (!userId || !records.length) return;
-  const db = await openLocalDb();
-  const tx = db.transaction("queryRecords", "readwrite");
-  const store = tx.objectStore("queryRecords");
-  for (const record of records) store.put({ ...record, userId, schemaVersion: DB_VERSION });
-  try { await transactionDone(tx); } finally { db.close(); }
+  await ensureLocalDb();
+  await localDb.queryRecords.bulkPut(records.map((record) => ({ ...record, userId, schemaVersion: DB_VERSION })));
 }
 
 export async function loadQueryRecords(userId: string): Promise<QueryRecord[]> {
   if (!userId) return [];
-  const db = await openLocalDb();
-  const tx = db.transaction("queryRecords", "readonly");
-  const request = tx.objectStore("queryRecords").index("by-user").getAll(userId);
-  try {
-    const rows = await new Promise<QueryRecord[]>((resolve, reject) => {
-      request.onsuccess = () => resolve((request.result || []) as QueryRecord[]);
-      request.onerror = () => reject(request.error);
-    });
-    return rows;
-  } finally { db.close(); }
+  await ensureLocalDb();
+  return localDb.queryRecords.where("userId").equals(userId).toArray();
 }
 
 export async function putLocalRecord<T>(userId: string, storeName: string, id: string, value: T): Promise<void> {
   if (!userId || !storeName || !id) throw new Error("A user, store and record ID are required");
-  const db = await openLocalDb();
-  const tx = db.transaction("records", "readwrite");
-  tx.objectStore("records").put({ userId, store: storeName, id, value, updatedAt: Date.now(), schemaVersion: DB_VERSION });
-  try { await transactionDone(tx); } finally { db.close(); }
+  await ensureLocalDb();
+  await localDb.records.put({ userId, store: storeName, id, value, updatedAt: Date.now(), schemaVersion: DB_VERSION });
 }
 
 export async function deleteLocalRecord(userId: string, storeName: string, id: string): Promise<void> {
-  const db = await openLocalDb();
-  const tx = db.transaction('records', 'readwrite');
-  tx.objectStore('records').delete([userId, storeName, id]);
-  try { await transactionDone(tx); } finally { db.close(); }
+  if (!userId || !storeName || !id) return;
+  await ensureLocalDb();
+  await localDb.records.delete([userId, storeName, id]);
 }
 
 export async function getLocalRecord<T>(userId: string, storeName: string, id: string): Promise<T | null> {
-  const db = await openLocalDb();
-  const tx = db.transaction("records", "readonly");
-  const request = tx.objectStore("records").get([userId, storeName, id]);
-  try {
-    const row = await new Promise<any>((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
-    return row ? row.value as T : null;
-  } finally { db.close(); }
+  if (!userId || !storeName || !id) return null;
+  await ensureLocalDb();
+  const row = await localDb.records.get([userId, storeName, id]);
+  return row ? row.value as T : null;
 }
 
 export async function getLocalRecords<T>(userId: string, storeName: string): Promise<Array<{ id: string; value: T; updatedAt: number }>> {
-  const db = await openLocalDb();
-  const tx = db.transaction("records", "readonly");
-  const request = tx.objectStore("records").index("by-user-store").getAll([userId, storeName]);
-  try {
-    return await new Promise<any[]>((resolve, reject) => {
-      request.onsuccess = () => resolve((request.result || []).map(({ id, value, updatedAt }) => ({ id, value, updatedAt })));
-      request.onerror = () => reject(request.error);
-    });
-  } finally { db.close(); }
+  if (!userId || !storeName) return [];
+  await ensureLocalDb();
+  const rows = await localDb.records.where("[userId+store]").equals([userId, storeName]).toArray();
+  return rows.map(({ id, value, updatedAt }) => ({ id, value: value as T, updatedAt }));
 }
 
 export async function enqueueOfflineOperation(input: Omit<OfflineOperation, "createdAt" | "attempts" | "status">): Promise<void> {
-  const db = await openLocalDb();
-  const tx = db.transaction("outbox", "readwrite");
-  tx.objectStore("outbox").put({ ...input, createdAt: Date.now(), attempts: 0, status: "pending" } satisfies OfflineOperation);
-  try { await transactionDone(tx); } finally { db.close(); }
+  await ensureLocalDb();
+  const existing = await localDb.outbox.get([input.userId, input.operationId]);
+  if (existing) return;
+  await localDb.outbox.add({ ...input, createdAt: Date.now(), attempts: 0, status: "pending" });
 }
 
 export async function getPendingOfflineOperations(userId: string): Promise<OfflineOperation[]> {
-  const db = await openLocalDb();
-  const tx = db.transaction("outbox", "readwrite");
-  const store = tx.objectStore("outbox");
-  const request = store.index("by-user").getAll(userId);
-  try {
-    const rows = await new Promise<OfflineOperation[]>((resolve, reject) => {
-      request.onsuccess = () => {
-        const eligible = ((request.result || []) as OfflineOperation[]).filter((operation) => operation.status === "pending" || operation.status === "syncing");
-        for (const operation of eligible) if (operation.status === "syncing") store.put({ ...operation, status: "pending" });
-        const priority = (operation: OfflineOperation) => {
-          if (operation.action === "create-folder" || operation.action === "create-project") return 0;
-          if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task") return 1;
-          if (operation.action === "update-file" || operation.action === "update-topic-page") return 2;
-          if (operation.action.startsWith("delete-")) return 3;
-          return 1;
-        };
-        resolve(eligible.sort((a, b) => a.createdAt - b.createdAt || priority(a) - priority(b)).map((operation) => ({ ...operation, status: "pending" })));
-      };
-      request.onerror = () => reject(request.error);
-    });
-    await transactionDone(tx);
-    return rows;
-  } finally { db.close(); }
+  if (!userId) return [];
+  await ensureLocalDb();
+  const rows = await localDb.outbox.where("userId").equals(userId).toArray();
+  const eligible = rows.filter((operation) => operation.status === "pending" || operation.status === "syncing");
+  const recovered = eligible.map((operation) => operation.status === "syncing" ? { ...operation, status: "pending" as const } : operation);
+  if (recovered.length) await localDb.outbox.bulkPut(recovered);
+  const priority = (operation: OfflineOperation) => {
+    if (operation.action === "create-folder" || operation.action === "create-project") return 0;
+    if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task" || operation.action === "upload-media") return 1;
+    if (operation.action === "update-file" || operation.action === "update-topic-page" || operation.action === "update-task") return 2;
+    if (operation.action === "delete-project" || operation.action === "delete-task") return 3;
+    return 4;
+  };
+  return recovered.sort((a, b) => priority(a) - priority(b) || a.createdAt - b.createdAt);
 }
 
 export async function updateOfflineOperation(userId: string, operationId: string, patch: Partial<OfflineOperation>): Promise<void> {
-  const db = await openLocalDb();
-  const tx = db.transaction("outbox", "readwrite");
-  const store = tx.objectStore("outbox");
-  const request = store.get([userId, operationId]);
-  request.onsuccess = () => {
-    if (request.result) store.put({ ...request.result, ...patch, userId, operationId });
-  };
-  try { await transactionDone(tx); } finally { db.close(); }
+  if (!userId || !operationId) return;
+  await ensureLocalDb();
+  await localDb.outbox.update([userId, operationId], patch);
 }
 
 export async function completeOfflineOperation(userId: string, operationId: string): Promise<void> {
-  const db = await openLocalDb();
-  const tx = db.transaction("outbox", "readwrite");
-  tx.objectStore("outbox").delete([userId, operationId]);
-  try { await transactionDone(tx); } finally { db.close(); }
+  if (!userId || !operationId) return;
+  await ensureLocalDb();
+  await localDb.outbox.delete([userId, operationId]);
 }
 
 export async function putOfflineBlob(userId: string, id: string, blob: Blob, metadata: Record<string, unknown> = {}): Promise<void> {
-  const db = await openLocalDb();
-  const tx = db.transaction("blobs", "readwrite");
-  tx.objectStore("blobs").put({ userId, id, blob, metadata, updatedAt: Date.now() });
-  try { await transactionDone(tx); } finally { db.close(); }
+  if (!userId || !id || !(blob instanceof Blob)) throw new Error("A user, blob ID and Blob are required");
+  await ensureLocalDb();
+  await localDb.blobs.put({ userId, id, blob, metadata, updatedAt: Date.now() });
 }
 
 export async function getOfflineBlob(userId: string, id: string): Promise<{ blob: Blob; metadata: Record<string, unknown> } | null> {
-  const db = await openLocalDb();
-  const tx = db.transaction("blobs", "readonly");
-  const request = tx.objectStore("blobs").get([userId, id]);
-  try {
-    return await new Promise<any>((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result ? { blob: request.result.blob, metadata: request.result.metadata || {} } : null);
-      request.onerror = () => reject(request.error);
-    });
-  } finally { db.close(); }
+  if (!userId || !id) return null;
+  await ensureLocalDb();
+  const row = await localDb.blobs.get([userId, id]);
+  return row ? { blob: row.blob, metadata: row.metadata || {} } : null;
 }
 
 export async function deleteOfflineBlob(userId: string, id: string): Promise<void> {
-  const db = await openLocalDb();
-  const tx = db.transaction("blobs", "readwrite");
-  tx.objectStore("blobs").delete([userId, id]);
-  try { await transactionDone(tx); } finally { db.close(); }
+  if (!userId || !id) return;
+  await ensureLocalDb();
+  await localDb.blobs.delete([userId, id]);
 }
 
 export async function getLocalStorageStatus(): Promise<{ persistent: boolean; quota?: number; usage?: number }> {
-  let persistent = false;
-  let estimate: StorageEstimate | undefined;
+  if (typeof navigator === "undefined" || !navigator.storage) return { persistent: false };
   try {
-    persistent = (await navigator.storage?.persisted?.()) || false;
-    estimate = await navigator.storage?.estimate?.();
-  } catch {}
-  return { persistent, quota: estimate?.quota, usage: estimate?.usage };
+    const persistent = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    const estimate = navigator.storage.estimate ? await navigator.storage.estimate() : undefined;
+    return { persistent, quota: estimate?.quota, usage: estimate?.usage };
+  } catch {
+    return { persistent: false };
+  }
 }
 
 export async function requestPersistentLocalStorage(): Promise<boolean> {
-  try { return (await navigator.storage?.persist?.()) || false; }
-  catch { return false; }
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) return false;
+  try { return await navigator.storage.persist(); } catch { return false; }
 }
 
+export async function putLocalMeta<T>(userId: string, key: string, value: T): Promise<void> {
+  if (!userId || !key) throw new Error("A user and metadata key are required");
+  await ensureLocalDb();
+  await localDb.meta.put({ userId, key, value, updatedAt: Date.now() });
+}
 
-/** Replay only operations with idempotent server semantics. */
+export async function getLocalMeta<T>(userId: string, key: string): Promise<T | null> {
+  if (!userId || !key) return null;
+  await ensureLocalDb();
+  const row = await localDb.meta.get([userId, key]);
+  return row ? row.value as T : null;
+}
+
 export async function syncOfflineOperations(userId: string, accessToken: string): Promise<{ synced: number; remaining: number }> {
   if (!userId || !navigator.onLine) return { synced: 0, remaining: 0 };
   const pending = await getPendingOfflineOperations(userId);
@@ -244,6 +195,9 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
     if (operation.entity === 'memory') {
       if (operation.action === 'delete-fact') { url = '/api/memory/facts/' + encodeURIComponent(operation.recordId); method = 'DELETE'; }
       else if (operation.action === 'update-profile') { url = '/api/memory/profile'; method = 'PUT'; body = JSON.stringify(operation.payload); }
+    } else if (operation.entity === 'settings' && operation.action === 'update-preferences') {
+      url = '/api/user/preferences'; method = 'PATCH';
+      body = JSON.stringify({ preferences: payload.preferences || {} });
     } else if (operation.entity === 'project') {
       if (operation.action === 'create-project') {
         url = '/api/projects'; method = 'POST';
@@ -255,6 +209,25 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         if (!projectId || projectId.startsWith('local-')) continue;
         url = '/api/projects/' + encodeURIComponent(projectId) + '/tasks'; method = 'POST';
         body = JSON.stringify({ title: payload.title, status: payload.status || 'pending' });
+      } else if (operation.action === 'update-task' || operation.action === 'delete-task') {
+        const localTaskId = String(payload.taskId || operation.recordId);
+        const mappedTaskId = await getLocalRecord<string>(userId, 'projectIdMap', localTaskId);
+        const taskId = mappedTaskId || localTaskId;
+        if (!taskId || taskId.startsWith('local-')) continue;
+        url = '/api/tasks/' + encodeURIComponent(taskId);
+        method = operation.action === 'update-task' ? 'PATCH' : 'DELETE';
+        if (method === 'PATCH') body = JSON.stringify({ status: payload.status });
+      } else if (operation.action === 'delete-project') {
+        const localProjectId = String(payload.projectId || operation.recordId);
+        const mappedProjectId = await getLocalRecord<string>(userId, 'projectIdMap', localProjectId);
+        const projectId = mappedProjectId || localProjectId;
+        if (!projectId || projectId.startsWith('local-')) {
+          await completeOfflineOperation(userId, operation.operationId);
+          synced += 1;
+          continue;
+        }
+        url = '/api/projects/' + encodeURIComponent(projectId);
+        method = 'DELETE';
       }
     } else if (operation.entity === 'knowledge-base') {
       let idMap: Record<string, string> = (await getLocalRecord(userId, 'kbIdMap', 'all')) || {};
@@ -303,11 +276,70 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
         break;
       }
+    } else if (operation.entity === 'live-session' && operation.action === 'upload-media') {
+      try {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
+        const blobId = String(payload.blobId || operation.recordId);
+        const saved = await getOfflineBlob(userId, blobId);
+        if (!saved) throw new Error('The locally saved lecture media is missing.');
+        const form = new FormData();
+        form.append('file', saved.blob, String(payload.name || 'lecture-media.bin'));
+        form.append('topicId', String(payload.topicId || ''));
+        form.append('role', String(payload.role || 'lecture_media'));
+        form.append('label', String(payload.name || 'Lecture media'));
+        const response = await fetch('/api/kb/folders/' + encodeURIComponent(String(payload.folderId)) + '/media', {
+          method: 'POST',
+          headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId },
+          credentials: 'include',
+          body: form,
+        });
+        if (!response.ok) {
+          await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+          break;
+        }
+        const remote = await response.json();
+        if (!remote?.url) throw new Error('The media upload did not return a permanent URL.');
+        await putLocalRecord(userId, 'liveMediaUrlMap', blobId, String(remote.url));
+        await completeOfflineOperation(userId, operation.operationId);
+        synced += 1;
+      } catch (error) {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
+        break;
+      }
+      continue;
     } else if (operation.entity === 'live-session' && operation.action === 'update-topic-page') {
       const page = payload as any;
       url = '/api/kb/folders/' + encodeURIComponent(page.notebookId) + '/files/' + encodeURIComponent(page.topicId);
       method = 'PUT';
-      body = JSON.stringify({ name: page.name, content: page.content });
+      let resolvedContent = String(page.content || '');
+      try {
+        const doc = JSON.parse(resolvedContent);
+        const mediaRows = await getLocalRecords<string>(userId, 'liveMediaUrlMap');
+        const mediaMap = Object.fromEntries(mediaRows.map((row) => [row.id, row.value]));
+        if (Array.isArray(doc.pages)) {
+          for (const topicPage of doc.pages) {
+            if (topicPage.recordingBlobId) {
+              const audioUrl = mediaMap['live-recording-' + topicPage.recordingBlobId];
+              if (audioUrl) {
+                topicPage.recordingUrl = audioUrl;
+                topicPage.hasRecording = true;
+                topicPage.uploadedFiles = Array.isArray(topicPage.uploadedFiles) ? topicPage.uploadedFiles : [];
+                if (!topicPage.uploadedFiles.some((file: any) => file?.url === audioUrl)) {
+                  topicPage.uploadedFiles.push({ name: 'Lecture recording', type: 'audio', url: audioUrl });
+                }
+              }
+            }
+            if (Array.isArray(topicPage.photoBlobIds)) {
+              const urls = topicPage.photoBlobIds.map((id: string) => mediaMap[id]).filter(Boolean);
+              topicPage.photos = [...(Array.isArray(topicPage.photos) ? topicPage.photos : []), ...urls.filter((value: string) => !(topicPage.photos || []).includes(value))];
+            }
+          }
+          resolvedContent = JSON.stringify(doc);
+        }
+      } catch (error) {
+        console.warn('[LENORY offline] Could not resolve local media references before sync:', error);
+      }
+      body = JSON.stringify({ name: page.name, content: resolvedContent });
       try {
         await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
         const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body });
@@ -342,7 +374,41 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           }
         } else if (operation.entity === 'project' && operation.action === 'create-task') {
           const remote = await response.json().catch(() => null);
-          if (remote?.id) await putLocalRecord(userId, 'projectIdMap', operation.recordId, remote.id);
+          if (remote?.id) {
+            await putLocalRecord(userId, 'projectIdMap', operation.recordId, remote.id);
+            const localProjectId = String(payload.projectId || '');
+            const cachedTasks = await getLocalRecord<any[]>(userId, 'projectTasks', localProjectId);
+            if (Array.isArray(cachedTasks)) {
+              const next = cachedTasks.map((task) => task.id === operation.recordId ? { ...remote, isPendingSync: false } : task);
+              await putLocalRecord(userId, 'projectTasks', localProjectId, next);
+            }
+          }
+        } else if (operation.entity === 'project' && operation.action === 'update-task') {
+          const localProjectId = String(payload.projectId || '');
+          const cachedTasks = await getLocalRecord<any[]>(userId, 'projectTasks', localProjectId);
+          if (Array.isArray(cachedTasks)) {
+            const next = cachedTasks.map((task) => task.id === operation.recordId ? { ...task, status: payload.status, isPendingSync: false } : task);
+            await putLocalRecord(userId, 'projectTasks', localProjectId, next);
+          }
+        } else if (operation.entity === 'project' && operation.action === 'delete-task') {
+          const localProjectId = String(payload.projectId || '');
+          const cachedTasks = await getLocalRecord<any[]>(userId, 'projectTasks', localProjectId);
+          if (Array.isArray(cachedTasks)) {
+            await putLocalRecord(userId, 'projectTasks', localProjectId, cachedTasks.filter((task) => task.id !== operation.recordId));
+          }
+        } else if (operation.entity === 'project' && operation.action === 'delete-project') {
+          const cachedProjects = await getLocalRecord<any[]>(userId, 'projects', 'all');
+          if (Array.isArray(cachedProjects)) {
+            await putLocalRecord(userId, 'projects', 'all', cachedProjects.filter((project) => project.id !== operation.recordId));
+          }
+          await deleteLocalRecord(userId, 'projectTasks', String(payload.projectId || operation.recordId));
+        } else if (operation.entity === 'cbt' && operation.action === 'grade-attempt') {
+          const attempt = await getLocalRecord<any>(userId, 'cbtAttempts', operation.recordId);
+          if (attempt) {
+            await putLocalRecord(userId, 'cbtAttempts', operation.recordId, {
+              ...attempt, syncStatus: 'synced', cloudSyncedAt: new Date().toISOString(),
+            });
+          }
         }
         await completeOfflineOperation(userId, operation.operationId); synced += 1;
       } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });

@@ -43,7 +43,8 @@ async function uploadKbMediaBuffer(
   mimeType: string,
   originalName: string,
   userId: string,
-  folderId: string
+  folderId: string,
+  stableKey?: string
 ): Promise<string | null> {
   const supabaseDb = await ensureKbMediaBucket();
   if (!supabaseDb) return null;
@@ -51,16 +52,19 @@ async function uploadKbMediaBuffer(
   const ext = safeName.includes(".")
     ? safeName.split(".").pop()
     : (mimeType.split("/")[1] || "bin");
-  const pathKey = `${userId}/${folderId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const safeStableKey = String(stableKey || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
+  const pathKey = safeStableKey
+    ? `${userId}/${folderId}/offline-${safeStableKey}.${ext}`
+    : `${userId}/${folderId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   let { error } = await supabaseDb.storage
     .from(KB_MEDIA_BUCKET)
-    .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: false });
+    .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: !!safeStableKey });
   if (error && /bucket not found/i.test(error.message || "")) {
     kbMediaBucketReady = false;
     await ensureKbMediaBucket();
     ({ error } = await supabaseDb.storage
       .from(KB_MEDIA_BUCKET)
-      .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: false }));
+      .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: !!safeStableKey }));
   }
   if (error) {
     console.error("[kb media] upload error:", error.message);
@@ -477,7 +481,8 @@ export function registerKbRoutes(app: Express) {
         return res.status(413).json({ message: room.message, error: "STORAGE_FULL", used: room.used });
       }
 
-      const publicUrl = await uploadKbMediaBuffer(buffer, mimetype, originalname, req.userId, req.params.id);
+      const idempotencyKey = String(req.headers["idempotency-key"] || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
+      const publicUrl = await uploadKbMediaBuffer(buffer, mimetype, originalname, req.userId, req.params.id, idempotencyKey || undefined);
       if (!publicUrl) {
         return res.status(500).json({ message: "Storage upload failed. Check Supabase storage is configured." });
       }

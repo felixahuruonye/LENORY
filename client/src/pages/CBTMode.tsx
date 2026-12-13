@@ -9,7 +9,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { queryClient, apiRequest, getQueryFn } from '@/lib/queryClient';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
-import { getLocalRecord, putLocalRecord, deleteLocalRecord } from '@/lib/offlineDatabase';
+import { getLocalRecord, putLocalRecord, deleteLocalRecord, enqueueOfflineOperation } from '@/lib/offlineDatabase';
 
 const EXAM_TYPES = ['JAMB', 'WAEC', 'NECO', 'SAT', 'GRE', 'GMAT'];
 const SUBJECTS: Record<string, string[]> = {
@@ -62,6 +62,7 @@ export default function CBTModeEnhanced() {
             draft = JSON.parse(raw);
             if (draft?.questionsBySubject && Object.keys(draft.questionsBySubject).length) {
               await putLocalRecord(user.id, 'cbt', draftRecordId, draft);
+              localStorage.removeItem(draftKey);
             }
           }
         }
@@ -95,10 +96,9 @@ export default function CBTModeEnhanced() {
       answers, currentQuestionIndex, currentSubjectIndex, timeRemaining,
     };
     void putLocalRecord(user!.id, 'cbt', draftRecordId, draft).catch((error) => {
-      console.warn('Could not save CBT draft to IndexedDB:', error);
-      try { localStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
+      console.warn('Could not save CBT draft to the durable local database:', error);
+      toast({ title: 'Could not save exam progress', description: 'Device storage is unavailable. Keep LENORY open until your progress is saved.', variant: 'destructive' });
     });
-    try { localStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
   }, [draftReady, draftKey, selectedExamType, selectedSubjects, questionsBySubject, answers, currentQuestionIndex, currentSubjectIndex, timeRemaining]);
 
   // Fetch exam history

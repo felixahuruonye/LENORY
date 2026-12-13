@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useCredits } from "@/hooks/useCredits";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -19,6 +19,7 @@ import {
 import { useVoice, AVAILABLE_VOICES } from "@/lib/useVoice";
 import { apiRequest } from "@/lib/queryClient";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { getLocalRecord, putLocalRecord, enqueueOfflineOperation, getPendingOfflineOperations } from "@/lib/offlineDatabase";
 
 type TabId = "profile" | "appearance" | "notifications" | "privacy" | "voice" | "shortcuts" | "credits" | "capabilities";
 
@@ -43,11 +44,85 @@ export default function SettingsPanel() {
   });
   const [dataCollection, setDataCollection] = useState(() => localStorage.getItem("dataCollection") === "true");
   const [sharedLearning, setSharedLearning] = useState(() => localStorage.getItem("sharedLearning") === "true");
+  const [settingsReady, setSettingsReady] = useState(false);
 
   useEffect(() => { if (user) { setDisplayName(`${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email || ""); } }, [user]);
-  useEffect(() => { localStorage.setItem("notifications", JSON.stringify(notifications)); }, [notifications]);
-  useEffect(() => { localStorage.setItem("dataCollection", String(dataCollection)); }, [dataCollection]);
-  useEffect(() => { localStorage.setItem("sharedLearning", String(sharedLearning)); }, [sharedLearning]);
+
+  // Restore account-scoped settings from Dexie first, then reconcile with cloud
+  // unless an offline settings update is already waiting in the shared outbox.
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+    setSettingsReady(false);
+    void (async () => {
+      const defaults = { showBrowserBtn: true, notifications: { messages: true, suggestions: true, updates: false }, dataCollection: false, sharedLearning: false };
+      let local = await getLocalRecord<any>(user.id, "settings", "preferences");
+      if (!local) {
+        try {
+          local = {
+            showBrowserBtn: localStorage.getItem("lenory_show_browser_btn") !== "0",
+            notifications: JSON.parse(localStorage.getItem("notifications") || JSON.stringify(defaults.notifications)),
+            dataCollection: localStorage.getItem("dataCollection") === "true",
+            sharedLearning: localStorage.getItem("sharedLearning") === "true",
+          };
+        } catch { local = defaults; }
+      }
+      let preferences = { ...defaults, ...(local || {}), notifications: { ...defaults.notifications, ...(local?.notifications || {}) } };
+      try {
+        const pending = await getPendingOfflineOperations(user.id);
+        const hasPendingSettings = pending.some((operation) => operation.entity === "settings");
+        if (navigator.onLine && !hasPendingSettings) {
+          const response = await apiRequest("GET", "/api/user/preferences");
+          if (response.ok) {
+            const remote = (await response.json())?.preferences || {};
+            preferences = { ...defaults, ...remote, notifications: { ...defaults.notifications, ...(remote.notifications || {}) } };
+          }
+        }
+      } catch (error) {
+        console.warn("[LENORY settings] Cloud settings restore deferred:", error);
+      }
+      if (!active) return;
+      setShowBrowserBtn(preferences.showBrowserBtn);
+      setNotifications(preferences.notifications);
+      setDataCollection(preferences.dataCollection);
+      setSharedLearning(preferences.sharedLearning);
+      await putLocalRecord(user.id, "settings", "preferences", preferences);
+      try {
+        localStorage.removeItem("lenory_show_browser_btn");
+        localStorage.removeItem("notifications");
+        localStorage.removeItem("dataCollection");
+        localStorage.removeItem("sharedLearning");
+      } catch {}
+      setSettingsReady(true);
+    })().catch((error) => {
+      console.warn("[LENORY settings] Local settings restore failed:", error);
+      if (active) setSettingsReady(true);
+    });
+    return () => { active = false; };
+  }, [user?.id]);
+
+  // Every supported settings edit is durable locally before its cloud write.
+  useEffect(() => {
+    if (!user?.id || !settingsReady) return;
+    const preferences = { showBrowserBtn, notifications, dataCollection, sharedLearning };
+    void (async () => {
+      await putLocalRecord(user.id, "settings", "preferences", preferences);
+      if (navigator.onLine) {
+        try {
+          const response = await apiRequest("PATCH", "/api/user/preferences", { preferences });
+          if (response.ok) return;
+        } catch {}
+      }
+      await enqueueOfflineOperation({
+        userId: user.id,
+        operationId: "settings-" + crypto.randomUUID(),
+        entity: "settings",
+        action: "update-preferences",
+        recordId: "preferences",
+        payload: { preferences },
+      });
+    })().catch((error) => console.warn("[LENORY settings] Could not persist settings:", error));
+  }, [user?.id, settingsReady, showBrowserBtn, notifications, dataCollection, sharedLearning]);
 
   const handleSaveProfile = async () => {
     setIsSavingName(true);
@@ -439,10 +514,7 @@ export default function SettingsPanel() {
                     onClick={() => {
                       const next = !showBrowserBtn;
                       setShowBrowserBtn(next);
-                      try {
-                        localStorage.setItem("lenory_show_browser_btn", next ? "1" : "0");
-                        window.dispatchEvent(new Event("lenory-browser-btn-pref"));
-                      } catch {}
+                      window.dispatchEvent(new Event("lenory-browser-btn-pref"));
                     }}
                   >
                     {showBrowserBtn ? "Visible" : "Hidden"}

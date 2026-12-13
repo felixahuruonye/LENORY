@@ -23,5 +23,7 @@ jobs:
       - name: TypeScript check (existing repository errors are non-blocking)
         run: npm run check
         continue-on-error: true
+      - name: Offline database migration tests
+        run: npm run test:offline
       - name: Production build
         run: npm run build
