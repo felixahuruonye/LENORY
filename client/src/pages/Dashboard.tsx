@@ -22,7 +22,6 @@ import {
   Zap,
   Coins,
   CloudUpload,
-  CloudCheck,
   WifiOff,
   RefreshCw,
   AlertCircle,
@@ -578,7 +577,7 @@ export default function Dashboard() {
               syncIsWaiting ? "bg-amber-500/10 text-amber-600" :
               "bg-primary/10 text-primary"
             }`}>
-              {syncIsComplete ? <CloudCheck className="h-5 w-5" /> :
+              {syncIsComplete ? <CheckCircle2 className="h-5 w-5" /> :
                syncIsOffline ? <WifiOff className="h-5 w-5" /> :
                syncIsWaiting ? <AlertCircle className="h-5 w-5" /> :
                <RefreshCw className={`h-5 w-5 ${syncIsActive ? "animate-spin" : ""}`} />}
