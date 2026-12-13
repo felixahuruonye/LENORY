@@ -104,15 +104,7 @@ self.addEventListener('fetch', (event) => {
         (await cache.match(request, { ignoreSearch: true })) ||
         (await cache.match('/')) ||
         (await cache.match('/index.html'));
-      if (cachedShell) {
-        event.waitUntil(fetch('/').then(async (response) => {
-          if (response.ok) {
-            await cache.put('/', response.clone());
-            await cache.put('/index.html', response.clone());
-          }
-        }).catch(() => {}));
-        return cachedShell;
-      }
+      if (cachedShell) return cachedShell;
 
       try {
         const response = await fetch(request);
