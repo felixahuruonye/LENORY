@@ -114,187 +114,303 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || session.user.id !== userId) return;
   const token = session.access_token || "";
-  publishOfflineSyncSnapshot({ phase: "syncing", percent: 2, completed: 0, total: 0, remaining: 0, stage: "Checking your saved changes" });
-  await migrateLegacyProjectQueue(userId);
-  await syncOfflineOperations(userId, token);
-
-  const [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile, imageHistory] = await Promise.all([
-    fetchOfflineJson("/api/chat/sessions", token),
-    fetchOfflineJson("/api/kb/folders", token),
-    fetchOfflineJson("/api/projects", token),
-    fetchOfflineJson("/api/cbt/history", token),
-    fetchOfflineJson("/api/cbt/analytics", token),
-    fetchOfflineJson("/api/memory/facts", token),
-    fetchOfflineJson("/api/memory/profile", token),
-    fetchOfflineJson("/api/images/history", token),
-  ]);
-
-  const sessions = Array.isArray(sessionsRaw) ? sessionsRaw : [];
-  const folders = Array.isArray(foldersRaw) ? foldersRaw : [];
-  const projects = Array.isArray(projectsRaw) ? projectsRaw : [];
-  const generatedImages = Array.isArray(imageHistory?.images) ? imageHistory.images : [];
-  let downloadFailures = [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile, imageHistory].filter((value) => value === null).length;
+  let downloadFailures = 0;
   let downloadCompleted = 0;
-  let downloadTotal = Math.max(1, sessions.length + generatedImages.length + folders.length + projects.length);
-  let lastPercent = 42;
-  const reportDownload = (stage: string, amount = 1) => {
-    downloadCompleted += amount;
-    lastPercent = Math.max(lastPercent, Math.min(95, 42 + Math.floor((downloadCompleted / downloadTotal) * 53)));
+  let downloadTotal = 1;
+  let lastPercent = 4;
+
+  const publishProgress = (stage: string) => {
+    lastPercent = Math.max(lastPercent, Math.min(95, 4 + Math.floor((downloadCompleted / Math.max(1, downloadTotal)) * 91)));
     publishOfflineSyncSnapshot({
-      phase: "syncing", percent: lastPercent, completed: downloadCompleted,
-      total: downloadTotal, remaining: Math.max(0, downloadTotal - downloadCompleted),
+      phase: navigator.onLine ? "syncing" : "offline",
+      percent: lastPercent,
+      completed: downloadCompleted,
+      total: downloadTotal,
+      remaining: Math.max(0, downloadTotal - downloadCompleted),
       stage,
     });
   };
-  publishOfflineSyncSnapshot({ phase: "syncing", percent: 42, completed: 0, total: downloadTotal, remaining: downloadTotal, stage: "Downloading your chat, notes and learning data" });
 
-  if (sessionsRaw !== null) queryClient.setQueryData(["/api/chat/sessions"], sessions);
-  if (foldersRaw !== null) queryClient.setQueryData(["/api/kb/folders"], folders);
-  const localAttempts = await getLocalRecords<any>(userId, "cbtAttempts");
-  const localHistory = localAttempts.map((row) => ({ ...row.value, id: row.id }));
-  if (history !== null || localHistory.length) {
-    const cloudHistory = Array.isArray(history) ? history : [];
-    const mergedHistory = [...cloudHistory, ...localHistory.filter((attempt: any) =>
-      !cloudHistory.some((remote: any) => String(remote.sessionId || remote.session_id || remote.id) === String(attempt.sessionId || attempt.id))
-    )];
-    queryClient.setQueryData(["/api/cbt/history"], mergedHistory);
+  // A successful network response is not considered downloaded until this
+  // awaited Dexie write completes. This is deliberately independent of the
+  // debounced React Query subscription.
+  const persistQueryKeys = async (keys: readonly (readonly unknown[])[]) => {
+    const records = keys.flatMap((key) => {
+      const query = queryClient.getQueryCache().find({ queryKey: key as any, exact: true });
+      if (!query || query.state.status !== "success" || query.state.data === undefined) return [];
+      return [{
+        userId,
+        queryHash: query.queryHash,
+        queryKey: query.queryKey,
+        data: query.state.data,
+        updatedAt: query.state.dataUpdatedAt || Date.now(),
+        schemaVersion: 3,
+      }];
+    });
+    if (records.length) await saveQueryRecords(userId, records);
+  };
+
+  const setAndPersist = async (key: readonly unknown[], data: unknown) => {
+    queryClient.setQueryData(key as any, data);
+    await persistQueryKeys([key]);
+    downloadCompleted += 1;
+  };
+
+  publishProgress("Checking your saved changes");
+  await migrateLegacyProjectQueue(userId);
+  await syncOfflineOperations(userId, token);
+
+  // PRIORITY 1 — Chat sessions and their messages. Save the session list
+  // immediately, then save each conversation as soon as its response arrives.
+  publishProgress("Downloading chat history first");
+  const sessionsRaw = await fetchOfflineJson("/api/chat/sessions", token);
+  const sessions = Array.isArray(sessionsRaw) ? sessionsRaw : [];
+  if (sessionsRaw === null) downloadFailures += 1;
+  else {
+    downloadTotal += sessions.length + 1;
+    await setAndPersist(["/api/chat/sessions"], sessions);
+    publishProgress("Chat list saved on this device");
   }
-  if (analytics !== null) queryClient.setQueryData(["/api/cbt/analytics"], analytics);
-  if (facts !== null) queryClient.setQueryData(["/api/memory/facts"], facts);
-  if (profile !== null) queryClient.setQueryData(["/api/memory/profile"], profile);
 
-  // Fetch recent chat history for every cached session, not just the one opened.
-  for (let i = 0; i < sessions.length; i += 4) {
-    await Promise.all(sessions.slice(i, i + 4).map(async (sessionRecord: any) => {
-      if (!sessionRecord?.id) { reportDownload("Preparing your chat history"); return; }
+  if (sessionsRaw !== null) {
+    const messageResults = await Promise.all(sessions.map(async (sessionRecord: any) => {
+      if (!navigator.onLine) return;
+      if (!sessionRecord?.id) { downloadFailures += 1; return; }
       const messages = await fetchOfflineJson(
         "/api/chat/messages?sessionId=" + encodeURIComponent(sessionRecord.id),
         token,
       );
-      if (Array.isArray(messages)) {
-        messages.sort((a: any, b: any) =>
-          new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
-        );
-        queryClient.setQueryData(["/api/chat/messages", sessionRecord.id], messages);
-      } else {
-        downloadFailures += 1;
-      }
-      reportDownload("Saving your AI chat history");
+      if (!Array.isArray(messages)) { downloadFailures += 1; return; }
+      messages.sort((a: any, b: any) =>
+        new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+      );
+      await setAndPersist(["/api/chat/messages", sessionRecord.id], messages);
+      publishProgress("Saving chat: " + String(sessionRecord.title || "conversation").slice(0, 48));
     }));
+    void messageResults;
   }
 
-  // Cache real generated image bytes, not just image-history metadata or remote URLs.
-  if (imageHistory !== null) queryClient.setQueryData(["/api/images/history"], { images: generatedImages });
-  for (let i = 0; i < generatedImages.length; i += 3) {
-    await Promise.all(generatedImages.slice(i, i + 3).map(async (image: any) => {
-      if (!image?.id || !image?.imageUrl) { reportDownload("Checking saved images"); return; }
-      try {
-        if (await getOfflineBlob(userId, "generated-image-" + image.id)) return;
-        const response = await fetch(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
-        if (!response.ok) { downloadFailures += 1; return; }
-        const blob = await response.blob();
-        if (!blob.type.startsWith("image/") || blob.size > 20 * 1024 * 1024) { downloadFailures += 1; return; }
-        await putOfflineBlob(userId, "generated-image-" + image.id, blob, {
-          prompt: image.prompt || "", createdAt: image.createdAt || "", sourceUrl: image.imageUrl,
-          mimeType: blob.type, size: blob.size,
-        });
-      } catch (error) {
-        downloadFailures += 1;
-        console.warn("[LENORY offline] Generated image binary cache failed:", image.id, error);
-      } finally {
-        reportDownload("Saving your generated images");
-      }
-    }));
+  // PRIORITY 2 — Knowledge Base and note content. Folder metadata is durable
+  // before any large file download begins. Each file's text/binary is saved
+  // independently so a later failure cannot discard earlier completed files.
+  publishProgress("Downloading Knowledge Base and notes");
+  const foldersRaw = await fetchOfflineJson("/api/kb/folders", token);
+  const folders = Array.isArray(foldersRaw) ? foldersRaw : [];
+  if (foldersRaw === null) downloadFailures += 1;
+  else {
+    downloadTotal += folders.length + 1;
+    await setAndPersist(["/api/kb/folders"], folders);
+    publishProgress("Knowledge Base folders saved");
   }
 
-  // Cache every folder's file metadata and extracted text, even if unopened.
-  for (let i = 0; i < folders.length; i += 3) {
-    await Promise.all(folders.slice(i, i + 3).map(async (folder: any) => {
-      if (!folder?.id) { reportDownload("Checking your Knowledge Base"); return; }
+  if (foldersRaw !== null) {
+    for (const folder of folders) {
+      if (!navigator.onLine) break;
+      if (!folder?.id) { downloadFailures += 1; continue; }
       const detail = await fetchOfflineJson("/api/kb/folders/" + encodeURIComponent(folder.id), token);
-      if (detail === null) { downloadFailures += 1; reportDownload("Checking your Knowledge Base"); return; }
+      if (detail === null) { downloadFailures += 1; continue; }
       const files = Array.isArray(detail) ? detail : (Array.isArray(detail.files) ? detail.files : []);
       downloadTotal += files.length;
-      // Keep extracted contents locally, not only their cloud URL.
-      const offlineFiles = await Promise.all(files.map(async (file: any) => {
-        let enriched = file;
-        const textLike = String(file?.file_type || "").toLowerCase() === "text" || String(file?.file_type || "").toLowerCase() === "url" || String(file?.mime_type || "").startsWith("text/");
-        if (!file?.extracted_text && file?.full_text_url && file?.id && textLike) {
+      const fileKey = ["/api/kb/folders", folder.id, "files"] as const;
+      // Save all file metadata first, even if a binary download fails later.
+      await setAndPersist(fileKey, files);
+      publishProgress("Saving files in " + String(folder.name || "Knowledge Base folder").slice(0, 40));
+
+      const offlineFiles = [...files];
+      for (let index = 0; index < files.length; index += 1) {
+        if (!navigator.onLine) break;
+        const file: any = files[index];
+        if (!file?.id) { downloadFailures += 1; continue; }
+        let enriched = { ...file };
+        const textLike =
+          String(file.file_type || "").toLowerCase() === "text" ||
+          String(file.file_type || "").toLowerCase() === "url" ||
+          String(file.mime_type || "").startsWith("text/");
+
+        if (!file.extracted_text && file.full_text_url && textLike && !await getOfflineBlob(userId, "kb-text-" + file.id)) {
           try {
             const response = await fetch(file.full_text_url, { cache: "no-store" });
             if (response.ok) {
               const textContent = await response.text();
               if (textContent.length <= 5 * 1024 * 1024) {
-                await putOfflineBlob(userId, "kb-text-" + file.id, new Blob([textContent], { type: "text/plain;charset=utf-8" }), { name: file.name || "document.txt", mimeType: "text/plain", source: "knowledge-base-extracted-text" });
+                await putOfflineBlob(userId, "kb-text-" + file.id,
+                  new Blob([textContent], { type: "text/plain;charset=utf-8" }),
+                  { name: file.name || "document.txt", mimeType: "text/plain", source: "knowledge-base-extracted-text" });
                 enriched = { ...enriched, extracted_text: textContent };
               } else downloadFailures += 1;
             } else downloadFailures += 1;
-          } catch { downloadFailures += 1; }
+          } catch (error) {
+            downloadFailures += 1;
+            console.warn("[LENORY offline] Extracted note text download failed:", file.id, error);
+          }
         }
-        // full_text_url may point to extracted text rather than the uploaded binary.
-        const originalUrl = file?.original_url || file?.file_url || file?.download_url || file?.url || file?.storage_url || null;
-        if (file?.id && originalUrl && !await getOfflineBlob(userId, "kb-file-" + file.id)) {
+
+        const originalUrl = file.original_url || file.file_url || file.download_url || file.url || file.storage_url || null;
+        if (originalUrl && !await getOfflineBlob(userId, "kb-file-" + file.id)) {
           try {
-            const response = await fetch(originalUrl, { headers: token ? { Authorization: "Bearer " + token } : {}, cache: "no-store" });
+            const response = await fetch(originalUrl, {
+              headers: token ? { Authorization: "Bearer " + token } : {},
+              cache: "no-store",
+            });
             if (response.ok) {
               const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
               const maxOriginalBytes = 80 * 1024 * 1024;
               if (announcedSize <= maxOriginalBytes && await hasOfflineStorageRoom(announcedSize)) {
                 const blob = await response.blob();
                 if (blob.size <= maxOriginalBytes && await hasOfflineStorageRoom(blob.size)) {
-                  await putOfflineBlob(userId, "kb-file-" + file.id, blob, { name: file.name, mimeType: file.mime_type || blob.type, source: "knowledge-base-original", size: blob.size });
+                  await putOfflineBlob(userId, "kb-file-" + file.id, blob, {
+                    name: file.name, mimeType: file.mime_type || blob.type,
+                    source: "knowledge-base-original", size: blob.size,
+                  });
                   enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
                 } else downloadFailures += 1;
               } else downloadFailures += 1;
             } else downloadFailures += 1;
-          } catch { downloadFailures += 1; }
+          } catch (error) {
+            downloadFailures += 1;
+            console.warn("[LENORY offline] Original Knowledge Base file download failed:", file.id, error);
+          }
         }
-        return enriched;
-      }));
-      queryClient.setQueryData(["/api/kb/folders", folder.id, "files"], offlineFiles);
-      reportDownload("Saving Knowledge Base files", files.length + 1);
-    }));
+
+        offlineFiles[index] = enriched;
+        // Persist the updated metadata after each individual file.
+        queryClient.setQueryData(fileKey as any, [...offlineFiles]);
+        await persistQueryKeys([fileKey]);
+        downloadCompleted += 1;
+        publishProgress("Saved Knowledge Base file: " + String(file.name || "file").slice(0, 44));
+      }
+    }
   }
 
-  // Keep Project Workspace snapshots in the shared Dexie database.
-  if (projectsRaw !== null) {
+  // PRIORITY 3 — CBT history and analytics. Preserve locally completed attempts
+  // while refreshing cloud history.
+  publishProgress("Downloading CBT records");
+  const history = await fetchOfflineJson("/api/cbt/history", token);
+  if (history === null) downloadFailures += 1;
+  else {
+    const localAttempts = await getLocalRecords<any>(userId, "cbtAttempts");
+    const localHistory = localAttempts.map((row) => ({ ...row.value, id: row.id }));
+    const cloudHistory = Array.isArray(history) ? history : [];
+    const mergedHistory = [
+      ...cloudHistory,
+      ...localHistory.filter((attempt: any) =>
+        !cloudHistory.some((remote: any) =>
+          String(remote.sessionId || remote.session_id || remote.id) === String(attempt.sessionId || attempt.id)
+        )
+      ),
+    ];
+    await setAndPersist(["/api/cbt/history"], mergedHistory);
+  }
+  const analytics = await fetchOfflineJson("/api/cbt/analytics", token);
+  if (analytics === null) downloadFailures += 1;
+  else await setAndPersist(["/api/cbt/analytics"], analytics);
+  publishProgress("CBT records saved");
+
+  // PRIORITY 4 — Memory.
+  publishProgress("Downloading your memory data");
+  const facts = await fetchOfflineJson("/api/memory/facts", token);
+  if (facts === null) downloadFailures += 1;
+  else await setAndPersist(["/api/memory/facts"], facts);
+  const profile = await fetchOfflineJson("/api/memory/profile", token);
+  if (profile === null) downloadFailures += 1;
+  else await setAndPersist(["/api/memory/profile"], profile);
+  publishProgress("Memory data saved");
+
+  // PRIORITY 5 — Settings/preferences. This endpoint is also used by the
+  // existing offline settings outbox, so use the same resource and query key.
+  publishProgress("Downloading your settings");
+  const preferences = await fetchOfflineJson("/api/user/preferences", token);
+  if (preferences === null) downloadFailures += 1;
+  else await setAndPersist(["/api/user/preferences"], preferences);
+  publishProgress("Settings saved");
+
+  // Project Workspace snapshots are stored in the local records table.
+  const projectsRaw = await fetchOfflineJson("/api/projects", token);
+  const projects = Array.isArray(projectsRaw) ? projectsRaw : [];
+  if (projectsRaw === null) downloadFailures += 1;
+  else {
     const cached = (await getLocalRecord<any[]>(userId, "projects", "all")) || [];
     const pendingLocal = cached.filter((project: any) => project?.isPendingSync);
     const merged = [...projects, ...pendingLocal.filter((local: any) => !projects.some((remote: any) => remote.id === local.id))];
     await putLocalRecord(userId, "projects", "all", merged);
+    downloadTotal += projects.length + 1;
+    downloadCompleted += 1;
+    publishProgress("Project Workspace list saved");
   }
-  for (let i = 0; i < projects.length; i += 3) {
-    await Promise.all(projects.slice(i, i + 3).map(async (project: any) => {
-      if (!project?.id) { reportDownload("Checking your Project Workspace"); return; }
-      const tasks = await fetchOfflineJson("/api/projects/" + encodeURIComponent(project.id) + "/tasks", token);
-      if (!Array.isArray(tasks)) { downloadFailures += 1; reportDownload("Waiting to download your projects"); return; }
-      const cached = (await getLocalRecord<any[]>(userId, "projectTasks", project.id)) || [];
-      const pendingLocal = cached.filter((task: any) => task?.isPendingSync);
-      const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
-      await putLocalRecord(userId, "projectTasks", project.id, merged);
-      reportDownload("Saving your Project Workspace");
-    }));
+  for (const project of projects) {
+    if (!navigator.onLine) break;
+    if (!project?.id) { downloadFailures += 1; continue; }
+    const tasks = await fetchOfflineJson("/api/projects/" + encodeURIComponent(project.id) + "/tasks", token);
+    if (!Array.isArray(tasks)) { downloadFailures += 1; continue; }
+    const cached = (await getLocalRecord<any[]>(userId, "projectTasks", project.id)) || [];
+    const pendingLocal = cached.filter((task: any) => task?.isPendingSync);
+    const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
+    await putLocalRecord(userId, "projectTasks", project.id, merged);
+    downloadCompleted += 1;
+    publishProgress("Saving Project Workspace tasks");
+  }
+
+  // PRIORITY 6 — Image history and image binaries deliberately run last.
+  publishProgress("Downloading image history last");
+  const imageHistory = await fetchOfflineJson("/api/images/history", token);
+  if (imageHistory === null) downloadFailures += 1;
+  const generatedImages = Array.isArray(imageHistory?.images) ? imageHistory.images : [];
+  if (imageHistory !== null) {
+    await setAndPersist(["/api/images/history"], { images: generatedImages });
+    downloadTotal += generatedImages.length;
+  }
+  for (const image of generatedImages) {
+    if (!navigator.onLine) break;
+    if (!image?.id || !image?.imageUrl) { downloadFailures += 1; continue; }
+    try {
+      if (!await getOfflineBlob(userId, "generated-image-" + image.id)) {
+        const response = await fetch(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" });
+        if (!response.ok) throw new Error("Image download returned HTTP " + response.status);
+        const blob = await response.blob();
+        if (!blob.type.startsWith("image/") || blob.size > 20 * 1024 * 1024) {
+          throw new Error("Image type or size is not supported for offline storage");
+        }
+        await putOfflineBlob(userId, "generated-image-" + image.id, blob, {
+          prompt: image.prompt || "", createdAt: image.createdAt || "",
+          sourceUrl: image.imageUrl, mimeType: blob.type, size: blob.size,
+        });
+      }
+      downloadCompleted += 1;
+      publishProgress("Saving generated images");
+    } catch (error) {
+      downloadFailures += 1;
+      console.warn("[LENORY offline] Generated image binary cache failed:", image.id, error);
+    }
   }
 
   const pendingAfterDownload = await getPendingOfflineOperations(userId);
   if (pendingAfterDownload.length === 0 && downloadFailures === 0 && navigator.onLine) {
-    publishOfflineSyncSnapshot({ phase: "complete", percent: 100, completed: downloadTotal, total: downloadTotal, remaining: 0, stage: "Everything is up to date" });
+    publishOfflineSyncSnapshot({
+      phase: "complete", percent: 100, completed: downloadTotal,
+      total: downloadTotal, remaining: 0, stage: "Everything is up to date",
+    });
   } else {
     const remaining = pendingAfterDownload.length + downloadFailures;
     publishOfflineSyncSnapshot({
       phase: navigator.onLine ? "waiting" : "offline",
-      percent: Math.min(99, lastPercent), completed: downloadCompleted, total: downloadTotal,
-      remaining, stage: pendingAfterDownload.length
+      percent: Math.min(99, lastPercent),
+      completed: downloadCompleted,
+      total: downloadTotal,
+      remaining,
+      stage: pendingAfterDownload.length
         ? pendingAfterDownload.length + " saved change(s) still waiting to upload"
         : downloadFailures + " item(s) could not be downloaded yet",
-      error: navigator.onLine ? "Check your internet connection or available device storage. LENORY will try again." : undefined,
+      error: navigator.onLine
+        ? "Some data is still waiting. LENORY will retry without discarding completed local saves."
+        : undefined,
     });
   }
 
-  console.info("[LENORY offline] Background cache warm-up completed", {
+  console.info("[LENORY offline] Incremental priority cache warm-up finished", {
     chatSessions: sessions.length,
     knowledgeFolders: folders.length,
     projects: projects.length,
+    downloadFailures,
   });
 }
 
