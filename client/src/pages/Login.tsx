@@ -114,12 +114,12 @@ export default function Login() {
     // Offline reopen on a previously authenticated device is not a fresh login.
     if (!navigator.onLine) {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.user) { navigateAfterAuth(setLocation); return; }
-      } catch {}
-      try {
         const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null');
         if (cached?.id) { navigateAfterAuth(setLocation); return; }
+      } catch {}
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) { navigateAfterAuth(setLocation); return; }
       } catch {}
       setView('email-login');
       return;
