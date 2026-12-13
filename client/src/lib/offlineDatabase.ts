@@ -375,6 +375,13 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         } else if (operation.entity === 'project' && operation.action === 'create-task') {
           const remote = await response.json().catch(() => null);
           if (remote?.id) await putLocalRecord(userId, 'projectIdMap', operation.recordId, remote.id);
+        } else if (operation.entity === 'cbt' && operation.action === 'grade-attempt') {
+          const attempt = await getLocalRecord<any>(userId, 'cbtAttempts', operation.recordId);
+          if (attempt) {
+            await putLocalRecord(userId, 'cbtAttempts', operation.recordId, {
+              ...attempt, syncStatus: 'synced', cloudSyncedAt: new Date().toISOString(),
+            });
+          }
         }
         await completeOfflineOperation(userId, operation.operationId); synced += 1;
       } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
