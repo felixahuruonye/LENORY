@@ -172,6 +172,8 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
           new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
         );
         queryClient.setQueryData(["/api/chat/messages", sessionRecord.id], messages);
+      } else {
+        downloadFailures += 1;
       }
       reportDownload("Saving your AI chat history");
     }));
@@ -221,7 +223,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
               if (textContent.length <= 5 * 1024 * 1024) {
                 await putOfflineBlob(userId, "kb-text-" + file.id, new Blob([textContent], { type: "text/plain;charset=utf-8" }), { name: file.name || "document.txt", mimeType: "text/plain", source: "knowledge-base-extracted-text" });
                 enriched = { ...enriched, extracted_text: textContent };
-              }
+              } else downloadFailures += 1;
             } else downloadFailures += 1;
           } catch { downloadFailures += 1; }
         }
@@ -259,7 +261,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   }
   for (let i = 0; i < projects.length; i += 3) {
     await Promise.all(projects.slice(i, i + 3).map(async (project: any) => {
-      if (!project?.id) return;
+      if (!project?.id) { reportDownload("Checking your Project Workspace"); return; }
       const tasks = await fetchOfflineJson("/api/projects/" + encodeURIComponent(project.id) + "/tasks", token);
       if (!Array.isArray(tasks)) { downloadFailures += 1; reportDownload("Waiting to download your projects"); return; }
       const cached = (await getLocalRecord<any[]>(userId, "projectTasks", project.id)) || [];
