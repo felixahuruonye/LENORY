@@ -120,7 +120,6 @@ export function useAuth() {
           }
         });
       } else if (event === 'SIGNED_OUT') {
-        try { localStorage.removeItem('lenory:offline-auth-profile'); } catch {}
         setUser(null);
         setIsLoading(false);
         queryClient.clear();
