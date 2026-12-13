@@ -159,7 +159,19 @@ async function fetchOfflineJson(path: string, token: string): Promise<any | null
  * it never overwrites local edits or sends mutations to the server.
  * Successful results flow through the QueryClient subscription into IndexedDB.
  */
-async function preloadOfflineData(queryClient: QueryClient, userId: string) {
+const preloadRuns = new Map<string, Promise<void>>();
+
+function preloadOfflineData(queryClient: QueryClient, userId: string): Promise<void> {
+  const active = preloadRuns.get(userId);
+  if (active) return active;
+  const run = runOfflinePreload(queryClient, userId).finally(() => {
+    if (preloadRuns.get(userId) === run) preloadRuns.delete(userId);
+  });
+  preloadRuns.set(userId, run);
+  return run;
+}
+
+async function runOfflinePreload(queryClient: QueryClient, userId: string): Promise<void> {
   if (!navigator.onLine) return;
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || session.user.id !== userId) return;
@@ -261,16 +273,38 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     const chatWorker = async () => {
       while (chatCursor < chatQueue.length && navigator.onLine) {
         const sessionRecord: any = chatQueue[chatCursor++];
-        const messages = await fetchOfflineJson(
-          "/api/chat/messages?sessionId=" + encodeURIComponent(sessionRecord.id),
-          token,
-        );
-        if (!Array.isArray(messages)) { downloadFailures += 1; continue; }
-        messages.sort((a: any, b: any) =>
+        const messageKey = ["/api/chat/messages", sessionRecord.id] as const;
+        const cachedMessages = queryClient.getQueryData<any[]>(messageKey as any);
+        const hasLocalHistory = Array.isArray(cachedMessages);
+        const lastCachedMessage = hasLocalHistory
+          ? [...cachedMessages].filter((message: any) => message?.createdAt)
+              .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
+          : null;
+        const cursor = lastCachedMessage?.createdAt
+          ? new Date(lastCachedMessage.createdAt).toISOString()
+          : "";
+        const messageUrl = "/api/chat/messages?sessionId=" + encodeURIComponent(sessionRecord.id) +
+          (cursor ? "&after=" + encodeURIComponent(cursor) : "");
+        const downloadedMessages = await fetchOfflineJson(messageUrl, token);
+        if (!Array.isArray(downloadedMessages)) { downloadFailures += 1; continue; }
+
+        // First download gets the full history. Later runs request only messages
+        // newer than the last locally saved message, then merge by stable message ID.
+        const byId = new Map<string, any>();
+        for (const message of [...(cachedMessages || []), ...downloadedMessages]) {
+          const stableId = message?.id ? String(message.id) :
+            [message?.sessionId || sessionRecord.id, message?.createdAt || "", message?.role || "", message?.content || ""].join("|");
+          byId.set(stableId, message);
+        }
+        const mergedMessages = [...byId.values()].sort((a: any, b: any) =>
           new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
         );
-        await setAndPersist(["/api/chat/messages", sessionRecord.id], messages);
-        publishProgress("Saved chat: " + String(sessionRecord.title || "conversation").slice(0, 48));
+        const changed = !hasLocalHistory || downloadedMessages.length > 0 || mergedMessages.length !== cachedMessages.length;
+        if (changed) await setAndPersist(messageKey, mergedMessages);
+        else downloadCompleted += 1;
+        publishProgress(downloadedMessages.length
+          ? "Saved new chat messages: " + String(sessionRecord.title || "conversation").slice(0, 40)
+          : "Chat already saved: " + String(sessionRecord.title || "conversation").slice(0, 40));
       }
     };
     await Promise.all(Array.from({ length: Math.min(2, chatQueue.length) }, () => chatWorker()));
