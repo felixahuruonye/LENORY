@@ -225,22 +225,54 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
   const pending = await getPendingOfflineOperations(userId);
   let synced = 0;
   for (const operation of pending) {
-    if (operation.entity !== 'memory') continue;
     let url = ''; let method = ''; let body: string | undefined;
-    if (operation.action === 'delete-fact') { url = '/api/memory/facts/' + encodeURIComponent(operation.recordId); method = 'DELETE'; }
-    else if (operation.action === 'update-profile') { url = '/api/memory/profile'; method = 'PUT'; body = JSON.stringify(operation.payload); }
-    else continue;
+    const payload: any = operation.payload || {};
+    if (operation.entity === 'memory') {
+      if (operation.action === 'delete-fact') { url = '/api/memory/facts/' + encodeURIComponent(operation.recordId); method = 'DELETE'; }
+      else if (operation.action === 'update-profile') { url = '/api/memory/profile'; method = 'PUT'; body = JSON.stringify(operation.payload); }
+    } else if (operation.entity === 'project') {
+      if (operation.action === 'create-project') {
+        url = '/api/projects'; method = 'POST';
+        body = JSON.stringify({ name: payload.name, description: payload.description || '' });
+      } else if (operation.action === 'create-task') {
+        const localProjectId = String(payload.projectId || '');
+        const mapped = await getLocalRecord<string>(userId, 'projectIdMap', localProjectId);
+        const projectId = mapped || localProjectId;
+        if (!projectId || projectId.startsWith('local-')) continue;
+        url = '/api/projects/' + encodeURIComponent(projectId) + '/tasks'; method = 'POST';
+        body = JSON.stringify({ title: payload.title, status: payload.status || 'pending' });
+      }
+    } else if (payload.url && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(payload.method || '').toUpperCase())) {
+      url = String(payload.url); method = String(payload.method).toUpperCase();
+      body = method === 'DELETE' ? undefined : JSON.stringify(payload.body ?? {});
+    }
+    if (!url || !method) continue;
     try {
       await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
-      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId }, credentials: 'include', body });
-      if (response.ok || (method === 'DELETE' && response.status === 404)) { await completeOfflineOperation(userId, operation.operationId); synced += 1; }
-      else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId, 'Idempotency-Key': operation.operationId }, credentials: 'include', body });
+      if (response.ok || (method === 'DELETE' && response.status === 404)) {
+        if (operation.entity === 'project' && operation.action === 'create-project') {
+          const remote = await response.json().catch(() => null);
+          if (remote?.id) {
+            await putLocalRecord(userId, 'projectIdMap', operation.recordId, remote.id);
+            const cached = await getLocalRecord<any[]>(userId, 'projects', 'all');
+            if (Array.isArray(cached)) {
+              const next = cached.map((item) => item.id === operation.recordId ? { ...remote, isPendingSync: false } : item);
+              await putLocalRecord(userId, 'projects', 'all', next);
+            }
+          }
+        } else if (operation.entity === 'project' && operation.action === 'create-task') {
+          const remote = await response.json().catch(() => null);
+          if (remote?.id) await putLocalRecord(userId, 'projectIdMap', operation.recordId, remote.id);
+        }
+        await completeOfflineOperation(userId, operation.operationId); synced += 1;
+      } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
     } catch (error) {
       await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
       break;
     }
   }
   const remaining = (await getPendingOfflineOperations(userId)).length;
-  if (synced) window.dispatchEvent(new CustomEvent('lenory:offline-sync-complete', { detail: { synced, remaining, entities: ['memory'] } }));
+  if (synced) window.dispatchEvent(new CustomEvent('lenory:offline-sync-complete', { detail: { synced, remaining, entities: ['memory', 'project'] } }));
   return { synced, remaining };
 }
