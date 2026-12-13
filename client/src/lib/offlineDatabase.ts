@@ -117,7 +117,7 @@ export async function getPendingOfflineOperations(userId: string): Promise<Offli
   if (recovered.length) await localDb.outbox.bulkPut(recovered);
   const priority = (operation: OfflineOperation) => {
     if (operation.action === "create-folder" || operation.action === "create-project") return 0;
-    if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task") return 1;
+    if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task" || operation.action === "upload-media") return 1;
     if (operation.action === "update-file" || operation.action === "update-topic-page" || operation.action === "update-task") return 2;
     return 3;
   };
@@ -253,11 +253,70 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
         break;
       }
+    } else if (operation.entity === 'live-session' && operation.action === 'upload-media') {
+      try {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
+        const blobId = String(payload.blobId || operation.recordId);
+        const saved = await getOfflineBlob(userId, blobId);
+        if (!saved) throw new Error('The locally saved lecture media is missing.');
+        const form = new FormData();
+        form.append('file', saved.blob, String(payload.name || 'lecture-media.bin'));
+        form.append('topicId', String(payload.topicId || ''));
+        form.append('role', String(payload.role || 'lecture_media'));
+        form.append('label', String(payload.name || 'Lecture media'));
+        const response = await fetch('/api/kb/folders/' + encodeURIComponent(String(payload.folderId)) + '/media', {
+          method: 'POST',
+          headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId },
+          credentials: 'include',
+          body: form,
+        });
+        if (!response.ok) {
+          await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+          break;
+        }
+        const remote = await response.json();
+        if (!remote?.url) throw new Error('The media upload did not return a permanent URL.');
+        await putLocalRecord(userId, 'liveMediaUrlMap', blobId, String(remote.url));
+        await completeOfflineOperation(userId, operation.operationId);
+        synced += 1;
+      } catch (error) {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
+        break;
+      }
+      continue;
     } else if (operation.entity === 'live-session' && operation.action === 'update-topic-page') {
       const page = payload as any;
       url = '/api/kb/folders/' + encodeURIComponent(page.notebookId) + '/files/' + encodeURIComponent(page.topicId);
       method = 'PUT';
-      body = JSON.stringify({ name: page.name, content: page.content });
+      let resolvedContent = String(page.content || '');
+      try {
+        const doc = JSON.parse(resolvedContent);
+        const mediaRows = await getLocalRecords<string>(userId, 'liveMediaUrlMap');
+        const mediaMap = Object.fromEntries(mediaRows.map((row) => [row.id, row.value]));
+        if (Array.isArray(doc.pages)) {
+          for (const topicPage of doc.pages) {
+            if (topicPage.recordingBlobId) {
+              const audioUrl = mediaMap['live-recording-' + topicPage.recordingBlobId];
+              if (audioUrl) {
+                topicPage.recordingUrl = audioUrl;
+                topicPage.hasRecording = true;
+                topicPage.uploadedFiles = Array.isArray(topicPage.uploadedFiles) ? topicPage.uploadedFiles : [];
+                if (!topicPage.uploadedFiles.some((file: any) => file?.url === audioUrl)) {
+                  topicPage.uploadedFiles.push({ name: 'Lecture recording', type: 'audio', url: audioUrl });
+                }
+              }
+            }
+            if (Array.isArray(topicPage.photoBlobIds)) {
+              const urls = topicPage.photoBlobIds.map((id: string) => mediaMap[id]).filter(Boolean);
+              topicPage.photos = [...(Array.isArray(topicPage.photos) ? topicPage.photos : []), ...urls.filter((value: string) => !(topicPage.photos || []).includes(value))];
+            }
+          }
+          resolvedContent = JSON.stringify(doc);
+        }
+      } catch (error) {
+        console.warn('[LENORY offline] Could not resolve local media references before sync:', error);
+      }
+      body = JSON.stringify({ name: page.name, content: resolvedContent });
       try {
         await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
         const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body });
