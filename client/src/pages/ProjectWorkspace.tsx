@@ -3,6 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { getLocalRecord, putLocalRecord } from "@/lib/offlineDatabase";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,6 +77,7 @@ export default function ProjectWorkspace() {
       const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
       setProjects(merged);
       try { localStorage.setItem(cacheKey, JSON.stringify(merged)); } catch {}
+      void putLocalRecord(user.id, 'projects', 'all', merged).catch((error) => console.warn('Project snapshot save failed:', error));
       if (merged.length > 0) {
         setSelectedProject(merged[0]);
         void loadProjectTasks(merged[0].id);
@@ -83,7 +85,7 @@ export default function ProjectWorkspace() {
     } catch (error) {
       console.error("Load projects error:", error);
       try {
-        const cached = JSON.parse(localStorage.getItem(cacheKey) || "[]");
+        const cached = (await getLocalRecord<any[]>(user.id, "projects", "all")) || JSON.parse(localStorage.getItem(cacheKey) || "[]");
         setProjects(Array.isArray(cached) ? cached : []);
         if (cached.length > 0) { setSelectedProject(cached[0]); await loadProjectTasks(cached[0].id); }
       } catch { setProjects([]); }
@@ -103,9 +105,10 @@ export default function ProjectWorkspace() {
       const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
       setTasks(merged);
       try { localStorage.setItem(cacheKey, JSON.stringify(merged)); } catch {}
+      void putLocalRecord(user.id, "projectTasks", projectId, merged).catch((error) => console.warn("Project task snapshot save failed:", error));
     } catch (error) {
       console.error("Load tasks error:", error);
-      try { const cached = JSON.parse(localStorage.getItem(cacheKey) || "[]"); setTasks(Array.isArray(cached) ? cached : []); } catch { setTasks([]); }
+      try { const cached = (await getLocalRecord<any[]>(user.id, "projectTasks", projectId)) || JSON.parse(localStorage.getItem(cacheKey) || "[]"); setTasks(Array.isArray(cached) ? cached : []); } catch { setTasks([]); }
     }
   };
 
@@ -122,6 +125,7 @@ export default function ProjectWorkspace() {
         const updatedProjects = [...projects, newProject];
         setProjects(updatedProjects);
         localStorage.setItem(`lenory:projects:${user!.id}`, JSON.stringify(updatedProjects));
+        await putLocalRecord(user!.id, "projects", "all", updatedProjects);
         setSelectedProject(newProject);
         setTasks([]);
         setNewProjectName("");
@@ -187,6 +191,7 @@ export default function ProjectWorkspace() {
         const updatedTasks = [...tasks, newTask];
         setTasks(updatedTasks);
         localStorage.setItem(`lenory:project-tasks:${user!.id}:${selectedProject.id}`, JSON.stringify(updatedTasks));
+        await putLocalRecord(user!.id, "projectTasks", selectedProject.id, updatedTasks);
         setNewTaskTitle("");
         toast({ title: "Task saved on this device", description: "It will sync automatically when the project is online." });
       } catch (error: any) {
