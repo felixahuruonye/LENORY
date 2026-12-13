@@ -75,21 +75,24 @@ async function migrateLegacyProjectQueue(userId: string) {
         payload: { projectId: operation.projectId, title: operation.title, status: operation.status || "pending" },
       });
     } else if (operation.type === "update-task") {
-      const taskId = String(operation.taskId || operation.localTaskId || operation.id || "");
+      const taskId = String(operation.taskId || operation.localTaskId || "");
+      if (!taskId || !operation.projectId) { notMigrated.push(operation); continue; }
       await enqueueOfflineOperation({
         userId, operationId, entity: "project", action: "update-task",
         recordId: taskId,
         payload: { taskId, projectId: operation.projectId, status: operation.status },
       });
     } else if (operation.type === "delete-task") {
-      const taskId = String(operation.taskId || operation.localTaskId || operation.id || "");
+      const taskId = String(operation.taskId || operation.localTaskId || "");
+      if (!taskId || !operation.projectId) { notMigrated.push(operation); continue; }
       await enqueueOfflineOperation({
         userId, operationId, entity: "project", action: "delete-task",
         recordId: taskId,
         payload: { taskId, projectId: operation.projectId },
       });
     } else if (operation.type === "delete-project") {
-      const projectId = String(operation.projectId || operation.localProjectId || operation.id || "");
+      const projectId = String(operation.projectId || operation.localProjectId || "");
+      if (!projectId) { notMigrated.push(operation); continue; }
       await enqueueOfflineOperation({
         userId, operationId, entity: "project", action: "delete-project",
         recordId: projectId,
