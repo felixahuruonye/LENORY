@@ -1,6 +1,6 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getLocalMeta, putLocalMeta } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getLocalMeta, putLocalMeta, getLocalRecord, putLocalRecord } from "@/lib/offlineDatabase";
 
 const LEGACY_DB_NAME = "lenory-offline-cache";
 const LEGACY_STORE_NAME = "query-cache";
@@ -204,28 +204,22 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     }));
   }
 
-  // Keep the legacy ProjectWorkspace local snapshots warm too.
-  try {
-    if (projectsRaw !== null) {
-      const key = "lenory:projects:" + userId;
-      const cached = JSON.parse(localStorage.getItem(key) || "[]");
-      const pendingLocal = (Array.isArray(cached) ? cached : []).filter((project: any) => project?.isPendingSync);
-      const merged = [...projects, ...pendingLocal.filter((local: any) => !projects.some((remote: any) => remote.id === local.id))];
-      localStorage.setItem(key, JSON.stringify(merged));
-    }
-  } catch {}
+  // Keep Project Workspace snapshots in the shared Dexie database.
+  if (projectsRaw !== null) {
+    const cached = (await getLocalRecord<any[]>(userId, "projects", "all")) || [];
+    const pendingLocal = cached.filter((project: any) => project?.isPendingSync);
+    const merged = [...projects, ...pendingLocal.filter((local: any) => !projects.some((remote: any) => remote.id === local.id))];
+    await putLocalRecord(userId, "projects", "all", merged);
+  }
   for (let i = 0; i < projects.length; i += 3) {
     await Promise.all(projects.slice(i, i + 3).map(async (project: any) => {
       if (!project?.id) return;
       const tasks = await fetchOfflineJson("/api/projects/" + encodeURIComponent(project.id) + "/tasks", token);
       if (!Array.isArray(tasks)) return;
-      try {
-        const key = "lenory:project-tasks:" + userId + ":" + project.id;
-        const cached = JSON.parse(localStorage.getItem(key) || "[]");
-        const pendingLocal = (Array.isArray(cached) ? cached : []).filter((task: any) => task?.isPendingSync);
-        const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
-        localStorage.setItem(key, JSON.stringify(merged));
-      } catch {}
+      const cached = (await getLocalRecord<any[]>(userId, "projectTasks", project.id)) || [];
+      const pendingLocal = cached.filter((task: any) => task?.isPendingSync);
+      const merged = [...tasks, ...pendingLocal.filter((local: any) => !tasks.some((remote: any) => remote.id === local.id))];
+      await putLocalRecord(userId, "projectTasks", project.id, merged);
     }));
   }
 
