@@ -336,9 +336,7 @@ export default function Login() {
         {view === "trusted-device" && trustedUser && (
           <Card className="w-full max-w-md">
             <CardHeader className="text-center">
-              <div className="mx-auto mb-4 h-14 w-14 rounded-full bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center">
-                <CheckCircle2 className="h-8 w-8 text-primary-foreground" />
-              </div>
+              <img src="/favicon.png" alt="LENORY" className="mx-auto mb-4 h-14 w-14 object-contain" />
               <CardTitle className="text-2xl font-display">Welcome Back!</CardTitle>
               {trustedUser.firstName && (
                 <CardDescription className="text-base">
@@ -450,7 +448,7 @@ export default function Login() {
           <Card className="w-full max-w-md">
             <CardHeader className="text-center">
               <div className="mx-auto mb-4 h-12 w-12 rounded-xl bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center">
-                <Zap className="h-7 w-7 text-primary-foreground" />
+                <img src="/favicon.png" alt="LENORY" className="h-14 w-14 object-contain" />
               </div>
               <CardTitle className="text-2xl font-display">Welcome Back</CardTitle>
               <CardDescription>Log in to continue your learning journey</CardDescription>
