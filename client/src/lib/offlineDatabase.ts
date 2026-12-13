@@ -119,7 +119,8 @@ export async function getPendingOfflineOperations(userId: string): Promise<Offli
     if (operation.action === "create-folder" || operation.action === "create-project") return 0;
     if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task" || operation.action === "upload-media") return 1;
     if (operation.action === "update-file" || operation.action === "update-topic-page" || operation.action === "update-task") return 2;
-    return 3;
+    if (operation.action === "delete-project" || operation.action === "delete-task") return 3;
+    return 4;
   };
   return recovered.sort((a, b) => priority(a) - priority(b) || a.createdAt - b.createdAt);
 }
@@ -205,6 +206,25 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         if (!projectId || projectId.startsWith('local-')) continue;
         url = '/api/projects/' + encodeURIComponent(projectId) + '/tasks'; method = 'POST';
         body = JSON.stringify({ title: payload.title, status: payload.status || 'pending' });
+      } else if (operation.action === 'update-task' || operation.action === 'delete-task') {
+        const localTaskId = String(payload.taskId || operation.recordId);
+        const mappedTaskId = await getLocalRecord<string>(userId, 'projectIdMap', localTaskId);
+        const taskId = mappedTaskId || localTaskId;
+        if (!taskId || taskId.startsWith('local-')) continue;
+        url = '/api/tasks/' + encodeURIComponent(taskId);
+        method = operation.action === 'update-task' ? 'PATCH' : 'DELETE';
+        if (method === 'PATCH') body = JSON.stringify({ status: payload.status });
+      } else if (operation.action === 'delete-project') {
+        const localProjectId = String(payload.projectId || operation.recordId);
+        const mappedProjectId = await getLocalRecord<string>(userId, 'projectIdMap', localProjectId);
+        const projectId = mappedProjectId || localProjectId;
+        if (!projectId || projectId.startsWith('local-')) {
+          await completeOfflineOperation(userId, operation.operationId);
+          synced += 1;
+          continue;
+        }
+        url = '/api/projects/' + encodeURIComponent(projectId);
+        method = 'DELETE';
       }
     } else if (operation.entity === 'knowledge-base') {
       let idMap: Record<string, string> = (await getLocalRecord(userId, 'kbIdMap', 'all')) || {};
