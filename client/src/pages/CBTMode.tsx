@@ -9,7 +9,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { queryClient, apiRequest, getQueryFn } from '@/lib/queryClient';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
-import { getLocalRecord, putLocalRecord, deleteLocalRecord } from '@/lib/offlineDatabase';
+import { getLocalRecord, putLocalRecord, deleteLocalRecord, enqueueOfflineOperation } from '@/lib/offlineDatabase';
 
 const EXAM_TYPES = ['JAMB', 'WAEC', 'NECO', 'SAT', 'GRE', 'GMAT'];
 const SUBJECTS: Record<string, string[]> = {
