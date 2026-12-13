@@ -11,8 +11,12 @@ type StoredCache = { userId: string; updatedAt: number; version: number; state: 
 
 /** Read the former cache database once so existing installations keep their saved sessions. */
 async function readLegacyCache(userId: string): Promise<StoredCache | null> {
+  if (typeof indexedDB === "undefined") return null;
+  if (typeof indexedDB.databases === "function") {
+    const known = await indexedDB.databases();
+    if (!known.some((entry) => entry.name === LEGACY_DB_NAME)) return null;
+  }
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));
     const request = indexedDB.open(LEGACY_DB_NAME, CACHE_VERSION);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(LEGACY_STORE_NAME)) {
