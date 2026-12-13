@@ -910,7 +910,7 @@ export default function LiveSession() {
         segments: opts.segs.slice(0, 800),
         duration: recordingDuration || pages[idx].duration,
         hasRecording: !!(rec || audioBlobs.length || pages[idx].hasRecording),
-        recordingBlobId: audioBlobs.length ? sessionIdRef.current : pages[idx].recordingBlobId,
+        recordingBlobId: audioBlobs.length ? (sessionIdRef.current || `offline-recording-${Date.now()}`) : pages[idx].recordingBlobId,
         recordingUrl: typeof rec === "string" && rec.startsWith("http") ? rec : pages[idx].recordingUrl,
         language: detectedLanguage || pages[idx].language,
         uploadedFiles: pages[idx].uploadedFiles?.length
@@ -925,15 +925,31 @@ export default function LiveSession() {
       const offlineDraftId = user?.id ? `${user.id}:${selectedNotebook.id}:${selectedTopic.id}:${idx}` : null;
       if (!navigator.onLine) {
         if (!user?.id || !offlineDraftId) throw new Error("Sign in to save an offline note on this device.");
+        if (audioBlobs.length && !updated.recordingUrl && updated.recordingBlobId) {
+          const blobId = "live-recording-" + updated.recordingBlobId;
+          await putOfflineBlob(user.id, blobId, audioBlobs[0], {
+            userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
+            pageId: updated.id, mimeType: audioBlobs[0].type || "audio/webm", source: "write-my-note",
+          });
+          await enqueueOfflineOperation({
+            userId: user.id, operationId: "live-media-" + blobId, entity: "live-session",
+            action: "upload-media", recordId: blobId,
+            payload: {
+              folderId: selectedNotebook.id, topicId: selectedTopic.id, blobId,
+              name: "lecture-recording.webm", mimeType: audioBlobs[0].type || "audio/webm",
+              role: "lecture_recording",
+            },
+          });
+        }
         await idbPutDraft({
           id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id,
-          topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now(),
+          topicId: selectedTopic.id, pageIndex: idx, content: JSON.stringify(doc), savedAt: Date.now(),
         });
-        const operationId = "live-topic-" + selectedNotebook.id + "-" + selectedTopic.id + "-" + idx;
+        const operationId = "live-topic-" + selectedNotebook.id + "-" + selectedTopic.id + "-" + idx + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
         await enqueueOfflineOperation({
           userId: user.id, operationId, entity: "live-session", action: "update-topic-page",
           recordId: selectedTopic.id,
-          payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId },
+          payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content: JSON.stringify(doc), offlineDraftId },
         });
         setTopicPages(pages);
         setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content, size_bytes: content.length });
