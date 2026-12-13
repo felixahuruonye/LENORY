@@ -206,3 +206,30 @@ export async function requestPersistentLocalStorage(): Promise<boolean> {
   try { return (await navigator.storage?.persist?.()) || false; }
   catch { return false; }
 }
+
+
+/** Replay only operations with idempotent server semantics. */
+export async function syncOfflineOperations(userId: string, accessToken: string): Promise<{ synced: number; remaining: number }> {
+  if (!userId || !navigator.onLine) return { synced: 0, remaining: 0 };
+  const pending = await getPendingOfflineOperations(userId);
+  let synced = 0;
+  for (const operation of pending) {
+    if (operation.entity !== 'memory') continue;
+    let url = ''; let method = ''; let body: string | undefined;
+    if (operation.action === 'delete-fact') { url = '/api/memory/facts/' + encodeURIComponent(operation.recordId); method = 'DELETE'; }
+    else if (operation.action === 'update-profile') { url = '/api/memory/profile'; method = 'PUT'; body = JSON.stringify(operation.payload); }
+    else continue;
+    try {
+      await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
+      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId }, credentials: 'include', body });
+      if (response.ok || (method === 'DELETE' && response.status === 404)) { await completeOfflineOperation(userId, operation.operationId); synced += 1; }
+      else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+    } catch (error) {
+      await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
+      break;
+    }
+  }
+  const remaining = (await getPendingOfflineOperations(userId)).length;
+  if (synced) window.dispatchEvent(new CustomEvent('lenory:offline-sync-complete', { detail: { synced, remaining, entities: ['memory'] } }));
+  return { synced, remaining };
+}

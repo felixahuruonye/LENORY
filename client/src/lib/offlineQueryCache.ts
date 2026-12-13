@@ -1,6 +1,6 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations } from "@/lib/offlineDatabase";
 
 const DB_NAME = "lenory-offline-cache";
 const STORE_NAME = "query-cache";
@@ -148,6 +148,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.user?.id || session.user.id !== userId) return;
   const token = session.access_token || "";
+  await syncOfflineOperations(userId, token);
   await syncOfflineProjectOperations(userId, token);
 
   const [sessionsRaw, foldersRaw, projectsRaw, history, analytics, facts, profile] = await Promise.all([
