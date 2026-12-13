@@ -1,6 +1,6 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob } from "@/lib/offlineDatabase";
 
 const DB_NAME = "lenory-offline-cache";
 const STORE_NAME = "query-cache";
@@ -196,7 +196,19 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
       const detail = await fetchOfflineJson("/api/kb/folders/" + encodeURIComponent(folder.id), token);
       if (detail === null) return;
       const files = Array.isArray(detail) ? detail : (Array.isArray(detail.files) ? detail.files : []);
-      queryClient.setQueryData(["/api/kb/folders", folder.id, "files"], files);
+      // Keep extracted contents locally, not only their cloud URL.
+      const offlineFiles = await Promise.all(files.map(async (file: any) => {
+        if (file?.extracted_text || !file?.full_text_url || !file?.id) return file;
+        try {
+          const response = await fetch(file.full_text_url, { cache: "no-store" });
+          if (!response.ok) return file;
+          const textContent = await response.text();
+          if (textContent.length > 5 * 1024 * 1024) return file;
+          await putOfflineBlob(userId, "kb-text-" + file.id, new Blob([textContent], { type: "text/plain;charset=utf-8" }), { name: file.name || "document.txt", mimeType: "text/plain", source: "knowledge-base-extracted-text" });
+          return { ...file, extracted_text: textContent };
+        } catch { return file; }
+      }));
+      queryClient.setQueryData(["/api/kb/folders", folder.id, "files"], offlineFiles);
     }));
   }
 
