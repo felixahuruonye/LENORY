@@ -142,7 +142,7 @@ export function registerKbRoutes(app: Express) {
   app.get('/api/kb/folders', supabaseAuth, async (req: any, res: Response) => {
     try {
       const folders = await storage.getKBFolders(req.userId);
-      res.json(folders);
+      res.json(folders.map((folder: any) => ({ ...folder, description: String(folder.description || "").replace(/\[LENORY_OFFLINE_OP:[^\]]+\]/g, "").trim() || null })));
     } catch (error) { console.error("KB FOLDERS ERROR:", error); res.status(500).json({ message: "Failed to fetch folders" }); }
   });
   app.get('/api/kb/folders/:id', supabaseAuth, async (req: any, res: Response) => {
@@ -331,10 +331,15 @@ export function registerKbRoutes(app: Express) {
 
   app.post('/api/kb/folders', supabaseAuth, async (req: any, res: Response) => {
     try {
-      const { name, description } = req.body;
+      const { name, description, clientMutationId } = req.body;
       if (!name) return res.status(400).json({ message: "Folder name is required" });
-      const folder = await storage.createKBFolder({ user_id: req.userId, name, description: description || null });
-      res.status(201).json(folder);
+      const marker = clientMutationId ? "[LENORY_OFFLINE_OP:" + String(clientMutationId).replace(/[^a-zA-Z0-9_-]/g, "") + "]" : "";
+      const folders = await storage.getKBFolders(req.userId);
+      const prior = marker ? folders.find((folder: any) => String(folder.description || "").includes(marker)) : null;
+      if (prior) return res.status(200).json({ ...prior, description: String(prior.description || "").replace(marker, "").trim() || null });
+      const storedDescription = [description || "", marker].filter(Boolean).join("\n");
+      const folder = await storage.createKBFolder({ user_id: req.userId, name, description: storedDescription || null });
+      res.status(201).json({ ...folder, description: description || null });
     } catch (error) { console.error("CREATE FOLDER ERROR:", error); res.status(500).json({ message: "Failed to create folder" }); }
   });
   app.delete('/api/kb/folders/:id', supabaseAuth, async (req: any, res: Response) => {
@@ -372,6 +377,13 @@ export function registerKbRoutes(app: Express) {
         }
       }
       const { originalname, mimetype, buffer } = req.file;
+      const clientMutationId = req.body?.clientMutationId;
+      const externalId = clientMutationId ? "lenory-offline:" + String(clientMutationId).replace(/[^a-zA-Z0-9_-]/g, "") : null;
+      if (externalId) {
+        const existingFiles = await storage.getKBFiles(req.params.id);
+        const prior = existingFiles.find((item: any) => item.external_id === externalId);
+        if (prior) return res.status(200).json(prior);
+      }
       const room = await assertFolderStorageRoom(req.params.id, buffer.length);
       if (!room.ok) {
         return res.status(413).json({ message: room.message, error: "STORAGE_FULL", used: room.used, folderLimit: FOLDER_STORAGE_LIMIT, fileLimit: TOPIC_FILE_LIMIT });
@@ -421,16 +433,15 @@ export function registerKbRoutes(app: Express) {
         }
       }
 
-      // Permanent binary storage (photos, audio, video)
+      // Permanently store the original uploaded binary for every supported file type.
+      // Extracted text remains separately available for LENORY search and study.
       let publicUrl: string | null = null;
-      if (mimetype.startsWith("image/") || mimetype.startsWith("audio/") || mimetype.startsWith("video/")) {
-        publicUrl = await uploadKbMediaBuffer(buffer, mimetype, originalname, req.userId, req.params.id);
-      }
+      publicUrl = await uploadKbMediaBuffer(buffer, mimetype, originalname, req.userId, req.params.id);
 
       const file = await storage.createKBFile({
         folder_id: req.params.id, user_id: req.userId, name: originalname,
         file_type: fileType, mime_type: mimetype, file_size: buffer.length,
-        extracted_text: extractedText, full_text_url: publicUrl,
+        extracted_text: extractedText, full_text_url: publicUrl, external_id: externalId,
       });
       res.status(201).json({ ...file, url: publicUrl || file.full_text_url || null });
     } catch (error) { console.error("KB FILE UPLOAD ERROR:", error); res.status(500).json({ message: "Failed to upload file" }); }
@@ -520,7 +531,7 @@ export function registerKbRoutes(app: Express) {
   });
   app.post('/api/kb/folders/:id/files/text', supabaseAuth, async (req: any, res: Response) => {
     try {
-      const { name, content } = req.body;
+      const { name, content, clientMutationId } = req.body;
       if (!name || content === undefined || content === null) {
         return res.status(400).json({ message: "Name and content are required" });
       }
@@ -536,9 +547,15 @@ export function registerKbRoutes(app: Express) {
       if (!room.ok) {
         return res.status(413).json({ message: room.message, error: "STORAGE_FULL", used: room.used, folderLimit: FOLDER_STORAGE_LIMIT, fileLimit: TOPIC_FILE_LIMIT });
       }
+      const externalId = clientMutationId ? "lenory-offline:" + String(clientMutationId).replace(/[^a-zA-Z0-9_-]/g, "") : null;
+      if (externalId) {
+        const existingFiles = await storage.getKBFiles(req.params.id);
+        const prior = existingFiles.find((item: any) => item.external_id === externalId);
+        if (prior) return res.status(200).json(prior);
+      }
       const file = await storage.createKBFile({
         folder_id: req.params.id, user_id: req.userId, name,
-        file_type: "text", file_size: size, extracted_text: contentStr,
+        file_type: "text", file_size: size, extracted_text: contentStr, external_id: externalId,
       });
       res.status(201).json(file);
     } catch (error) { console.error("KB text create error:", error); res.status(500).json({ message: "Failed to add note" }); }

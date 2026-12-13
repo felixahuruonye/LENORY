@@ -157,7 +157,14 @@ export async function getPendingOfflineOperations(userId: string): Promise<Offli
       request.onsuccess = () => {
         const eligible = ((request.result || []) as OfflineOperation[]).filter((operation) => operation.status === "pending" || operation.status === "syncing");
         for (const operation of eligible) if (operation.status === "syncing") store.put({ ...operation, status: "pending" });
-        resolve(eligible.map((operation) => ({ ...operation, status: "pending" })));
+        const priority = (operation: OfflineOperation) => {
+          if (operation.action === "create-folder" || operation.action === "create-project") return 0;
+          if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task") return 1;
+          if (operation.action === "update-file" || operation.action === "update-topic-page") return 2;
+          if (operation.action.startsWith("delete-")) return 3;
+          return 1;
+        };
+        resolve(eligible.sort((a, b) => a.createdAt - b.createdAt || priority(a) - priority(b)).map((operation) => ({ ...operation, status: "pending" })));
       };
       request.onerror = () => reject(request.error);
     });
@@ -203,6 +210,13 @@ export async function getOfflineBlob(userId: string, id: string): Promise<{ blob
   } finally { db.close(); }
 }
 
+export async function deleteOfflineBlob(userId: string, id: string): Promise<void> {
+  const db = await openLocalDb();
+  const tx = db.transaction("blobs", "readwrite");
+  tx.objectStore("blobs").delete([userId, id]);
+  try { await transactionDone(tx); } finally { db.close(); }
+}
+
 export async function getLocalStorageStatus(): Promise<{ persistent: boolean; quota?: number; usage?: number }> {
   let persistent = false;
   let estimate: StorageEstimate | undefined;
@@ -242,6 +256,71 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         url = '/api/projects/' + encodeURIComponent(projectId) + '/tasks'; method = 'POST';
         body = JSON.stringify({ title: payload.title, status: payload.status || 'pending' });
       }
+    } else if (operation.entity === 'knowledge-base') {
+      let idMap: Record<string, string> = (await getLocalRecord(userId, 'kbIdMap', 'all')) || {};
+      try {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
+        let response: Response;
+        if (operation.action === 'create-folder') {
+          response = await fetch('/api/kb/folders', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, description: payload.description, clientMutationId: payload.clientMutationId }) });
+        } else if (operation.action === 'create-text') {
+          const folderId = idMap[payload.folderId] || payload.folderId;
+          if (String(folderId).startsWith('local-')) { await updateOfflineOperation(userId, operation.operationId, { status: 'pending' }); continue; }
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/text', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, content: payload.content, clientMutationId: payload.clientMutationId }) });
+        } else if (operation.action === 'update-file') {
+          const folderId = idMap[payload.folderId] || payload.folderId;
+          const fileId = idMap[payload.fileId] || payload.fileId;
+          if (String(folderId).startsWith('local-') || String(fileId).startsWith('local-')) { await updateOfflineOperation(userId, operation.operationId, { status: 'pending' }); continue; }
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'PUT', headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body: JSON.stringify({ name: payload.name, content: payload.content }) });
+        } else if (operation.action === 'delete-folder') {
+          const folderId = idMap[payload.folderId] || payload.folderId;
+          if (String(folderId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; continue; }
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include' });
+        } else if (operation.action === 'delete-file') {
+          const folderId = idMap[payload.folderId] || payload.folderId;
+          const fileId = idMap[payload.fileId] || payload.fileId;
+          if (String(fileId).startsWith('local-')) { await completeOfflineOperation(userId, operation.operationId); synced += 1; continue; }
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files/' + encodeURIComponent(fileId), { method: 'DELETE', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include' });
+        } else if (operation.action === 'upload-file') {
+          const folderId = idMap[payload.folderId] || payload.folderId;
+          if (String(folderId).startsWith('local-')) { await updateOfflineOperation(userId, operation.operationId, { status: 'pending' }); continue; }
+          const saved = await getOfflineBlob(userId, payload.blobId);
+          if (!saved) throw new Error('The locally saved upload is missing.');
+          const form = new FormData(); form.append('file', saved.blob, payload.name);
+          form.append('clientMutationId', operation.operationId); form.append('skipExtract', '1');
+          if (payload.description) form.append('description', payload.description);
+          response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files', { method: 'POST', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include', body: form });
+        } else continue;
+        if (response.ok || ((operation.action === 'delete-folder' || operation.action === 'delete-file') && response.status === 404)) {
+          if (operation.action === 'create-folder' || operation.action === 'create-text' || operation.action === 'upload-file') {
+            const remote = await response.json();
+            if (remote?.id) { idMap['local-' + operation.operationId] = remote.id; await putLocalRecord(userId, 'kbIdMap', 'all', idMap); }
+          }
+          if (payload.blobId) await deleteOfflineBlob(userId, payload.blobId);
+          await completeOfflineOperation(userId, operation.operationId); synced += 1;
+        } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+      } catch (error) {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
+        break;
+      }
+    } else if (operation.entity === 'live-session' && operation.action === 'update-topic-page') {
+      const page = payload as any;
+      url = '/api/kb/folders/' + encodeURIComponent(page.notebookId) + '/files/' + encodeURIComponent(page.topicId);
+      method = 'PUT';
+      body = JSON.stringify({ name: page.name, content: page.content });
+      try {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
+        const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId }, credentials: 'include', body });
+        if (response.ok) {
+          await completeOfflineOperation(userId, operation.operationId);
+          if (page.offlineDraftId) await deleteLocalRecord(userId, 'liveSessionDrafts', page.offlineDraftId);
+          synced += 1;
+        } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+      } catch (error) {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
+        break;
+      }
+      continue;
     } else if (payload.url && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(String(payload.method || '').toUpperCase())) {
       url = String(payload.url); method = String(payload.method).toUpperCase();
       body = method === 'DELETE' ? undefined : JSON.stringify(payload.body ?? {});
@@ -273,6 +352,6 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
     }
   }
   const remaining = (await getPendingOfflineOperations(userId)).length;
-  if (synced) window.dispatchEvent(new CustomEvent('lenory:offline-sync-complete', { detail: { synced, remaining, entities: ['memory', 'project'] } }));
+  if (synced) window.dispatchEvent(new CustomEvent('lenory:offline-sync-complete', { detail: { synced, remaining, entities: ['memory', 'project', 'knowledge-base', 'live-session', 'cbt'] } }));
   return { synced, remaining };
 }
