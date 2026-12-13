@@ -43,6 +43,8 @@ interface TopicPage {
   segments?: Array<{ text: string; start: number; end: number; speaker?: string }>;
   duration?: number;
   photos?: string[];
+  /** Local IndexedDB blob IDs for photos captured while offline. */
+  photoBlobIds?: string[];
   language?: string;
   photoCount?: number;
   hasRecording?: boolean;
@@ -844,6 +846,15 @@ export default function LiveSession() {
     setSegments(s.segments);
     setRecordingDuration(s.duration);
     setPhotos(s.photos);
+    if (user?.id && s.photoBlobIds?.length) {
+      void Promise.all(s.photoBlobIds.map(async (blobId: string) => {
+        const saved = await getOfflineBlob(user.id, blobId);
+        return saved ? URL.createObjectURL(saved.blob) : null;
+      })).then((urls) => {
+        const localUrls = urls.filter((url): url is string => !!url);
+        if (localUrls.length) setPhotos((current) => [...s.photos, ...localUrls]);
+      }).catch((error) => console.warn("Could not restore offline lecture photos:", error));
+    }
     setDetectedLanguage(s.language || "");
     if (s.recordingUrl) {
       setAudioUrl(s.recordingUrl);
@@ -1340,64 +1351,93 @@ export default function LiveSession() {
     }
     setIsSaving(true);
     try {
-      // Persist photos
+      // Preserve media locally first when offline. Online uploads keep using the
+      // existing Supabase Storage endpoint; local blobs remain available on this device.
       const permanentPhotos: string[] = [];
-      for (let i = 0; i < photos.length; i++) {
-        const ph = photos[i];
-        if (!ph) continue;
-        if (ph.startsWith("http://") || ph.startsWith("https://")) {
-          permanentPhotos.push(ph);
-          continue;
-        }
-        let uploaded: { url: string } | null = null;
-        if (ph.startsWith("data:")) {
-          uploaded = await uploadPermanentMedia(selectedNotebook.id, {
-            dataUrl: ph,
-            name: `board-${selectedTopic.id}-${i + 1}.jpg`,
-            topicId: selectedTopic.id,
-            role: "board_photo",
-          });
-        } else if (ph.startsWith("blob:") && navigator.onLine) {
+      const photoBlobIds: string[] = [];
+      const pageId = `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Sign in before saving an offline lecture note.");
+        for (let i = 0; i < photos.length; i++) {
+          const photo = photos[i];
+          if (!photo) continue;
+          if (photo.startsWith("http://") || photo.startsWith("https://")) {
+            permanentPhotos.push(photo);
+            continue;
+          }
           try {
-            const blob = await fetch(ph).then((r) => r.blob());
-            uploaded = await uploadPermanentMedia(selectedNotebook.id, {
-              file: blob,
-              name: `board-${selectedTopic.id}-${i + 1}.jpg`,
-              mimeType: blob.type || "image/jpeg",
-              topicId: selectedTopic.id,
-              role: "board_photo",
+            const blob = await fetch(photo).then((response) => {
+              if (!response.ok) throw new Error("Could not read the captured photo");
+              return response.blob();
             });
-          } catch {}
+            const blobId = `live-photo-${pageId}-${i + 1}`;
+            await putOfflineBlob(user.id, blobId, blob, {
+              userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
+              pageId, role: "board_photo", name: `board-${i + 1}`, mimeType: blob.type,
+            });
+            photoBlobIds.push(blobId);
+          } catch (error) {
+            console.warn("Could not save an offline board photo:", error);
+          }
         }
-        if (uploaded?.url) permanentPhotos.push(uploaded.url);
+      } else {
+        for (let i = 0; i < photos.length; i++) {
+          const photo = photos[i];
+          if (!photo) continue;
+          if (photo.startsWith("http://") || photo.startsWith("https://")) {
+            permanentPhotos.push(photo);
+            continue;
+          }
+          let uploaded: { url: string } | null = null;
+          if (photo.startsWith("data:")) {
+            uploaded = await uploadPermanentMedia(selectedNotebook.id, {
+              dataUrl: photo, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
+              topicId: selectedTopic.id, role: "board_photo",
+            });
+          } else if (photo.startsWith("blob:")) {
+            try {
+              const blob = await fetch(photo).then((response) => response.blob());
+              uploaded = await uploadPermanentMedia(selectedNotebook.id, {
+                file: blob, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
+                mimeType: blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
+              });
+            } catch {}
+          }
+          if (uploaded?.url) permanentPhotos.push(uploaded.url);
+        }
       }
       setPhotos(permanentPhotos);
 
-      // Persist recording
+      // Keep the recording binary in the same durable local store even if the
+      // cloud upload succeeds, so the saved page remains usable offline here.
       let recordingUrl: string | undefined;
-      // Prefer already-permanent URL if present
+      let recordingBlobId: string | undefined;
       if (audioUrl && (audioUrl.startsWith("http://") || audioUrl.startsWith("https://"))) {
         recordingUrl = audioUrl;
-      } else if (audioBlobs.length > 0 && navigator.onLine) {
-        const blob = audioBlobs[0];
-        const ext = (blob.type || "").includes("mp4")
-          ? "mp4"
-          : (blob.type || "").includes("mpeg") || (blob.type || "").includes("mp3")
-            ? "mp3"
-            : "webm";
-        const uploadedAudio = await uploadPermanentMedia(selectedNotebook.id, {
-          file: blob,
-          name: `recording-${selectedTopic.id}-p${topicPages.length + 1}.${ext}`,
-          mimeType: blob.type || "audio/webm",
-          topicId: selectedTopic.id,
-          role: "lecture_recording",
+      }
+      if (audioBlobs.length > 0 && user?.id) {
+        recordingBlobId = sessionIdRef.current || pageId;
+        await putOfflineBlob(user.id, "live-recording-" + recordingBlobId, audioBlobs[0], {
+          userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
+          pageId, mimeType: audioBlobs[0].type || "audio/webm", source: "write-my-note",
         });
-        if (uploadedAudio?.url) {
-          recordingUrl = uploadedAudio.url;
-          setAudioUrl(uploadedAudio.url);
+        if (navigator.onLine && !recordingUrl) {
+          const blob = audioBlobs[0];
+          const ext = (blob.type || "").includes("mp4")
+            ? "mp4"
+            : (blob.type || "").includes("mpeg") || (blob.type || "").includes("mp3")
+              ? "mp3"
+              : "webm";
+          const uploadedAudio = await uploadPermanentMedia(selectedNotebook.id, {
+            file: blob, name: `recording-${selectedTopic.id}-p${topicPages.length + 1}.${ext}`,
+            mimeType: blob.type || "audio/webm", topicId: selectedTopic.id, role: "lecture_recording",
+          });
+          if (uploadedAudio?.url) {
+            recordingUrl = uploadedAudio.url;
+            setAudioUrl(uploadedAudio.url);
+          }
         }
       }
-
       // Build NEW page and APPEND (never wipe previous pages)
       const existingDoc = parseTopicPayload(selectedTopic.extracted_text || selectedTopic.extractedText);
       let pages = getTopicPages(existingDoc);
@@ -1406,7 +1446,7 @@ export default function LiveSession() {
 
       const nextNum = pages.length + 1;
       const newPage: TopicPage = {
-        id: `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        id: pageId,
         pageNumber: nextNum,
         title: `Page ${nextNum}`,
         createdAt: new Date().toISOString(),
@@ -1415,9 +1455,11 @@ export default function LiveSession() {
         segments: (segments || []).slice(0, 400),
         duration: recordingDuration,
         photos: permanentPhotos,
+        photoBlobIds,
         photoCount: permanentPhotos.length,
         hasRecording: !!(recordingUrl || audioUrl || audioBlobs.length),
         recordingUrl,
+        recordingBlobId,
         language: detectedLanguage,
         uploadedFiles: [
           ...(recordingUrl
@@ -1435,6 +1477,48 @@ export default function LiveSession() {
         throw new Error(
           `This topic would exceed 50 MB (${formatBytes(size)}). Delete older pages or upgrade your plan.`
         );
+      }
+
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Sign in before saving an offline lecture note.");
+        const offlineDraftId = `${user.id}:${selectedNotebook.id}:${selectedTopic.id}:${nextNum - 1}`;
+        await idbPutDraft({
+          id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id,
+          topicId: selectedTopic.id, pageIndex: nextNum - 1, content, savedAt: Date.now(),
+        });
+        for (const blobId of [...photoBlobIds, ...(recordingBlobId ? ["live-recording-" + recordingBlobId] : [])]) {
+          const media = await getOfflineBlob(user.id, blobId);
+          if (!media) continue;
+          const role = blobId.startsWith("live-recording-") ? "lecture_recording" : "board_photo";
+          const mediaOperationId = "live-media-" + blobId;
+          await enqueueOfflineOperation({
+            userId: user.id, operationId: mediaOperationId, entity: "live-session",
+            action: "upload-media", recordId: blobId,
+            payload: {
+              folderId: selectedNotebook.id, topicId: selectedTopic.id, blobId,
+              name: String(media.metadata.name || (role === "lecture_recording" ? "lecture-recording.webm" : "board-photo.jpg")),
+              mimeType: media.blob.type || "application/octet-stream", role,
+            },
+          });
+        }
+        const operationId = "live-topic-" + selectedNotebook.id + "-" + selectedTopic.id + "-" + nextNum;
+        await enqueueOfflineOperation({
+          userId: user.id, operationId, entity: "live-session", action: "update-topic-page",
+          recordId: selectedTopic.id,
+          payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId },
+        });
+        const updatedTopic = { ...selectedTopic, extracted_text: content, extractedText: content, size_bytes: size };
+        setSelectedTopic(updatedTopic);
+        setTopicPages(pages);
+        setSelectedPageIndex(pages.length - 1);
+        applyTopicPage(newPage);
+        queryClient.setQueryData(["/api/kb/folders", selectedNotebook.id, "files"], (current: any) =>
+          Array.isArray(current) ? current.map((item: any) => item.id === selectedTopic.id ? updatedTopic : item) : current
+        );
+        toast({ title: `Saved Page ${nextNum} on this device`, description: "Your recording, board photos, transcript and notes are stored locally and queued for cloud sync." });
+        setView("topic");
+        setTopicTab("note");
+        return;
       }
 
       const body = JSON.stringify({ name: selectedTopic.name, content });
@@ -1494,7 +1578,7 @@ export default function LiveSession() {
       setIsSaving(false);
     }
   }, [
-    selectedNotebook, selectedTopic, transcript, formattedNotes, segments,
+    selectedNotebook, selectedTopic, transcript, formattedNotes, segments, user?.id,
     recordingDuration, photos, detectedLanguage, audioUrl, audioBlobs, topicPages,
     toast, refetchTopics, queryClient, applyTopicPage,
   ]);
