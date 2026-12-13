@@ -173,6 +173,19 @@ export async function requestPersistentLocalStorage(): Promise<boolean> {
   try { return await navigator.storage.persist(); } catch { return false; }
 }
 
+export async function putLocalMeta<T>(userId: string, key: string, value: T): Promise<void> {
+  if (!userId || !key) throw new Error("A user and metadata key are required");
+  await ensureLocalDb();
+  await localDb.meta.put({ userId, key, value, updatedAt: Date.now() });
+}
+
+export async function getLocalMeta<T>(userId: string, key: string): Promise<T | null> {
+  if (!userId || !key) return null;
+  await ensureLocalDb();
+  const row = await localDb.meta.get([userId, key]);
+  return row ? row.value as T : null;
+}
+
 export async function syncOfflineOperations(userId: string, accessToken: string): Promise<{ synced: number; remaining: number }> {
   if (!userId || !navigator.onLine) return { synced: 0, remaining: 0 };
   const pending = await getPendingOfflineOperations(userId);
