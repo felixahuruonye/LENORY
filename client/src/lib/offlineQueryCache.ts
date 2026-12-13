@@ -1,50 +1,48 @@
 import { dehydrate, hydrate, QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
-import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
+import { loadQueryRecords, saveQueryRecords, requestPersistentLocalStorage, syncOfflineOperations, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getLocalMeta, putLocalMeta } from "@/lib/offlineDatabase";
 
-const DB_NAME = "lenory-offline-cache";
-const STORE_NAME = "query-cache";
+const LEGACY_DB_NAME = "lenory-offline-cache";
+const LEGACY_STORE_NAME = "query-cache";
 const CACHE_VERSION = 1;
 const MAX_AGE = Number.POSITIVE_INFINITY; // Saved device data does not expire automatically.
 
 type StoredCache = { userId: string; updatedAt: number; version: number; state: unknown };
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+/** Read the former cache database once so existing installations keep their saved sessions. */
+async function readLegacyCache(userId: string): Promise<StoredCache | null> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));
-    const request = indexedDB.open(DB_NAME, CACHE_VERSION);
+    const request = indexedDB.open(LEGACY_DB_NAME, CACHE_VERSION);
     request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "userId" });
+      if (!request.result.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+        request.result.createObjectStore(LEGACY_STORE_NAME, { keyPath: "userId" });
+      }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("Could not open offline cache"));
+    request.onerror = () => reject(request.error || new Error("Could not open legacy offline cache"));
   });
-}
-
-async function readCache(userId: string): Promise<StoredCache | null> {
-  const db = await openDb();
   return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(userId);
+    const request = db.transaction(LEGACY_STORE_NAME, "readonly").objectStore(LEGACY_STORE_NAME).get(userId);
     request.onsuccess = () => {
       const value = request.result as StoredCache | undefined;
       db.close();
-      if (!value || value.version !== CACHE_VERSION || Date.now() - value.updatedAt > MAX_AGE) resolve(null);
-      else resolve(value);
+      resolve(value && value.version === CACHE_VERSION && Date.now() - value.updatedAt <= MAX_AGE ? value : null);
     };
     request.onerror = () => { db.close(); reject(request.error); };
   });
 }
 
+async function readCache(userId: string): Promise<StoredCache | null> {
+  const current = await getLocalMeta<StoredCache>(userId, "query-cache");
+  if (current && current.version === CACHE_VERSION && Date.now() - current.updatedAt <= MAX_AGE) return current;
+  const legacy = await readLegacyCache(userId).catch(() => null);
+  if (legacy) await putLocalMeta(userId, "query-cache", legacy);
+  return legacy;
+}
+
 async function writeCache(userId: string, state: unknown): Promise<void> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put({ userId, state, updatedAt: Date.now(), version: CACHE_VERSION } satisfies StoredCache);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-    tx.onabort = () => { db.close(); reject(tx.error || new Error("Offline cache write aborted")); };
-  });
+  await putLocalMeta(userId, "query-cache", { userId, state, updatedAt: Date.now(), version: CACHE_VERSION } satisfies StoredCache);
 }
 
 /** Move the legacy project queue into the shared IndexedDB outbox exactly once. */
