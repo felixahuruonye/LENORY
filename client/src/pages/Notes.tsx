@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
+import { enqueueOfflineOperation, putLocalRecord, putOfflineBlob, getOfflineBlob } from "@/lib/offlineDatabase";
 import { supabase } from "@/lib/supabase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -123,6 +124,7 @@ export default function KnowledgeBaseHome() {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFolder, setSelectedFolder] = useState<Folder | null>(null);
+  const [viewingFile, setViewingFile] = useState<KBFile | null>(null);
   const [showCreateFolder, setShowCreateFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderDesc, setNewFolderDesc] = useState("");
@@ -137,6 +139,9 @@ export default function KnowledgeBaseHome() {
   const [urlInput, setUrlInput] = useState("");
   const [textName, setTextName] = useState("");
   const [textContent, setTextContent] = useState("");
+  const [editingFile, setEditingFile] = useState(false);
+  const [editFileName, setEditFileName] = useState("");
+  const [editFileContent, setEditFileContent] = useState("");
   const [uploadingFile, setUploadingFile] = useState<File | null>(null);
   const [showFolderCredits, setShowFolderCredits] = useState(false);
   const [selectedFolderForCredits, setSelectedFolderForCredits] = useState<Folder | null>(null);
@@ -189,15 +194,24 @@ export default function KnowledgeBaseHome() {
   // Create folder
   const createFolderMutation = useMutation({
     mutationFn: async ({ name, description }: { name: string; description?: string }) => {
+      if (!navigator.onLine && user?.id) {
+        const operationId = "kb-folder-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+        const folder: any = { id: "local-" + operationId, name, description: description || null, created_at: new Date().toISOString(), isPendingSync: true };
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "create-folder", recordId: folder.id, payload: { name, description, clientMutationId: operationId } });
+        const current = queryClient.getQueryData<Folder[]>(["/api/kb/folders"]) || [];
+        queryClient.setQueryData(["/api/kb/folders"], [...current, folder]);
+        await putLocalRecord(user.id, "kbFolders", "all", [...current, folder]);
+        return { offline: true, folder };
+      }
       const res = await apiRequest("POST", "/api/kb/folders", { name, description });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });
       setShowCreateFolder(false);
       setNewFolderName("");
       setNewFolderDesc("");
-      toast({ title: "Folder created!", description: "Your new folder is ready." });
+      toast({ title: result?.offline ? "Folder saved on this device" : "Folder created!", description: result?.offline ? "It will sync when you reconnect." : "Your new folder is ready." });
     },
     onError: (err: any) => {
       toast({ title: "Failed to create folder", description: err.message, variant: "destructive" });
@@ -207,7 +221,17 @@ export default function KnowledgeBaseHome() {
   // Delete folder
   const deleteFolderMutation = useMutation({
     mutationFn: async (id: string) => {
+      if (!navigator.onLine && user?.id) {
+        const operationId = "kb-delete-folder-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "delete-folder", recordId: id, payload: { folderId: id } });
+        const current = queryClient.getQueryData<Folder[]>(["/api/kb/folders"]) || [];
+        const next = current.filter((folder) => folder.id !== id);
+        queryClient.setQueryData(["/api/kb/folders"], next);
+        await putLocalRecord(user.id, "kbFolders", "all", next);
+        return { offline: true };
+      }
       await apiRequest("DELETE", `/api/kb/folders/${id}`);
+      return { offline: false };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });
@@ -255,18 +279,29 @@ export default function KnowledgeBaseHome() {
   // Upload file to folder
   const uploadFileMutation = useMutation({
     mutationFn: async ({ folderId, file, description, silent }: { folderId: string; file: File; description?: string; silent?: boolean }) => {
+      if (!navigator.onLine && user?.id) {
+        const operationId = "kb-upload-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+        await putOfflineBlob(user.id, "kb-upload-" + operationId, file, { name: file.name, mimeType: file.type, size: file.size, folderId });
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "upload-file", recordId: operationId, payload: { folderId, blobId: "kb-upload-" + operationId, name: file.name, mimeType: file.type, description } });
+        const localFile: any = { id: "local-" + operationId, folder_id: folderId, name: file.name, file_type: "upload", source_type: "upload", file_size: file.size, mime_type: file.type, created_at: new Date().toISOString(), isPendingSync: true };
+        const key = ["/api/kb/folders", folderId, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        queryClient.setQueryData(key, [...current, localFile]);
+        await putLocalRecord(user.id, "kbFiles", folderId, [...current, localFile]);
+        return { data: localFile, silent, offline: true };
+      }
       const formData = new FormData();
       formData.append("file", file);
       if (description) formData.append("description", description);
       const res = await apiRequest("POST", `/api/kb/folders/${folderId}/files`, formData);
       return { data: await res.json(), silent };
     },
-    onSuccess: ({ silent }) => {
+    onSuccess: ({ silent, offline }: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders", selectedFolder?.id, "files"] });
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });
       setShowFileUpload(false);
       setUploadingFile(null);
-      if (!silent) toast({ title: "File uploaded!", description: "Your file has been added to the folder." });
+      if (!silent) toast({ title: offline ? "File saved on this device" : "File uploaded!", description: offline ? "The original file will upload when you reconnect." : "Your file has been added to the folder." });
     },
     onError: (err: any) => {
       toast({ title: "Failed to upload file", description: err.message, variant: "destructive" });
@@ -353,16 +388,26 @@ export default function KnowledgeBaseHome() {
   // Create text file
   const createTextMutation = useMutation({
     mutationFn: async ({ folderId, name, content }: { folderId: string; name: string; content: string }) => {
+      if (!navigator.onLine && user?.id) {
+        const operationId = "kb-text-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "create-text", recordId: operationId, payload: { folderId, name, content, clientMutationId: operationId } });
+        const localFile: any = { id: "local-" + operationId, folder_id: folderId, name, file_type: "text", source_type: "text", file_size: content.length, extracted_text: content, created_at: new Date().toISOString(), isPendingSync: true };
+        const key = ["/api/kb/folders", folderId, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        queryClient.setQueryData(key, [...current, localFile]);
+        await putLocalRecord(user.id, "kbFiles", folderId, [...current, localFile]);
+        return { offline: true, file: localFile };
+      }
       const res = await apiRequest("POST", `/api/kb/folders/${folderId}/files/text`, { name, content });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders", selectedFolder?.id, "files"] });
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });
       setShowFileUpload(false);
       setTextName("");
       setTextContent("");
-      toast({ title: "Note created!", description: "Your text has been saved to the folder." });
+      toast({ title: result?.offline ? "Note saved on this device" : "Note created!", description: result?.offline ? "It will sync when you reconnect." : "Your text has been saved to the folder." });
     },
     onError: (err: any) => {
       toast({ title: "Failed to create note", description: err.message, variant: "destructive" });
@@ -373,7 +418,18 @@ export default function KnowledgeBaseHome() {
   const deleteFileMutation = useMutation({
     mutationFn: async (id: string) => {
       if (!selectedFolder) throw new Error("No folder selected");
+      if (!navigator.onLine && user?.id) {
+        const operationId = "kb-delete-file-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "delete-file", recordId: id, payload: { folderId: selectedFolder.id, fileId: id } });
+        const key = ["/api/kb/folders", selectedFolder.id, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        const next = current.filter((file) => file.id !== id);
+        queryClient.setQueryData(key, next);
+        await putLocalRecord(user.id, "kbFiles", selectedFolder.id, next);
+        return { offline: true };
+      }
       await apiRequest("DELETE", `/api/kb/folders/${selectedFolder.id}/files/${id}`);
+      return { offline: false };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders", selectedFolder?.id, "files"] });
@@ -389,6 +445,31 @@ export default function KnowledgeBaseHome() {
     if (!selectedFolder) return;
     setLocation(`/chat?newFolderSession=${selectedFolder.id}&folderName=${encodeURIComponent(selectedFolder.name)}`);
   };
+
+  const updateTextFileMutation = useMutation({
+    mutationFn: async ({ file, name, content }: { file: KBFile; name: string; content: string }) => {
+      if (!selectedFolder) throw new Error("No folder selected");
+      if (!navigator.onLine && user?.id) {
+        const operationId = "kb-update-" + file.id;
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "update-file", recordId: file.id, payload: { folderId: selectedFolder.id, fileId: file.id, name, content } });
+        const updated = { ...file, name, extracted_text: content, file_size: content.length, updated_at: new Date().toISOString() } as any;
+        const key = ["/api/kb/folders", selectedFolder.id, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        const next = current.map((item) => item.id === file.id ? updated : item);
+        queryClient.setQueryData(key, next);
+        await putLocalRecord(user.id, "kbFiles", selectedFolder.id, next);
+        return { file: updated, offline: true };
+      }
+      const response = await apiRequest("PUT", `/api/kb/folders/${selectedFolder.id}/files/${file.id}`, { name, content });
+      return { file: await response.json(), offline: false };
+    },
+    onSuccess: (result: any) => {
+      setViewingFile(result.file); setEditingFile(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/kb/folders", selectedFolder?.id, "files"] });
+      toast({ title: result.offline ? "Changes saved on this device" : "File updated", description: result.offline ? "Your edits will sync when you reconnect." : "Your changes have been saved." });
+    },
+    onError: (error: any) => toast({ title: "Could not save file", description: error.message, variant: "destructive" }),
+  });
 
   // Generate quiz
   const generateQuizMutation = useMutation({
@@ -524,13 +605,23 @@ export default function KnowledgeBaseHome() {
     toast({ title: "Copied!", description: "Share link copied to clipboard." });
   };
 
+  const handleDownloadOriginal = async (file: KBFile) => {
+    if (!user?.id) return;
+    try {
+      const saved = await getOfflineBlob(user.id, "kb-file-" + file.id);
+      const url = saved ? URL.createObjectURL(saved.blob) : file.full_text_url;
+      if (!url) { toast({ title: "Original file is not available offline", description: "Reconnect to download this file first." }); return; }
+      const a = document.createElement("a"); a.href = url; a.download = file.name || "lenory-file"; a.click();
+      if (saved) setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (error) { toast({ title: "Download failed", description: "The saved file could not be opened.", variant: "destructive" }); }
+  };
+
   const handleShareWhatsApp = () => {
     const text = `📚 Check out my study folder on LENORY!\n\n${shareLink}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
   };
 
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
-  const [viewingFile, setViewingFile] = useState<KBFile | null>(null);
   const [batchUploading, setBatchUploading] = useState(false);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -989,6 +1080,9 @@ export default function KnowledgeBaseHome() {
                             </div>
                           </div>
                         </div>
+                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={(e) => { e.stopPropagation(); void handleDownloadOriginal(file); }} title="Download original file">
+                          <Download className="h-4 w-4" />
+                        </Button>
                         <Button
                           size="icon"
                           variant="ghost"
@@ -1476,13 +1570,25 @@ export default function KnowledgeBaseHome() {
       <Dialog open={!!viewingFile} onOpenChange={(open) => !open && setViewingFile(null)}>
         <DialogContent className="max-w-2xl max-h-[85vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle className="pr-8">{viewingFile?.name}</DialogTitle>
+            <div className="flex items-center justify-between gap-2">
+              <DialogTitle className="pr-8">{viewingFile?.name}</DialogTitle>
+              {viewingFile?.file_type === "text" && !editingFile && <Button size="sm" variant="outline" onClick={() => { setEditFileName(viewingFile.name); setEditFileContent(viewingFile.extracted_text || ""); setEditingFile(true); }}>Edit</Button>}
+            </div>
             <DialogDescription>
               {viewingFile && getSourceLabel(viewingFile.source_type)} • {viewingFile && formatDistanceToNow(new Date(viewingFile.created_at), { addSuffix: true })}
             </DialogDescription>
           </DialogHeader>
           <div className="flex-1 overflow-y-auto">
-            {viewingFile?.file_type === "quiz" ? (
+            {editingFile && viewingFile ? (
+              <div className="space-y-3">
+                <Input value={editFileName} onChange={(e) => setEditFileName(e.target.value)} placeholder="File name" />
+                <Textarea value={editFileContent} onChange={(e) => setEditFileContent(e.target.value)} rows={14} />
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={() => setEditingFile(false)}>Cancel</Button>
+                  <Button onClick={() => updateTextFileMutation.mutate({ file: viewingFile, name: editFileName, content: editFileContent })} disabled={updateTextFileMutation.isPending || !editFileName.trim()}>Save changes</Button>
+                </div>
+              </div>
+            ) : viewingFile?.file_type === "quiz" ? (
               <div className="space-y-4">
                 {(() => {
                   try {

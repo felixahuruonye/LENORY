@@ -3333,8 +3333,17 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       const { questions, answers, sessionId, examType, subjects } = req.body;
       const userId = req.userId;
       if (!questions || !answers) return res.status(400).json({ message: 'Questions and answers required' });
+      const stableSessionId = String(sessionId || req.headers['idempotency-key'] || 'temp');
+      if (stableSessionId !== 'temp') {
+        const priorAttempts = await storage.getCbtExamHistoryByUser(userId);
+        const prior = (priorAttempts || []).find((attempt: any) => String(attempt.sessionId || attempt.session_id || '') === stableSessionId);
+        if (prior) {
+          const priorAnalysis = prior.aiAnalysis || prior.ai_analysis || { score: Number(prior.score), summary: prior.summary || 'Previously graded attempt.' };
+          return res.json({ gradingResult: priorAnalysis, examHistory: prior, recommendations: priorAnalysis.recommendations || [] });
+        }
+      }
       const gradingResult = await gradeAnswersWithLENORY(questions, answers);
-      const examHistory = await storage.createCbtExamHistory({ userId, sessionId: sessionId || 'temp', examType: examType || 'custom', subjects: subjects || [], score: String(gradingResult.score), totalQuestions: questions.length, correctAnswers: Math.round((gradingResult.score / 100) * questions.length), timeSpent: 0, summary: gradingResult.summary, aiAnalysis: gradingResult, questions, userAnswers: answers });
+      const examHistory = await storage.createCbtExamHistory({ userId, sessionId: stableSessionId, examType: examType || 'custom', subjects: subjects || [], score: String(gradingResult.score), totalQuestions: questions.length, correctAnswers: Math.round((gradingResult.score / 100) * questions.length), timeSpent: 0, summary: gradingResult.summary, aiAnalysis: gradingResult, questions, userAnswers: answers });
       await storage.createNotification({ userId, type: 'exam', title: `Exam Complete: ${gradingResult.score}%`, message: gradingResult.summary, icon: 'CheckCircle2' });
       for (const topic of gradingResult.strongTopics) await storage.updateCbtAnalytics(userId, topic, true);
       for (const topic of gradingResult.weakTopics) await storage.updateCbtAnalytics(userId, topic, false);
@@ -3411,7 +3420,12 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   app.post('/api/projects', supabaseAuth, async (req: any, res: Response) => {
     try {
       const { name, description } = req.body;
-      const project = await storage.createProject({ userId: req.userId, name, description });
+      const clientOperationId = String(req.headers['idempotency-key'] || req.headers['x-lenory-offline-operation'] || '');
+      if (clientOperationId) {
+        const existing = (await storage.getProjectsByUser(req.userId)).find((item: any) => item.clientOperationId === clientOperationId);
+        if (existing) return res.json(existing);
+      }
+      const project = await storage.createProject({ userId: req.userId, name, description, clientOperationId: clientOperationId || undefined } as any);
       res.json(project);
     } catch (error: any) {
       res.status(500).json({ message: 'Failed to create project' });
@@ -3473,7 +3487,12 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     try {
       const { title, status } = req.body;
       if (!ownsId(req, req.params.projectId)) return res.status(404).json({ message: 'Not found' });
-      const task = await storage.createTask({ projectId: req.params.projectId, title, status: status || 'pending' });
+      const clientOperationId = String(req.headers['idempotency-key'] || req.headers['x-lenory-offline-operation'] || '');
+      if (clientOperationId) {
+        const existing = (await storage.getTasksByProject(req.params.projectId)).find((item: any) => item.clientOperationId === clientOperationId);
+        if (existing) return res.json(existing);
+      }
+      const task = await storage.createTask({ projectId: req.params.projectId, title, status: status || 'pending', clientOperationId: clientOperationId || undefined } as any);
       res.json(task);
     } catch (error: any) {
       res.status(500).json({ message: 'Failed to create task' });

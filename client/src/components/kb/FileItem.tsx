@@ -1,7 +1,9 @@
 // client/src/components/kb/FileItem.tsx
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Trash2, FileText, Image, FileText, FileCode, FileJson, Music, Video, Archive, Link2, File , Circle } from "lucide-react";
+import { Trash2, FileText, Image, FileCode, FileJson, Music, Video, Archive, Link2, File, Download, Pencil } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { getOfflineBlob } from "@/lib/offlineDatabase";
 import { formatDistanceToNow } from "date-fns";
 
 interface FileItemProps {
@@ -13,11 +15,26 @@ interface FileItemProps {
     file_size: number;
     extracted_text: string | null;
     created_at: string;
+    full_text_url?: string | null;
+    url?: string | null;
+    mime_type?: string | null;
   };
   onDelete: () => void;
+  onEdit?: () => void;
 }
 
-export function FileItem({ file, onDelete }: FileItemProps) {
+export function FileItem({ file, onDelete, onEdit }: FileItemProps) {
+  const { user } = useAuth();
+  const downloadOriginal = async () => {
+    if (!user?.id) return;
+    try {
+      const saved = await getOfflineBlob(user.id, "kb-file-" + file.id);
+      const url = saved ? URL.createObjectURL(saved.blob) : (file.url || file.full_text_url || null);
+      if (!url) return;
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = file.name || "lenory-file"; anchor.click();
+      if (saved) setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (error) { console.warn("Could not download cached Knowledge Base file:", error); }
+  };
   const formatStorage = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -74,6 +91,11 @@ export function FileItem({ file, onDelete }: FileItemProps) {
               </div>
             </div>
           </div>
+          <div className="flex items-center gap-1">
+          {file.file_type === "text" && onEdit && <Button size="icon" variant="ghost" className="h-8 w-8" onClick={onEdit} title="Edit file"><Pencil className="h-4 w-4" /></Button>}
+          <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => void downloadOriginal()} title="Download original file">
+            <Download className="h-4 w-4" />
+          </Button>
           <Button
             size="icon"
             variant="ghost"

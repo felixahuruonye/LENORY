@@ -140,6 +140,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
 
   // Cache real generated image bytes, not just image-history metadata or remote URLs.
   const generatedImages = Array.isArray(imageHistory?.images) ? imageHistory.images.slice(0, 30) : [];
+  if (imageHistory !== null) queryClient.setQueryData(["/api/images/history"], { images: generatedImages });
   for (let i = 0; i < generatedImages.length; i += 3) {
     await Promise.all(generatedImages.slice(i, i + 3).map(async (image: any) => {
       if (!image?.id || !image?.imageUrl) return;
@@ -168,15 +169,34 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
       const files = Array.isArray(detail) ? detail : (Array.isArray(detail.files) ? detail.files : []);
       // Keep extracted contents locally, not only their cloud URL.
       const offlineFiles = await Promise.all(files.map(async (file: any) => {
-        if (file?.extracted_text || !file?.full_text_url || !file?.id) return file;
-        try {
-          const response = await fetch(file.full_text_url, { cache: "no-store" });
-          if (!response.ok) return file;
-          const textContent = await response.text();
-          if (textContent.length > 5 * 1024 * 1024) return file;
-          await putOfflineBlob(userId, "kb-text-" + file.id, new Blob([textContent], { type: "text/plain;charset=utf-8" }), { name: file.name || "document.txt", mimeType: "text/plain", source: "knowledge-base-extracted-text" });
-          return { ...file, extracted_text: textContent };
-        } catch { return file; }
+        let enriched = file;
+        const textLike = String(file?.file_type || "").toLowerCase() === "text" || String(file?.file_type || "").toLowerCase() === "url" || String(file?.mime_type || "").startsWith("text/");
+        if (!file?.extracted_text && file?.full_text_url && file?.id && textLike) {
+          try {
+            const response = await fetch(file.full_text_url, { cache: "no-store" });
+            if (response.ok) {
+              const textContent = await response.text();
+              if (textContent.length <= 5 * 1024 * 1024) {
+                await putOfflineBlob(userId, "kb-text-" + file.id, new Blob([textContent], { type: "text/plain;charset=utf-8" }), { name: file.name || "document.txt", mimeType: "text/plain", source: "knowledge-base-extracted-text" });
+                enriched = { ...enriched, extracted_text: textContent };
+              }
+            }
+          } catch {}
+        }
+        const originalUrl = file?.original_url || file?.file_url || file?.download_url || file?.url || file?.storage_url || file?.full_text_url || null;
+        if (file?.id && originalUrl && !await getOfflineBlob(userId, "kb-file-" + file.id)) {
+          try {
+            const response = await fetch(originalUrl, { headers: token ? { Authorization: "Bearer " + token } : {}, cache: "no-store" });
+            if (response.ok) {
+              const blob = await response.blob();
+              if (blob.size <= 25 * 1024 * 1024) {
+                await putOfflineBlob(userId, "kb-file-" + file.id, blob, { name: file.name, mimeType: file.mime_type || blob.type, source: "knowledge-base-original" });
+                enriched = { ...enriched, offlineBlobId: "kb-file-" + file.id };
+              }
+            }
+          } catch {}
+        }
+        return enriched;
       }));
       queryClient.setQueryData(["/api/kb/folders", folder.id, "files"], offlineFiles);
     }));

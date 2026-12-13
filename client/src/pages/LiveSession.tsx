@@ -16,6 +16,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAuthHeaders } from "@/lib/queryClient";
+import { getLocalRecord, putLocalRecord, deleteLocalRecord, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
 
 const FOLDER_STORAGE_LIMIT = 100 * 1024 * 1024;
 const TOPIC_STORAGE_LIMIT = 50 * 1024 * 1024;
@@ -46,6 +47,7 @@ interface TopicPage {
   photoCount?: number;
   hasRecording?: boolean;
   recordingUrl?: string;
+  recordingBlobId?: string;
   uploadedFiles?: Array<{ name: string; type: string; size?: number; url?: string }>;
 }
 /** v2 multi-page topic document (legacy single-page fields still accepted) */
@@ -173,6 +175,7 @@ function loadPageIntoState(page: TopicPage | null | undefined) {
     duration: page.duration || 0,
     photos: page.photos || [],
     recordingUrl,
+    recordingBlobId: page.recordingBlobId,
     language: page.language || "",
   };
 }
@@ -181,50 +184,22 @@ async function authFetch(url: string, init: RequestInit = {}) {
   return fetch(url, { ...init, headers: { ...headers, ...(init.headers || {}) } });
 }
 
-const IDB_NAME = "lenory-wmn-recordings"; const IDB_STORE = "chunks"; const IDB_DRAFTS = "drafts";
-function openIdb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 2);
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE, { keyPath: "id" });
-      if (!req.result.objectStoreNames.contains(IDB_DRAFTS)) req.result.createObjectStore(IDB_DRAFTS, { keyPath: "id" });
-    };
-    req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
-  });
-}
 async function idbPut(record: { id: string; blobs: Blob[]; meta: any }) {
-  const db = await openIdb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_STORE, "readwrite");
-    tx.objectStore(IDB_STORE).put(record); tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
-  });
+  const userId = record.meta?.userId;
+  if (!userId) throw new Error("A signed-in user is required to store a recording.");
+  const blob = new Blob(record.blobs, { type: record.blobs[0]?.type || "audio/webm" });
+  await putOfflineBlob(userId, "live-recording-" + record.id, blob, { ...record.meta, mimeType: blob.type });
 }
 async function idbPutDraft(record: { id: string; userId: string; notebookId: string; topicId: string; pageIndex: number; content: string; savedAt: number }) {
-  const db = await openIdb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_DRAFTS, "readwrite");
-    tx.objectStore(IDB_DRAFTS).put(record);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-    tx.onabort = () => { db.close(); reject(tx.error || new Error("Offline note save aborted")); };
-  });
+  await putLocalRecord(record.userId, "liveSessionDrafts", record.id, record);
 }
 async function idbGetDraft(id: string): Promise<any | null> {
-  const db = await openIdb();
-  return new Promise((resolve, reject) => {
-    const req = db.transaction(IDB_DRAFTS, "readonly").objectStore(IDB_DRAFTS).get(id);
-    req.onsuccess = () => { db.close(); resolve(req.result || null); };
-    req.onerror = () => { db.close(); reject(req.error); };
-  });
+  const userId = id.split(":")[0];
+  return getLocalRecord(userId, "liveSessionDrafts", id);
 }
 async function idbDeleteDraft(id: string) {
-  const db = await openIdb();
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(IDB_DRAFTS, "readwrite");
-    tx.objectStore(IDB_DRAFTS).delete(id);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  });
+  const userId = id.split(":")[0];
+  await deleteLocalRecord(userId, "liveSessionDrafts", id);
 }
 
 export default function LiveSession() {
@@ -418,7 +393,7 @@ export default function LiveSession() {
           chunksRef.current.push(e.data);
           try {
             await idbPut({ id: sessionIdRef.current, blobs: [...chunksRef.current],
-              meta: { topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now() } });
+              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now() } });
           } catch {}
         }
       };
@@ -625,6 +600,8 @@ export default function LiveSession() {
     }
     const blob = file.slice(0, file.size, file.type || "audio/webm");
     const localUrl = URL.createObjectURL(blob);
+    sessionIdRef.current = "rec_" + Date.now();
+    if (user?.id) void putOfflineBlob(user.id, "live-recording-" + sessionIdRef.current, blob, { userId: user.id, notebookId: selectedNotebook?.id, topicId: selectedTopic?.id, name: file.name, mimeType: blob.type });
     setAudioBlobs([blob]);
     setAudioUrl(localUrl);
     setTranscript(""); setSegments([]); setFormattedNotes("");
@@ -871,6 +848,11 @@ export default function LiveSession() {
     if (s.recordingUrl) {
       setAudioUrl(s.recordingUrl);
       setAudioBlobs([]);
+    } else if (s.recordingBlobId && user?.id) {
+      void getOfflineBlob(user.id, "live-recording-" + s.recordingBlobId).then((saved) => {
+        if (saved) { setAudioBlobs([saved.blob]); setAudioUrl(URL.createObjectURL(saved.blob)); }
+        else { setAudioUrl(null); setAudioBlobs([]); }
+      }).catch(() => { setAudioUrl(null); setAudioBlobs([]); });
     } else {
       setAudioUrl(null);
       setAudioBlobs([]);
@@ -879,7 +861,7 @@ export default function LiveSession() {
     try { segAudioRef.current?.pause(); } catch {}
     setPlayingSegIndex(null);
     setIsSegPlaying(false);
-  }, []);
+  }, [user?.id]);
 
 
   const rebuildTranscriptFromSegments = (segs: TranscriptSegment[]) =>
@@ -913,7 +895,8 @@ export default function LiveSession() {
         formattedNotes: noteText.slice(0, 180_000),
         segments: opts.segs.slice(0, 800),
         duration: recordingDuration || pages[idx].duration,
-        hasRecording: !!(rec || pages[idx].hasRecording),
+        hasRecording: !!(rec || audioBlobs.length || pages[idx].hasRecording),
+        recordingBlobId: audioBlobs.length ? sessionIdRef.current : pages[idx].recordingBlobId,
         recordingUrl: typeof rec === "string" && rec.startsWith("http") ? rec : pages[idx].recordingUrl,
         language: detectedLanguage || pages[idx].language,
         uploadedFiles: pages[idx].uploadedFiles?.length
@@ -931,6 +914,12 @@ export default function LiveSession() {
         await idbPutDraft({
           id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id,
           topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now(),
+        });
+        const operationId = "live-topic-" + selectedNotebook.id + "-" + selectedTopic.id + "-" + idx;
+        await enqueueOfflineOperation({
+          userId: user.id, operationId, entity: "live-session", action: "update-topic-page",
+          recordId: selectedTopic.id,
+          payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId },
         });
         setTopicPages(pages);
         setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content, size_bytes: content.length });
@@ -972,7 +961,7 @@ export default function LiveSession() {
     const id = `${user.id}:${selectedNotebook.id}:${topic.id}:${pageIndex}`;
     try {
       const draft = await idbGetDraft(id);
-      if (!draft || Date.now() - draft.savedAt > 7 * 24 * 60 * 60 * 1000) return;
+      if (!draft) return;
       const pages = getTopicPages(parseTopicPayload(draft.content));
       if (!pages.length) return;
       setTopicPages(pages);
