@@ -105,6 +105,7 @@ export function FileItem({ file, onDelete, onEdit }: FileItemProps) {
           >
             <Trash2 className="h-4 w-4" />
           </Button>
+          </div>
         </div>
         {file.extracted_text && (
           <p className="text-xs text-muted-foreground mt-2 line-clamp-2">
