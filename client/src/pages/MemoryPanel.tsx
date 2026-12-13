@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
 import { ArrowLeft, Brain, Trash2, Save, Sparkles, BookmarkCheck, SlidersHorizontal } from "lucide-react";
+import { enqueueOfflineOperation, putLocalRecord } from "@/lib/offlineDatabase";
 
 type Fact = { id: string; text: string; createdAt?: string | null };
 type Field = { key: string; label: string; hint: string };
@@ -24,13 +25,30 @@ const when = (iso?: string | null) => {
 
 function SavedMemory() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const { data, isLoading } = useQuery<{ facts: Fact[] }>({
     queryKey: ["/api/memory/facts"],
     queryFn: async () => (await apiRequest("GET", "/api/memory/facts")).json(),
   });
   const del = useMutation({
-    mutationFn: async (id: string) => { const r = await apiRequest("DELETE", `/api/memory/facts/${id}`); if (!r.ok) throw new Error("failed"); },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/memory/facts"] }),
+    mutationFn: async (id: string) => {
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Your saved device account is unavailable.");
+        const current = queryClient.getQueryData<{ facts: Fact[] }>(["/api/memory/facts"]) || { facts: [] };
+        const next = { ...current, facts: current.facts.filter((fact) => fact.id !== id) };
+        queryClient.setQueryData(["/api/memory/facts"], next);
+        await putLocalRecord(user.id, "memory", "facts", next);
+        await enqueueOfflineOperation({ userId: user.id, operationId: crypto.randomUUID(), entity: "memory", action: "delete-fact", recordId: id, payload: {} });
+        return { offlineQueued: true };
+      }
+      const r = await apiRequest("DELETE", "/api/memory/facts/" + id);
+      if (!r.ok) throw new Error("failed");
+      return { offlineQueued: false };
+    },
+    onSuccess: (result) => {
+      if (!result?.offlineQueued) queryClient.invalidateQueries({ queryKey: ["/api/memory/facts"] });
+      else toast({ title: "Saved on this device", description: "This memory will be deleted from your cloud account when you reconnect." });
+    },
     onError: () => toast({ title: "Could not delete", description: "Try again in a moment.", variant: "destructive" }),
   });
   const facts = data?.facts || [];
@@ -67,6 +85,7 @@ function SavedMemory() {
 
 function MemoryPreferences() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const { data, isLoading } = useQuery<ProfileRes>({
     queryKey: ["/api/memory/profile"],
     queryFn: async () => (await apiRequest("GET", "/api/memory/profile")).json(),
@@ -75,8 +94,25 @@ function MemoryPreferences() {
   const [dirty, setDirty] = useState(false);
   useEffect(() => { if (data && !dirty) setDraft(data.prefs); }, [data, dirty]);
   const save = useMutation({
-    mutationFn: async () => { const r = await apiRequest("PUT", "/api/memory/profile", { prefs: draft }); if (!r.ok) throw new Error("failed"); return r.json(); },
-    onSuccess: () => { setDirty(false); queryClient.invalidateQueries({ queryKey: ["/api/memory/profile"] }); toast({ title: "Preferences saved", description: "Chat and Live AI will follow them from your next message." }); },
+    mutationFn: async () => {
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Your saved device account is unavailable.");
+        const current = queryClient.getQueryData<ProfileRes>(["/api/memory/profile"]) || data;
+        const next = { ...current, prefs: { ...draft } };
+        queryClient.setQueryData(["/api/memory/profile"], next);
+        await putLocalRecord(user.id, "memory", "profile", next);
+        await enqueueOfflineOperation({ userId: user.id, operationId: crypto.randomUUID(), entity: "memory", action: "update-profile", recordId: "profile", payload: { prefs: draft } });
+        return { ...next, offlineQueued: true };
+      }
+      const r = await apiRequest("PUT", "/api/memory/profile", { prefs: draft });
+      if (!r.ok) throw new Error("failed");
+      return r.json();
+    },
+    onSuccess: (result: any) => {
+      setDirty(false);
+      if (!result?.offlineQueued) queryClient.invalidateQueries({ queryKey: ["/api/memory/profile"] });
+      toast({ title: result?.offlineQueued ? "Saved on this device" : "Preferences saved", description: result?.offlineQueued ? "Your preferences will sync when you reconnect." : "Chat and Live AI will follow them from your next message." });
+    },
     onError: () => toast({ title: "Could not save", description: "Check your connection and try again.", variant: "destructive" }),
   });
   if (isLoading || !data) return <div className="space-y-3">{[1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-lg" />)}</div>;

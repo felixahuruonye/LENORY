@@ -6,7 +6,7 @@
  * delete or rewrite the user's existing cache.
  */
 const DB_NAME = "lenory-local-first";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORES = ["queryRecords", "records", "outbox", "blobs", "meta"] as const;
 
 type QueryRecord = {
@@ -48,6 +48,10 @@ function openLocalDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains("outbox")) {
         const store = db.createObjectStore("outbox", { keyPath: ["userId", "operationId"] });
         store.createIndex("by-user-status", ["userId", "status"], { unique: false });
+        store.createIndex("by-user", "userId", { unique: false });
+      } else {
+        const store = request.transaction!.objectStore("outbox");
+        if (!store.indexNames.contains("by-user")) store.createIndex("by-user", "userId", { unique: false });
       }
       if (!db.objectStoreNames.contains("blobs")) {
         const store = db.createObjectStore("blobs", { keyPath: ["userId", "id"] });
@@ -145,13 +149,20 @@ export async function enqueueOfflineOperation(input: Omit<OfflineOperation, "cre
 
 export async function getPendingOfflineOperations(userId: string): Promise<OfflineOperation[]> {
   const db = await openLocalDb();
-  const tx = db.transaction("outbox", "readonly");
-  const request = tx.objectStore("outbox").index("by-user-status").getAll([userId, "pending"]);
+  const tx = db.transaction("outbox", "readwrite");
+  const store = tx.objectStore("outbox");
+  const request = store.index("by-user").getAll(userId);
   try {
-    return await new Promise<OfflineOperation[]>((resolve, reject) => {
-      request.onsuccess = () => resolve((request.result || []) as OfflineOperation[]);
+    const rows = await new Promise<OfflineOperation[]>((resolve, reject) => {
+      request.onsuccess = () => {
+        const eligible = ((request.result || []) as OfflineOperation[]).filter((operation) => operation.status === "pending" || operation.status === "syncing");
+        for (const operation of eligible) if (operation.status === "syncing") store.put({ ...operation, status: "pending" });
+        resolve(eligible.map((operation) => ({ ...operation, status: "pending" })));
+      };
       request.onerror = () => reject(request.error);
     });
+    await transactionDone(tx);
+    return rows;
   } finally { db.close(); }
 }
 
@@ -205,4 +216,31 @@ export async function getLocalStorageStatus(): Promise<{ persistent: boolean; qu
 export async function requestPersistentLocalStorage(): Promise<boolean> {
   try { return (await navigator.storage?.persist?.()) || false; }
   catch { return false; }
+}
+
+
+/** Replay only operations with idempotent server semantics. */
+export async function syncOfflineOperations(userId: string, accessToken: string): Promise<{ synced: number; remaining: number }> {
+  if (!userId || !navigator.onLine) return { synced: 0, remaining: 0 };
+  const pending = await getPendingOfflineOperations(userId);
+  let synced = 0;
+  for (const operation of pending) {
+    if (operation.entity !== 'memory') continue;
+    let url = ''; let method = ''; let body: string | undefined;
+    if (operation.action === 'delete-fact') { url = '/api/memory/facts/' + encodeURIComponent(operation.recordId); method = 'DELETE'; }
+    else if (operation.action === 'update-profile') { url = '/api/memory/profile'; method = 'PUT'; body = JSON.stringify(operation.payload); }
+    else continue;
+    try {
+      await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
+      const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId }, credentials: 'include', body });
+      if (response.ok || (method === 'DELETE' && response.status === 404)) { await completeOfflineOperation(userId, operation.operationId); synced += 1; }
+      else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+    } catch (error) {
+      await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
+      break;
+    }
+  }
+  const remaining = (await getPendingOfflineOperations(userId)).length;
+  if (synced) window.dispatchEvent(new CustomEvent('lenory:offline-sync-complete', { detail: { synced, remaining, entities: ['memory'] } }));
+  return { synced, remaining };
 }
