@@ -265,7 +265,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
         // Large original binaries are deferred until chat, notes, CBT, memory,
         // settings and project metadata are safely cached. Metadata remains local now.
         if (originalUrl && !await getOfflineBlob(userId, "kb-file-" + file.id)) {
-          deferredOriginalFiles.push({ file, originalUrl });
+          deferredOriginalFiles.push({ file: { ...file, folder_id: folder.id }, originalUrl });
         }
 
         offlineFiles[index] = enriched;
@@ -348,6 +348,7 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
 
   // Deferred original Knowledge Base binaries: never let a large PDF/video block
   // the higher-priority chat, notes text, CBT, memory, settings or project metadata.
+  downloadTotal += deferredOriginalFiles.length;
   publishProgress("Downloading original Knowledge Base files");
   for (const item of deferredOriginalFiles) {
     if (!navigator.onLine) break;
