@@ -11,7 +11,8 @@
     "db:push": "drizzle-kit push",
     "test:cost": "tsx server/actions/costControl.test.ts",
     "staging:verify": "npm run check && npm run test:cost && npm run build",
-    "render-build": "npm install --legacy-peer-deps && npm run build"
+    "render-build": "npm install --legacy-peer-deps && npm run build",
+    "test:offline": "tsx --test client/src/lib/offlineDatabase.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.0.0",
@@ -142,7 +143,8 @@
     "tailwindcss": "^3.4.17",
     "tsx": "^4.20.5",
     "typescript": "5.6.3",
-    "vite": "^5.4.20"
+    "vite": "^5.4.20",
+    "fake-indexeddb": "^6.2.4"
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8"
