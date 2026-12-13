@@ -1,7 +1,7 @@
 {
   "name": "LENORY",
   "short_name": "LENORY",
-  "description": "AI-powered education platform with voice-first learning, real-time transcription, and personalized study plans for students",
+  "description": "AI-powered education platform with voice-first learning, real-time transcription, and personalized study plans for students and educators",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -9,13 +9,9 @@
   "theme_color": "#8b5cf6",
   "orientation": "portrait-primary",
   "icons": [
-    { "src": "/favicon.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/favicon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+    { "src": "/favicon.png?v=brand-20261213", "sizes": "192x192", "type": "image/png", "purpose": "any" }
   ],
-  "categories": [
-    "education",
-    "productivity"
-  ],
+  "categories": ["education", "productivity"],
   "screenshots": [],
   "prefer_related_applications": false,
   "related_applications": [],
