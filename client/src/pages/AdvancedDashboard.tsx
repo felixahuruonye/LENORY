@@ -1,4 +1,5 @@
 import ImageHistoryDialog from "@/components/ImageHistoryDialog";
+import OfflineSyncFooter from "@/components/OfflineSyncFooter";
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useCredits } from "@/hooks/useCredits";
@@ -574,6 +575,7 @@ export default function AdvancedDashboard() {
         </DialogContent>
       </Dialog>
 
+      <OfflineSyncFooter />
     </div>
   );
 }
