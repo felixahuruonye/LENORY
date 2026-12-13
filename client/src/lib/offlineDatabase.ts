@@ -374,7 +374,34 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           }
         } else if (operation.entity === 'project' && operation.action === 'create-task') {
           const remote = await response.json().catch(() => null);
-          if (remote?.id) await putLocalRecord(userId, 'projectIdMap', operation.recordId, remote.id);
+          if (remote?.id) {
+            await putLocalRecord(userId, 'projectIdMap', operation.recordId, remote.id);
+            const localProjectId = String(payload.projectId || '');
+            const cachedTasks = await getLocalRecord<any[]>(userId, 'projectTasks', localProjectId);
+            if (Array.isArray(cachedTasks)) {
+              const next = cachedTasks.map((task) => task.id === operation.recordId ? { ...remote, isPendingSync: false } : task);
+              await putLocalRecord(userId, 'projectTasks', localProjectId, next);
+            }
+          }
+        } else if (operation.entity === 'project' && operation.action === 'update-task') {
+          const localProjectId = String(payload.projectId || '');
+          const cachedTasks = await getLocalRecord<any[]>(userId, 'projectTasks', localProjectId);
+          if (Array.isArray(cachedTasks)) {
+            const next = cachedTasks.map((task) => task.id === operation.recordId ? { ...task, status: payload.status, isPendingSync: false } : task);
+            await putLocalRecord(userId, 'projectTasks', localProjectId, next);
+          }
+        } else if (operation.entity === 'project' && operation.action === 'delete-task') {
+          const localProjectId = String(payload.projectId || '');
+          const cachedTasks = await getLocalRecord<any[]>(userId, 'projectTasks', localProjectId);
+          if (Array.isArray(cachedTasks)) {
+            await putLocalRecord(userId, 'projectTasks', localProjectId, cachedTasks.filter((task) => task.id !== operation.recordId));
+          }
+        } else if (operation.entity === 'project' && operation.action === 'delete-project') {
+          const cachedProjects = await getLocalRecord<any[]>(userId, 'projects', 'all');
+          if (Array.isArray(cachedProjects)) {
+            await putLocalRecord(userId, 'projects', 'all', cachedProjects.filter((project) => project.id !== operation.recordId));
+          }
+          await deleteLocalRecord(userId, 'projectTasks', String(payload.projectId || operation.recordId));
         } else if (operation.entity === 'cbt' && operation.action === 'grade-attempt') {
           const attempt = await getLocalRecord<any>(userId, 'cbtAttempts', operation.recordId);
           if (attempt) {
