@@ -95,6 +95,7 @@ export function useAuth() {
           });
           return;
         }
+        if (!navigator.onLine) { try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id && isMounted) setUser(cached); } catch {} }
       } catch (err: any) {
         console.warn('Auth init error:', err?.message);
         if (!navigator.onLine) { try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id) setUser(cached); } catch {} }
@@ -109,7 +110,9 @@ export function useAuth() {
       if (!isMounted) return;
 
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
-        setUser(userFromAuth(session.user));
+        const localUser = userFromAuth(session.user);
+        setUser(localUser);
+        try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(localUser)); } catch {}
         setIsLoading(false);
         void fetchServerProfile(session.user.id, session.access_token).then((serverProfile) => {
           if (isMounted && serverProfile) {
