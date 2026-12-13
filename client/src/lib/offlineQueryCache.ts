@@ -86,11 +86,19 @@ async function hasOfflineStorageRoom(requiredBytes = 0): Promise<boolean> {
   }
 }
 
-async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = 25000): Promise<Response> {
+async function fetchWithTimeout<T>(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 25000,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new DOMException("LENORY request timed out", "TimeoutError")), timeoutMs);
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    // Keep the abort timer active until the response body has been fully consumed.
+    // Fetch resolves at headers; clearing the timer there leaves slow body transfers unbounded.
+    return await consume(response);
   } finally {
     clearTimeout(timer);
   }
@@ -98,16 +106,17 @@ async function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}
 
 async function fetchOfflineJson(path: string, token: string): Promise<any | null> {
   try {
-    const response = await fetchWithTimeout(path, {
+    return await fetchWithTimeout(path, {
       headers: token ? { Authorization: "Bearer " + token } : {},
       credentials: "include",
       cache: "no-store",
-    }, 25000);
-    if (!response.ok) {
-      console.warn("[LENORY offline] Cloud download failed:", path, "HTTP", response.status);
-      return null;
-    }
-    return await response.json();
+    }, 25000, async (response) => {
+      if (!response.ok) {
+        console.warn("[LENORY offline] Cloud download failed:", path, "HTTP", response.status);
+        return null;
+      }
+      return await response.json();
+    });
   } catch (error) {
     console.warn("[LENORY offline] Cloud download request failed or timed out:", path, error);
     return null;
@@ -245,9 +254,11 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
 
         if (!file.extracted_text && file.full_text_url && textLike && !await getOfflineBlob(userId, "kb-text-" + file.id)) {
           try {
-            const response = await fetchWithTimeout(file.full_text_url, { cache: "no-store" }, 25000);
-            if (response.ok) {
-              const textContent = await response.text();
+            const textContent = await fetchWithTimeout(file.full_text_url, { cache: "no-store" }, 25000, async (response) => {
+              if (!response.ok) return null;
+              return await response.text();
+            });
+            if (textContent !== null) {
               if (textContent.length <= 5 * 1024 * 1024) {
                 await putOfflineBlob(userId, "kb-text-" + file.id,
                   new Blob([textContent], { type: "text/plain;charset=utf-8" }),
@@ -354,17 +365,19 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     if (!navigator.onLine) break;
     const file = item.file;
     try {
-      const response = await fetchWithTimeout(item.originalUrl, {
+      const downloaded = await fetchWithTimeout(item.originalUrl, {
         headers: token ? { Authorization: "Bearer " + token } : {},
         cache: "no-store",
-      }, 60000);
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
-      const maxOriginalBytes = 80 * 1024 * 1024;
-      if (announcedSize > maxOriginalBytes || !await hasOfflineStorageRoom(announcedSize)) {
-        throw new Error("File exceeds the offline storage limit or available device space");
-      }
-      const blob = await response.blob();
+      }, 60000, async (response) => {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const announcedSize = Number(response.headers.get("content-length") || file.file_size || 0);
+        const maxOriginalBytes = 80 * 1024 * 1024;
+        if (announcedSize > maxOriginalBytes || !await hasOfflineStorageRoom(announcedSize)) {
+          throw new Error("File exceeds the offline storage limit or available device space");
+        }
+        return { announcedSize, blob: await response.blob() };
+      });
+      const blob = downloaded.blob;
       if (blob.size > maxOriginalBytes || !await hasOfflineStorageRoom(blob.size)) {
         throw new Error("File exceeds the offline storage limit or available device space");
       }
@@ -402,9 +415,10 @@ async function preloadOfflineData(queryClient: QueryClient, userId: string) {
     if (!image?.id || !image?.imageUrl) { downloadFailures += 1; continue; }
     try {
       if (!await getOfflineBlob(userId, "generated-image-" + image.id)) {
-        const response = await fetchWithTimeout(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" }, 45000);
-        if (!response.ok) throw new Error("Image download returned HTTP " + response.status);
-        const blob = await response.blob();
+        const blob = await fetchWithTimeout(image.imageUrl, { mode: "cors", credentials: "omit", cache: "no-store" }, 45000, async (response) => {
+          if (!response.ok) throw new Error("Image download returned HTTP " + response.status);
+          return await response.blob();
+        });
         if (!blob.type.startsWith("image/") || blob.size > 20 * 1024 * 1024) {
           throw new Error("Image type or size is not supported for offline storage");
         }
