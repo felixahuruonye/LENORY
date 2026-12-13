@@ -158,11 +158,9 @@ export async function deleteOfflineBlob(userId: string, id: string): Promise<voi
 export async function getLocalStorageStatus(): Promise<{ persistent: boolean; quota?: number; usage?: number }> {
   if (typeof navigator === "undefined" || !navigator.storage) return { persistent: false };
   try {
-    const [persistent, estimate] = await Promise.all([
-      navigator.storage.persisted ? navigator.storage.persisted() : Promise.resolve(false),
-      navigator.storage.estimate ? navigator.storage.estimate() : Promise.resolve({}),
-    ]);
-    return { persistent, quota: estimate.quota, usage: estimate.usage };
+    const persistent = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    const estimate = navigator.storage.estimate ? await navigator.storage.estimate() : undefined;
+    return { persistent, quota: estimate?.quota, usage: estimate?.usage };
   } catch {
     return { persistent: false };
   }
