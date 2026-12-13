@@ -62,6 +62,7 @@ export default function CBTModeEnhanced() {
             draft = JSON.parse(raw);
             if (draft?.questionsBySubject && Object.keys(draft.questionsBySubject).length) {
               await putLocalRecord(user.id, 'cbt', draftRecordId, draft);
+              localStorage.removeItem(draftKey);
             }
           }
         }
@@ -95,10 +96,9 @@ export default function CBTModeEnhanced() {
       answers, currentQuestionIndex, currentSubjectIndex, timeRemaining,
     };
     void putLocalRecord(user!.id, 'cbt', draftRecordId, draft).catch((error) => {
-      console.warn('Could not save CBT draft to IndexedDB:', error);
-      try { localStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
+      console.warn('Could not save CBT draft to the durable local database:', error);
+      toast({ title: 'Could not save exam progress', description: 'Device storage is unavailable. Keep LENORY open until your progress is saved.', variant: 'destructive' });
     });
-    try { localStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
   }, [draftReady, draftKey, selectedExamType, selectedSubjects, questionsBySubject, answers, currentQuestionIndex, currentSubjectIndex, timeRemaining]);
 
   // Fetch exam history
