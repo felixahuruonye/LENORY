@@ -197,9 +197,16 @@ export default function ProjectWorkspace() {
   };
 
   const handleDeleteProject = async (projectId: string) => {
-    if (!isOnline) return;
     try {
-      await apiRequest("DELETE", `/api/projects/${projectId}`, {});
+      if (!isOnline) {
+        await enqueueOfflineOperation({
+          userId: user!.id, operationId: "project-delete-" + projectId,
+          entity: "project", action: "delete-project", recordId: projectId,
+          payload: { projectId },
+        });
+      } else {
+        await apiRequest("DELETE", `/api/projects/${projectId}`, {});
+      }
       const newProjects = projects.filter(p => p.id !== projectId);
       setProjects(newProjects);
       await putLocalRecord(user!.id, "projects", "all", newProjects);
@@ -212,7 +219,7 @@ export default function ProjectWorkspace() {
           setTasks([]);
         }
       }
-      toast({ title: "Success", description: "Project deleted", variant: "default" });
+      toast({ title: isOnline ? "Success" : "Project deleted on this device", description: isOnline ? "Project deleted" : "Deletion will sync when you reconnect.", variant: "default" });
     } catch (error) {
       console.error("Delete project error:", error);
       toast({ title: "Error", description: "Failed to delete project", variant: "destructive" });
@@ -263,15 +270,24 @@ export default function ProjectWorkspace() {
   const selectedProjectIdForCache = selectedProject?.id;
 
   const handleToggleTask = async (taskId: string, currentStatus: string) => {
-    if (!isOnline) return;
     const newStatus = currentStatus === "completed" ? "pending" : "completed";
     try {
-      const response = await apiRequest("PATCH", `/api/tasks/${taskId}`, { status: newStatus });
-      const updated = await response.json();
+      let updated: any = { ...tasks.find((task) => task.id === taskId), status: newStatus };
+      if (!isOnline || taskId.startsWith("local-")) {
+        updated.isPendingSync = true;
+        await enqueueOfflineOperation({
+          userId: user!.id, operationId: "project-task-update-" + taskId + "-" + newStatus,
+          entity: "project", action: "update-task", recordId: taskId,
+          payload: { taskId, projectId: selectedProject?.id, status: newStatus },
+        });
+      } else {
+        const response = await apiRequest("PATCH", `/api/tasks/${taskId}`, { status: newStatus });
+        updated = await response.json();
+      }
       const updatedTasks = tasks.map(t => t.id === taskId ? updated : t);
       setTasks(updatedTasks);
       if (selectedProjectIdForCache) await putLocalRecord(user!.id, "projectTasks", selectedProjectIdForCache, updatedTasks);
-      toast({ title: "Success", description: `Task marked as ${newStatus}`, variant: "default" });
+      toast({ title: isOnline ? "Success" : "Saved on this device", description: isOnline ? `Task marked as ${newStatus}` : "Task status will sync when you reconnect.", variant: "default" });
     } catch (error) {
       console.error("Update task error:", error);
       toast({ title: "Error", description: "Failed to update task", variant: "destructive" });
@@ -279,13 +295,20 @@ export default function ProjectWorkspace() {
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    if (!isOnline) return;
     try {
-      await apiRequest("DELETE", `/api/tasks/${taskId}`, {});
+      if (!isOnline || taskId.startsWith("local-")) {
+        await enqueueOfflineOperation({
+          userId: user!.id, operationId: "project-task-delete-" + taskId,
+          entity: "project", action: "delete-task", recordId: taskId,
+          payload: { taskId, projectId: selectedProject?.id },
+        });
+      } else {
+        await apiRequest("DELETE", `/api/tasks/${taskId}`, {});
+      }
       const updatedTasks = tasks.filter(t => t.id !== taskId);
       setTasks(updatedTasks);
       if (selectedProject?.id) await putLocalRecord(user!.id, "projectTasks", selectedProject.id, updatedTasks);
-      toast({ title: "Success", description: "Task deleted", variant: "default" });
+      toast({ title: isOnline ? "Success" : "Saved on this device", description: isOnline ? "Task deleted" : "Task deletion will sync when you reconnect.", variant: "default" });
     } catch (error) {
       console.error("Delete task error:", error);
       toast({ title: "Error", description: "Failed to delete task", variant: "destructive" });
