@@ -36,7 +36,7 @@ export default function OfflineStatusBanner() {
       try {
         // A real network request with a service-worker bypass header prevents
         // cached assets from being mistaken for a live cloud connection.
-        const response = await fetch(`/favicon.svg?lenory-network-check=${Date.now()}`, {
+        const response = await fetch(`/favicon.png?lenory-network-check=${Date.now()}`, {
           method: "GET",
           cache: "no-store",
           headers: { "x-lenory-connectivity-check": "1" },

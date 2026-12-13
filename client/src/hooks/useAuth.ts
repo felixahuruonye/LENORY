@@ -70,12 +70,19 @@ export function useAuth() {
     let isMounted = true;
 
     const initAuth = async () => {
+      // Paint the saved same-device identity immediately; do not wait for an
+      // expired access token's network refresh before showing the dashboard.
+      if (!navigator.onLine) {
+        try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id && isMounted) { setUser(cached); setIsLoading(false); } } catch {}
+      }
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (!isMounted) return;
         if (session?.user) {
           // Paint instantly from auth metadata so the UI isn't blank...
-          setUser(userFromAuth(session.user));
+          const localUser = userFromAuth(session.user);
+          setUser(localUser);
+          try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(localUser)); } catch {}
           // ...but the tier/plan shown is not trustworthy until this resolves.
           // This was the root cause of "payment fixed in the database but the
           // app still shows free everywhere": the old code treated the
@@ -93,8 +100,10 @@ export function useAuth() {
           });
           return;
         }
+        if (!navigator.onLine) { try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id && isMounted) setUser(cached); } catch {} }
       } catch (err: any) {
         console.warn('Auth init error:', err?.message);
+        if (!navigator.onLine) { try { const cached = JSON.parse(localStorage.getItem('lenory:offline-auth-profile') || 'null'); if (cached?.id) setUser(cached); } catch {} }
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -106,7 +115,9 @@ export function useAuth() {
       if (!isMounted) return;
 
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
-        setUser(userFromAuth(session.user));
+        const localUser = userFromAuth(session.user);
+        setUser(localUser);
+        try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(localUser)); } catch {}
         setIsLoading(false);
         void fetchServerProfile(session.user.id, session.access_token).then((serverProfile) => {
           if (isMounted && serverProfile) {
@@ -135,6 +146,7 @@ export function useAuth() {
     const { error } = await supabaseSignOut();
     if (!error) {
       setUser(null);
+      localStorage.removeItem('lenory:offline-auth-profile');
       localStorage.removeItem('lernory_device_token');
       localStorage.removeItem('lernory_user_id');
       queryClient.clear();

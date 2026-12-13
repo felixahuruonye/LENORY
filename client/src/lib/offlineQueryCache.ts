@@ -4,7 +4,7 @@ import { supabase } from "@/lib/supabase";
 const DB_NAME = "lenory-offline-cache";
 const STORE_NAME = "query-cache";
 const CACHE_VERSION = 1;
-const MAX_AGE = 30 * 24 * 60 * 60 * 1000;
+const MAX_AGE = Number.POSITIVE_INFINITY; // Saved device data does not expire automatically.
 
 type StoredCache = { userId: string; updatedAt: number; version: number; state: unknown };
 
