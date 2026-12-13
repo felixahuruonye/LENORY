@@ -3,6 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { getLocalRecord, putLocalRecord } from "@/lib/offlineDatabase";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -103,9 +104,10 @@ export default function ProjectWorkspace() {
       const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
       setTasks(merged);
       try { localStorage.setItem(cacheKey, JSON.stringify(merged)); } catch {}
+      void putLocalRecord(user.id, "projectTasks", projectId, merged).catch((error) => console.warn("Project task snapshot save failed:", error));
     } catch (error) {
       console.error("Load tasks error:", error);
-      try { const cached = JSON.parse(localStorage.getItem(cacheKey) || "[]"); setTasks(Array.isArray(cached) ? cached : []); } catch { setTasks([]); }
+      try { const cached = (await getLocalRecord<any[]>(user.id, "projectTasks", projectId)) || JSON.parse(localStorage.getItem(cacheKey) || "[]"); setTasks(Array.isArray(cached) ? cached : []); } catch { setTasks([]); }
     }
   };
 
