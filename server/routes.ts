@@ -1982,6 +1982,57 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
+  // ─── DEVICE SETTINGS SYNC ──────────────────────────────────────────────────
+  const sanitizeDevicePreferences = (input: any) => {
+    const source = input && typeof input === "object" ? input : {};
+    const notifications = source.notifications && typeof source.notifications === "object" ? source.notifications : {};
+    return {
+      ...(typeof source.showBrowserBtn === "boolean" ? { showBrowserBtn: source.showBrowserBtn } : {}),
+      ...(typeof source.dataCollection === "boolean" ? { dataCollection: source.dataCollection } : {}),
+      ...(typeof source.sharedLearning === "boolean" ? { sharedLearning: source.sharedLearning } : {}),
+      ...(Object.keys(notifications).length ? {
+        notifications: {
+          messages: typeof notifications.messages === "boolean" ? notifications.messages : true,
+          suggestions: typeof notifications.suggestions === "boolean" ? notifications.suggestions : true,
+          updates: typeof notifications.updates === "boolean" ? notifications.updates : false,
+        },
+      } : {}),
+    };
+  };
+
+  app.get('/api/user/preferences', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      if (!supabaseDb) return res.status(503).json({ message: 'Cloud settings storage is unavailable' });
+      const { data, error } = await supabaseDb.from('profiles').select('preferences').eq('id', req.userId).maybeSingle();
+      if (error) throw error;
+      res.json({ preferences: sanitizeDevicePreferences(data?.preferences || {}) });
+    } catch (error: any) {
+      console.error('[settings] load preferences failed:', error?.message || error);
+      res.status(500).json({ message: 'Could not load settings' });
+    }
+  });
+
+  app.patch('/api/user/preferences', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      if (!supabaseDb) return res.status(503).json({ message: 'Cloud settings storage is unavailable' });
+      const { data, error } = await supabaseDb.from('profiles').select('preferences').eq('id', req.userId).maybeSingle();
+      if (error) throw error;
+      const preferences = {
+        ...(data?.preferences && typeof data.preferences === 'object' ? data.preferences : {}),
+        ...sanitizeDevicePreferences(req.body?.preferences),
+      };
+      const now = new Date().toISOString();
+      const saved = data
+        ? await supabaseDb.from('profiles').update({ preferences, updated_at: now }).eq('id', req.userId)
+        : await supabaseDb.from('profiles').insert({ id: req.userId, preferences, created_at: now, updated_at: now });
+      if (saved.error) throw saved.error;
+      res.json({ success: true, preferences: sanitizeDevicePreferences(preferences) });
+    } catch (error: any) {
+      console.error('[settings] save preferences failed:', error?.message || error);
+      res.status(500).json({ message: 'Could not save settings' });
+    }
+  });
+
   // ─── MEMORY PREFERENCES ──────────────────────────────────────────────────
 
   app.get('/api/memory/learned-preferences', supabaseAuth, async (req: any, res: Response) => {
