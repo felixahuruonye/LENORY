@@ -4,16 +4,16 @@ import "./index.css";
 import { queryClient } from "./lib/queryClient";
 import { initializeOfflineQueryCache } from "./lib/offlineQueryCache";
 
-async function startApp() {
-  // Restore the signed-in user's durable IndexedDB records before mounting
-  // route queries. Cloud warm-up is started in the background by the cache
-  // initializer, so waiting here only covers local restoration/auth bootstrap.
-  try {
-    await initializeOfflineQueryCache(queryClient);
-  } catch (error) {
-    console.warn("LENORY started without a complete offline cache restore:", error);
-  }
-  createRoot(document.getElementById("root")!).render(<App />);
-}
+// The app shell must mount before any asynchronous auth or IndexedDB work.
+// Otherwise a cold offline launch can remain a completely white page while
+// Supabase restores its session or IndexedDB opens. The auth hook paints the
+// same-device cached profile, and the cache initializer hydrates saved data
+// in the background as soon as it is available.
+const rootElement = document.getElementById("root");
+if (!rootElement) throw new Error("LENORY root element is missing");
 
-void startApp();
+createRoot(rootElement).render(<App />);
+
+void initializeOfflineQueryCache(queryClient).catch((error) => {
+  console.warn("LENORY offline cache initialization failed; app remains available:", error);
+});
