@@ -50,6 +50,7 @@ import Languages from "@/pages/Languages";
 import Login from "@/pages/Login";
 import Signup from "@/pages/Signup";
 import VoiceGallery from "@/pages/VoiceGallery";
+import OfflineLibrary from "@/pages/OfflineLibrary";
 
 // ─── NEW IMPORTS FOR LEARN TO CODE ──────────────────────────────
 import LearnDashboard from "./pages/LearnDashboard";
@@ -149,6 +150,7 @@ function Router() {
       <Route path="/notifications" component={Notifications} />
       <Route path="/live-ai" component={LiveAI} />
       <Route path="/voice-gallery" component={VoiceGallery} />
+      <Route path="/offline-library" component={OfflineLibrary} />
 
       {/* ─── NEW LEARN TO CODE ROUTES ────────────────────────────── */}
       <Route path="/learn" component={LearnDashboard} />
