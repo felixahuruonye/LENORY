@@ -26,6 +26,9 @@ self.addEventListener('install', (event) => {
     }
     const failed = results.filter((result) => result.status === 'rejected').length;
     console.log('[LENORY SW] Installed', results.length - failed, 'assets; optional failures:', failed);
+    // Activate the freshly deployed worker immediately. Its versioned cache
+    // is already populated above, so the next page refresh loads the new app.
+    self.skipWaiting();
   })());
 });
 
