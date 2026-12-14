@@ -1387,6 +1387,7 @@ export default function LiveSession() {
       return;
     }
     setIsSaving(true);
+    let offlineRecovery: { content: string; size: number; pages: TopicPage[]; newPage: TopicPage; pageId: string; photoBlobIds: string[]; recordingBlobId?: string } | null = null;
     try {
       // Preserve media locally first when offline. Online uploads keep using the
       // existing Supabase Storage endpoint; local blobs remain available on this device.
@@ -1504,6 +1505,7 @@ export default function LiveSession() {
       const doc: TopicPayload = { version: 2, pages };
       const content = JSON.stringify(doc);
       const size = new Blob([content]).size;
+      offlineRecovery = { content, size, pages, newPage, pageId, photoBlobIds, recordingBlobId };
       if (size > TOPIC_STORAGE_LIMIT) {
         throw new Error(
           `This topic would exceed 50 MB (${formatBytes(size)}). Delete older pages or upgrade your plan.`
@@ -1596,15 +1598,43 @@ export default function LiveSession() {
       setView("topic");
       setTopicTab("note");
     } catch (err: any) {
+      // A phone can report online while the Render/API request still fails.
+      // The media blobs and page payload have already been committed locally;
+      // convert the failed cloud save into a durable outbox operation.
+      if (user?.id && offlineRecovery) {
+        try {
+          const recovery = offlineRecovery;
+          const offlineDraftId = `${user.id}:${selectedNotebook.id}:${selectedTopic.id}:${recovery.pages.length - 1}`;
+          await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: recovery.pages.length - 1, content: recovery.content, savedAt: Date.now() });
+          for (const blobId of [...recovery.photoBlobIds, ...(recovery.recordingBlobId ? [`live-recording-${recovery.recordingBlobId}`] : [])]) {
+            const media = await getOfflineBlob(user.id, blobId);
+            if (!media) continue;
+            const role = blobId.startsWith("live-recording-") ? "lecture_recording" : "board_photo";
+            await enqueueOfflineOperation({
+              userId: user.id, operationId: "live-media-" + blobId, entity: "live-session",
+              action: "upload-media", recordId: blobId,
+              payload: { folderId: selectedNotebook.id, topicId: selectedTopic.id, blobId, name: String(media.metadata.name || (role === "lecture_recording" ? "lecture-recording.webm" : "board-photo.jpg")), mimeType: media.blob.type || "application/octet-stream", role },
+            });
+          }
+          await enqueueOfflineOperation({
+            userId: user.id, operationId: "live-topic-retry-" + selectedTopic.id + "-" + recovery.pageId,
+            entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id,
+            payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content: recovery.content, offlineDraftId },
+          });
+          const updatedTopic = { ...selectedTopic, extracted_text: recovery.content, extractedText: recovery.content, size_bytes: recovery.size };
+          setSelectedTopic(updatedTopic); setTopicPages(recovery.pages); setSelectedPageIndex(recovery.pages.length - 1);
+          applyTopicPage(recovery.newPage);
+          queryClient.setQueryData(["/api/kb/folders", selectedNotebook.id, "files"], (current: any) => Array.isArray(current) ? current.map((item: any) => item.id === selectedTopic.id ? updatedTopic : item) : current);
+          toast({ title: "Saved on this device", description: "Cloud could not be reached. Your lecture, board images and notes are saved locally and queued to sync." });
+          setView("topic"); setTopicTab("note");
+          return;
+        } catch (localError: any) {
+          toast({ title: "Local save needs attention", description: localError?.message || "Could not commit the lecture to device storage.", variant: "destructive" });
+          return;
+        }
+      }
       const msg = err?.message || "Could not save";
-      toast({
-        title: "Save failed",
-        description:
-          msg === "Failed to fetch"
-            ? "Network error while saving. Check your connection and try again."
-            : msg,
-        variant: "destructive",
-      });
+      toast({ title: "Save failed", description: msg === "Failed to fetch" ? "Cloud is unreachable and a local recovery copy could not be confirmed." : msg, variant: "destructive" });
     } finally {
       setIsSaving(false);
     }
