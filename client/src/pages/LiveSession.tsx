@@ -1807,6 +1807,54 @@ export default function LiveSession() {
     }
   };
 
+  const saveTranscriptEdits = async () => {
+    if (!selectedNotebook || !selectedTopic) {
+      setTranscript(editDraft);
+      setIsEditingTranscript(false);
+      toast({ title: "Transcript updated", description: "Save the page to keep it with this topic." });
+      return;
+    }
+    const text = editDraft.slice(0, 180_000);
+    try {
+      const existingDoc = parseTopicPayload(selectedTopic.extracted_text || selectedTopic.extractedText);
+      let pages = getTopicPages(existingDoc);
+      if (topicPages.length >= pages.length) pages = [...topicPages];
+      const idx = selectedPageIndex;
+      if (idx < 0 || idx >= pages.length) {
+        setTranscript(text);
+        setIsEditingTranscript(false);
+        toast({ title: "Transcript updated", description: "Save the page to store this edit." });
+        return;
+      }
+      pages = pages.map((pg, i) => i === idx ? { ...pg, transcript: text, segments: [] } : pg);
+      const content = JSON.stringify({ version: 2, pages } satisfies TopicPayload);
+      const offlineDraftId = `${user?.id || "local"}:${selectedNotebook.id}:${selectedTopic.id}:${idx}`;
+      if (user?.id) await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
+      setTranscript(text);
+      setSegments([]);
+      setTopicPages(pages);
+      setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content });
+      setIsEditingTranscript(false);
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Sign in to save transcript edits offline.");
+        await enqueueOfflineOperation({ userId: user.id, operationId: `live-transcript-edit-${selectedTopic.id}-${idx}-${Date.now()}`, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Transcript saved on this device", description: "It will sync when the connection returns." });
+        return;
+      }
+      try {
+        const response = await authFetch(`/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: selectedTopic.name, content }) });
+        if (!response.ok) throw new Error("Cloud save failed");
+        toast({ title: "Transcript saved" });
+      } catch {
+        if (!user?.id) throw new Error("Cloud save failed and no local account is available.");
+        await enqueueOfflineOperation({ userId: user.id, operationId: `live-transcript-edit-${selectedTopic.id}-${idx}-${Date.now()}`, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Transcript saved on this device", description: "Cloud is unreachable. Your edit is queued." });
+      }
+    } catch (error:any) {
+      toast({ title: "Could not save transcript", description: error?.message || "Local storage is unavailable.", variant: "destructive" });
+    }
+  };
+
   const saveNoteEdits = async () => {
     if (!selectedNotebook || !selectedTopic) return;
     const text = noteDraft;
@@ -2553,7 +2601,7 @@ export default function LiveSession() {
               <div className="space-y-2">
                 <textarea value={editDraft} onChange={(e) => setEditDraft(e.target.value)} className="w-full min-h-[240px] p-3 text-sm rounded-xl border bg-card focus:outline-none focus:ring-1 focus:ring-primary" />
                 <div className="flex gap-2">
-                  <Button size="sm" onClick={() => { setTranscript(editDraft); setIsEditingTranscript(false); toast({ title: "Transcript updated" }); }}>Save edits</Button>
+                  <Button size="sm" onClick={() => { void saveTranscriptEdits(); }}>Save edits</Button>
                   <Button size="sm" variant="ghost" onClick={() => setIsEditingTranscript(false)}>Cancel</Button>
                 </div>
               </div>
