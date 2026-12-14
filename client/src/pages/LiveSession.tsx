@@ -245,6 +245,13 @@ export default function LiveSession() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
 
+  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
+  useEffect(() => {
+    const update = () => setIsOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
@@ -2609,8 +2616,8 @@ export default function LiveSession() {
               )}
               {!isRecording && audioUrl && (
                 <>
-                  <Button size="lg" className="gap-2 px-8" onClick={transcribeAudio} disabled={isTranscribing}>
-                    {isTranscribing ? <Loader2 className="w-5 h-5 animate-spin" /> : <BookOpen className="w-5 h-5" />}Generate My Notes
+                  <Button size="lg" className="gap-2 px-8" onClick={transcribeAudio} disabled={isTranscribing || !isOnline} title={!isOnline ? "Connect to the internet to generate your note" : "Generate transcript and smart note"}>
+                    {isTranscribing ? <Loader2 className="w-5 h-5 animate-spin" /> : <BookOpen className="w-5 h-5" />}{isOnline ? "Generate My Note" : "Generate My Note (online only)"}
                   </Button>
                   <Button variant="outline" size="lg" onClick={() => setShowStartRecCard(true)}>Record Again</Button>
                 </>
@@ -2658,7 +2665,7 @@ export default function LiveSession() {
             {!transcript && !isTranscribing && audioUrl && (
               <div className="text-center space-y-3 py-8">
                 <p className="text-sm text-muted-foreground">Audio ready. Generate a transcript.</p>
-                <Button onClick={transcribeAudio} className="gap-2"><BookOpen className="w-4 h-4" />Generate My Notes</Button>
+                <Button onClick={transcribeAudio} className="gap-2 w-full sm:w-auto" disabled={!isOnline || isTranscribing}><BookOpen className="w-4 h-4" />{isOnline ? "Generate My Note" : "Generate My Note (online only)"}</Button>
               </div>
             )}
             {isEditingTranscript ? (
