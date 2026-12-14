@@ -1,7 +1,7 @@
 // client/src/pages/KnowledgeBaseHome.tsx
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, Link } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { enqueueOfflineOperation, putLocalRecord, putOfflineBlob, getOfflineBlob, getLocalRecord } from "@/lib/offlineDatabase";
 import { supabase } from "@/lib/supabase";
@@ -761,6 +761,7 @@ export default function KnowledgeBaseHome() {
     <div className="min-h-screen bg-background">
       {/* Header */}
       <header className="sticky top-0 z-20 border-b border-border/50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        <div className="max-w-7xl mx-auto px-4 pt-2 flex justify-end"><Button variant="outline" size="sm" asChild><Link href="/offline-library"><FolderOpen className="w-4 h-4 mr-2"/> Offline files</Link></Button></div>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-3">
