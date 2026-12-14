@@ -49,7 +49,12 @@ export default function OfflineLibrary() {
   useEffect(() => {
     const next: Record<string, string> = {};
     for (const item of blobs) {
-      if (mediaType(item) === "image") next[item.id] = URL.createObjectURL(item.blob);
+      if (mediaType(item) !== "image") continue;
+      // Some camera/browser paths persist a Blob with an empty MIME type.
+      // Give the browser an explicit image type so offline decoding works.
+      const mime = item.blob.type || String(item.metadata.mimeType || "image/jpeg");
+      const previewBlob = item.blob.type ? item.blob : new Blob([item.blob], { type: mime });
+      next[item.id] = URL.createObjectURL(previewBlob);
     }
     setImageUrls(next);
     return () => Object.values(next).forEach(url => URL.revokeObjectURL(url));
@@ -84,13 +89,16 @@ export default function OfflineLibrary() {
       existing.pause();
       URL.revokeObjectURL(existing.src);
     }
-    const audio = new Audio(URL.createObjectURL(item.blob));
+    const audioMime = item.blob.type || String(item.metadata.mimeType || "audio/webm");
+    const playableBlob = item.blob.type ? item.blob : new Blob([item.blob], { type: audioMime });
+    const audioUrl = URL.createObjectURL(playableBlob);
+    const audio = new Audio(audioUrl);
     audioRef.current = audio;
     setCurrentAudioId(item.id);
     setIsAudioPlaying(false);
     audio.onplay = () => setIsAudioPlaying(true);
     audio.onpause = () => setIsAudioPlaying(false);
-    audio.onended = () => setIsAudioPlaying(false);
+    audio.onended = () => { setIsAudioPlaying(false); setCurrentAudioId(null); };
     audio.onerror = () => {
       setIsAudioPlaying(false);
       console.error("Could not play this saved offline recording.");
@@ -189,7 +197,7 @@ export default function OfflineLibrary() {
                       <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center shrink-0">{type==="audio"?<Music className="w-4 h-4"/>:<ImageIcon className="w-4 h-4"/>}</div>
                       <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{name}</p><p className="text-[11px] text-muted-foreground truncate">{item.blob.type || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p></div>
                       {type==="audio" && <div className="flex shrink-0 items-center gap-1">
-                        {currentAudioId === item.id && <span className="hidden sm:inline text-[11px] font-medium text-primary">{isAudioPlaying ? "Playing" : "Paused"}</span>}
+                        {currentAudioId === item.id && <span className="text-[10px] sm:text-[11px] font-semibold text-primary whitespace-nowrap">{isAudioPlaying ? "Playing" : "Paused"}</span>}
                         <Button size="icon" variant={currentAudioId === item.id && isAudioPlaying ? "secondary" : "ghost"} className="shrink-0" onClick={()=>void toggleAudio(item)} title={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"} aria-label={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"}>
                           {currentAudioId === item.id && isAudioPlaying ? <Pause className="w-4 h-4"/> : <Play className="w-4 h-4"/>}
                         </Button>
@@ -226,6 +234,28 @@ export default function OfflineLibrary() {
           </CardContent></Card>
         </section>
       </main>
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95 p-2 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewImage.name}
+          onClick={() => setPreviewImage(null)}
+        >
+          <div className="absolute top-3 right-3 z-[101] flex items-center gap-2">
+            <span className="max-w-[65vw] truncate rounded-md bg-black/60 px-3 py-2 text-xs text-white">{previewImage.name}</span>
+            <Button type="button" variant="secondary" size="icon" onClick={() => setPreviewImage(null)} aria-label="Close image preview">
+              <X className="w-5 h-5" />
+            </Button>
+          </div>
+          <img
+            src={previewImage.url}
+            alt={previewImage.name}
+            className="max-h-[88dvh] max-w-full object-contain"
+            onClick={(event) => event.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 }
