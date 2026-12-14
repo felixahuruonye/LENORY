@@ -412,19 +412,40 @@ export default function LiveSession() {
       const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 });
       mediaRecorderRef.current = recorder;
 
-      recorder.ondataavailable = async (e) => {
-        if (e.data && e.data.size > 0) {
-          chunksRef.current.push(e.data);
-          try {
-            await idbPut({ id: sessionIdRef.current, blobs: [...chunksRef.current],
-              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now(), role: "lecture_recording", name: "Lecture recording" } });
-          } catch {}
+      const recordingSessionId = sessionIdRef.current;
+      const chunkWrites: Promise<void>[] = [];
+      recorder.ondataavailable = (e) => {
+        if (!e.data || e.data.size === 0) return;
+        chunksRef.current.push(e.data);
+        if (user?.id) {
+          const chunkIndex = chunksRef.current.length - 1;
+          const chunkId = `live-recording-${recordingSessionId}-chunk-${chunkIndex}`;
+          const write = putOfflineBlob(user.id, chunkId, e.data, {
+            userId: user.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id,
+            sessionId: recordingSessionId, chunkIndex, role: "lecture_recording_chunk",
+            name: "Lecture recording (saving)", startedAt: Date.now(), source: "write-my-note",
+          });
+          chunkWrites.push(write);
         }
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const finalBlob = new Blob(chunksRef.current, { type: mimeType });
-        setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
-        stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        try {
+          await Promise.all(chunkWrites);
+          if (user?.id && finalBlob.size) {
+            await putOfflineBlob(user.id, "live-recording-" + recordingSessionId, finalBlob, {
+              userId: user.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id,
+              sessionId: recordingSessionId, role: "lecture_recording", name: `Lecture recording ${new Date().toLocaleString()}`,
+              mimeType, source: "write-my-note", completed: true, durationSec: recordingDuration,
+            });
+          }
+          setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
+          toast({ title: "Recording saved on this device", description: "You can start another recording. This lecture remains in your Offline Lecture Gallery." });
+        } catch (error: any) {
+          toast({ title: "Recording save needs attention", description: error?.message || "Could not finish saving this recording locally.", variant: "destructive" });
+        } finally {
+          stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        }
       };
       recorder.start(2000);
       setIsRecording(true); setIsPaused(false); setShowStartRecCard(false);
