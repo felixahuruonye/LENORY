@@ -288,6 +288,8 @@ export default function LiveSession() {
   const sessionIdRef = useRef(`rec_${Date.now()}`);
   // Blob IDs captured during the current recording; persisted immediately, not only on Save.
   const photoBlobIdsRef = useRef<string[]>([]);
+  // Serialize IndexedDB writes so slow earlier chunks cannot overwrite newer audio.
+  const audioPersistQueueRef = useRef<Promise<void>>(Promise.resolve());
   const offlineGalleryOpenKeyRef = useRef<string | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
 
@@ -411,25 +413,47 @@ export default function LiveSession() {
       setAudioBlobs([]); setAudioUrl(null); setTranscript(""); setSegments([]); setFormattedNotes("");
       setPhotos([]); photoBlobIdsRef.current = [];
       setRecordingDuration(0); sessionIdRef.current = `rec_${Date.now()}`;
+      const recordingId = sessionIdRef.current;
+      const recordingStartedAt = Date.now();
+      const recordingMetadata = {
+        userId: user?.id || "", notebookId: selectedNotebook?.id || "", topicId: selectedTopic?.id || "",
+        pageId: recordingId, sessionId: recordingId, draftSessionId: recordingId,
+        startedAt: recordingStartedAt, role: "lecture_recording", source: "live-session-recorder",
+        name: "Lecture recording",
+      };
+      audioPersistQueueRef.current = Promise.resolve();
 
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/ogg";
       const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 });
       mediaRecorderRef.current = recorder;
 
-      recorder.ondataavailable = async (e) => {
-        if (e.data && e.data.size > 0) {
-          chunksRef.current.push(e.data);
-          try {
-            await idbPut({ id: sessionIdRef.current, blobs: [...chunksRef.current],
-              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now(), role: "lecture_recording", name: "Lecture recording" } });
-          } catch {}
-        }
+      recorder.ondataavailable = (e) => {
+        if (!e.data || e.data.size === 0) return;
+        chunksRef.current.push(e.data);
+        const snapshot = [...chunksRef.current];
+        audioPersistQueueRef.current = audioPersistQueueRef.current
+          .catch(() => undefined)
+          .then(() => idbPut({ id: recordingId, blobs: snapshot, meta: recordingMetadata }));
+        void audioPersistQueueRef.current.catch((error) => console.error("Could not save recording chunk locally:", error));
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const finalBlob = new Blob(chunksRef.current, { type: mimeType });
-        setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
-        stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        try {
+          await audioPersistQueueRef.current;
+          if (!user?.id) throw new Error("Sign in is required to save this recording on this device.");
+          await putOfflineBlob(user.id, "live-recording-" + recordingId, finalBlob, {
+            ...recordingMetadata, mimeType: finalBlob.type || mimeType, size: finalBlob.size,
+            duration: recordingDuration, savedAt: Date.now(),
+          });
+          setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
+        } catch (error) {
+          console.error("Final recording save failed:", error);
+          toast({ title: "Recording needs attention", description: "The final audio could not be confirmed in local storage. Keep this screen open and try again.", variant: "destructive" });
+          setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
+        } finally {
+          stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        }
       };
       recorder.start(2000);
       setIsRecording(true); setIsPaused(false); setShowStartRecCard(false);
@@ -588,6 +612,7 @@ export default function LiveSession() {
         notebookId: selectedNotebook?.id || "",
         topicId: selectedTopic?.id || "",
         pageId: sessionIdRef.current,
+        sessionId: sessionIdRef.current,
         draftSessionId: sessionIdRef.current,
         role: "board_photo",
         name: file.name || `board-photo-${photoBlobIdsRef.current.length + 1}.jpg`,
@@ -1475,8 +1500,9 @@ export default function LiveSession() {
         recordingBlobId = sessionIdRef.current || pageId;
         await putOfflineBlob(user.id, "live-recording-" + recordingBlobId, audioBlobs[0], {
           userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
-          pageId, role: "lecture_recording", name: "Lecture recording",
-          mimeType: audioBlobs[0].type || "audio/webm", source: "write-my-note",
+          pageId, sessionId: recordingBlobId, role: "lecture_recording", name: "Lecture recording",
+          mimeType: audioBlobs[0].type || "audio/webm", source: "live-session-recorder",
+          size: audioBlobs[0].size, savedAt: Date.now(),
         });
         if (navigator.onLine && !recordingUrl) {
           const blob = audioBlobs[0];
