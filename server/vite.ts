@@ -75,6 +75,17 @@ export function serveStatic(app: Express) {
     );
   }
 
+  // Always revalidate the app shell and service worker so a Render deploy
+  // cannot be hidden behind an old browser/PWA HTTP cache.
+  app.use((req, res, next) => {
+    if (req.path === "/" || req.path === "/index.html" || req.path === "/sw.js" || req.path === "/manifest.json") {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
+      res.setHeader("Expires", "0");
+    }
+    next();
+  });
+
   app.use(express.static(distPath));
 
   // fall through to index.html if the file doesn't exist
