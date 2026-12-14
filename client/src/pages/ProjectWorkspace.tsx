@@ -178,15 +178,28 @@ export default function ProjectWorkspace() {
       return;
     }
     try {
-      const response = await apiRequest("POST", "/api/projects", { name: newProjectName, description: "" });
-      const newProject = await response.json();
-      const updatedProjects = [...projects, newProject];
-      setProjects(updatedProjects);
-      await putLocalRecord(user!.id, "projects", "all", updatedProjects);
-      setSelectedProject(newProject);
-      setNewProjectName("");
-      await loadProjectTasks(newProject.id);
-      toast({ title: "Success", description: "Project created successfully!", variant: "default" });
+      try {
+        const response = await apiRequest("POST", "/api/projects", { name: newProjectName, description: "" });
+        const newProject = await response.json();
+        const updatedProjects = [...projects, newProject];
+        setProjects(updatedProjects);
+        await putLocalRecord(user!.id, "projects", "all", updatedProjects);
+        setSelectedProject(newProject);
+        setNewProjectName("");
+        await loadProjectTasks(newProject.id);
+        toast({ title: "Success", description: "Project created successfully!", variant: "default" });
+      } catch (cloudError) {
+        const localId = localRecordId("project");
+        const newProject = { id: localId, name: newProjectName.trim(), description: "", createdAt: new Date().toISOString(), isPendingSync: true };
+        await queueOfflineProjectOperation(user!.id, { type: "create-project", localProjectId: localId, name: newProject.name, description: "" });
+        const updatedProjects = [...projects, newProject];
+        setProjects(updatedProjects);
+        await putLocalRecord(user!.id, "projects", "all", updatedProjects);
+        setSelectedProject(newProject);
+        setTasks([]);
+        setNewProjectName("");
+        toast({ title: "Project saved on this device", description: "Cloud could not be reached. It will sync when connectivity returns." });
+      }
     } catch (error) {
       console.error("Create project error:", error);
       toast({ title: "Error", description: "Failed to create project", variant: "destructive" });
@@ -202,7 +215,11 @@ export default function ProjectWorkspace() {
           payload: { projectId },
         });
       } else {
-        await apiRequest("DELETE", `/api/projects/${projectId}`, {});
+        try {
+          await apiRequest("DELETE", `/api/projects/${projectId}`, {});
+        } catch {
+          await enqueueOfflineOperation({ userId: user!.id, operationId: "project-delete-" + projectId, entity: "project", action: "delete-project", recordId: projectId, payload: { projectId } });
+        }
       }
       const newProjects = projects.filter(p => p.id !== projectId);
       setProjects(newProjects);
@@ -248,16 +265,24 @@ export default function ProjectWorkspace() {
       return;
     }
     try {
-      const response = await apiRequest("POST", `/api/projects/${selectedProject.id}/tasks`, { 
-        title: newTaskTitle, 
-        status: "pending" 
-      });
-      const newTask = await response.json();
-      const updatedTasks = [...tasks, newTask];
-      setTasks(updatedTasks);
-      await putLocalRecord(user!.id, "projectTasks", selectedProject.id, updatedTasks);
-      setNewTaskTitle("");
-      toast({ title: "Success", description: "Task created!", variant: "default" });
+      try {
+        const response = await apiRequest("POST", `/api/projects/${selectedProject.id}/tasks`, { title: newTaskTitle, status: "pending" });
+        const newTask = await response.json();
+        const updatedTasks = [...tasks, newTask];
+        setTasks(updatedTasks);
+        await putLocalRecord(user!.id, "projectTasks", selectedProject.id, updatedTasks);
+        setNewTaskTitle("");
+        toast({ title: "Success", description: "Task created!", variant: "default" });
+      } catch {
+        const localTaskId = localRecordId("task");
+        const newTask = { id: localTaskId, title: newTaskTitle.trim(), status: "pending", isPendingSync: true };
+        await queueOfflineProjectOperation(user!.id, { type: "create-task", projectId: selectedProject.id, localTaskId, title: newTask.title, status: "pending" });
+        const updatedTasks = [...tasks, newTask];
+        setTasks(updatedTasks);
+        await putLocalRecord(user!.id, "projectTasks", selectedProject.id, updatedTasks);
+        setNewTaskTitle("");
+        toast({ title: "Task saved on this device", description: "It will sync when connectivity returns." });
+      }
     } catch (error) {
       console.error("Create task error:", error);
       toast({ title: "Error", description: "Failed to create task", variant: "destructive" });
@@ -278,8 +303,13 @@ export default function ProjectWorkspace() {
           payload: { taskId, projectId: selectedProject?.id, status: newStatus },
         });
       } else {
-        const response = await apiRequest("PATCH", `/api/tasks/${taskId}`, { status: newStatus });
-        updated = await response.json();
+        try {
+          const response = await apiRequest("PATCH", `/api/tasks/${taskId}`, { status: newStatus });
+          updated = await response.json();
+        } catch {
+          updated.isPendingSync = true;
+          await enqueueOfflineOperation({ userId: user!.id, operationId: "project-task-update-" + taskId + "-" + newStatus, entity: "project", action: "update-task", recordId: taskId, payload: { taskId, projectId: selectedProject?.id, status: newStatus } });
+        }
       }
       const updatedTasks = tasks.map(t => t.id === taskId ? updated : t);
       setTasks(updatedTasks);
@@ -300,7 +330,11 @@ export default function ProjectWorkspace() {
           payload: { taskId, projectId: selectedProject?.id },
         });
       } else {
-        await apiRequest("DELETE", `/api/tasks/${taskId}`, {});
+        try {
+          await apiRequest("DELETE", `/api/tasks/${taskId}`, {});
+        } catch {
+          await enqueueOfflineOperation({ userId: user!.id, operationId: "project-task-delete-" + taskId, entity: "project", action: "delete-task", recordId: taskId, payload: { taskId, projectId: selectedProject?.id } });
+        }
       }
       const updatedTasks = tasks.filter(t => t.id !== taskId);
       setTasks(updatedTasks);
