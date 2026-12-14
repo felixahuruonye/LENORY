@@ -996,26 +996,34 @@ export default function LiveSession() {
         toast({ title: "Saved on this device", description: "Your lecture notes and transcript are stored locally. Reconnect and use Save to sync them to LENORY." });
         return;
       }
-      const res = await authFetch(
-        `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: selectedTopic.name, content }),
-        }
-      );
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || `Save failed (${res.status})`);
-      }
-      setTopicPages(pages);
-      setSelectedTopic({
-        ...selectedTopic,
-        extracted_text: content,
-        extractedText: content,
-        size_bytes: content.length,
+      // Commit the editable page locally before attempting the cloud write.
+      if (!user?.id || !offlineDraftId) throw new Error("Sign in to save this note.");
+      await idbPutDraft({
+        id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id,
+        topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now(),
       });
-      if (offlineDraftId) { try { await idbDeleteDraft(offlineDraftId); } catch {} }
+      const operationId = `live-topic-edit-${selectedTopic.id}-${idx}`;
+      await enqueueOfflineOperation({
+        userId: user.id, operationId, entity: "live-session", action: "update-topic-page",
+        recordId: selectedTopic.id,
+        payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId },
+      });
+      setTopicPages(pages);
+      setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content, size_bytes: content.length });
+      try {
+        const res = await authFetch(
+          `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: selectedTopic.name, content }) }
+        );
+        if (!res.ok) throw new Error(`Save failed (${res.status})`);
+        await idbDeleteDraft(offlineDraftId);
+        const pending = await getPendingOfflineOperations(user.id);
+        const duplicate = pending.find((op) => op.operationId === operationId);
+        if (duplicate) await completeOfflineOperation(user.id, operationId);
+        toast({ title: "Note saved", description: "Saved on this device and synced to LENORY Cloud." });
+      } catch (cloudError) {
+        toast({ title: "Saved on this device", description: "Cloud is unavailable. Your edits are safely queued and will sync when connection returns." });
+      }
     } catch (e: any) {
       console.warn("persistLiveClassPage", e);
       toast({
