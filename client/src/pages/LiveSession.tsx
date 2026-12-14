@@ -288,8 +288,6 @@ export default function LiveSession() {
   const sessionIdRef = useRef(`rec_${Date.now()}`);
   // Blob IDs captured during the current recording; persisted immediately, not only on Save.
   const photoBlobIdsRef = useRef<string[]>([]);
-  // Serialize IndexedDB writes so slow earlier chunks cannot overwrite newer audio.
-  const audioPersistQueueRef = useRef<Promise<void>>(Promise.resolve());
   const offlineGalleryOpenKeyRef = useRef<string | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
 
@@ -421,7 +419,8 @@ export default function LiveSession() {
         startedAt: recordingStartedAt, role: "lecture_recording", source: "live-session-recorder",
         name: "Lecture recording",
       };
-      audioPersistQueueRef.current = Promise.resolve();
+      // Keep this queue scoped to this recording so a later recording cannot replace it.
+      let persistQueue: Promise<void> = Promise.resolve();
 
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/ogg";
@@ -432,15 +431,15 @@ export default function LiveSession() {
         if (!e.data || e.data.size === 0) return;
         chunksRef.current.push(e.data);
         const snapshot = [...chunksRef.current];
-        audioPersistQueueRef.current = audioPersistQueueRef.current
+        persistQueue = persistQueue
           .catch(() => undefined)
           .then(() => idbPut({ id: recordingId, blobs: snapshot, meta: recordingMetadata }));
-        void audioPersistQueueRef.current.catch((error) => console.error("Could not save recording chunk locally:", error));
+        void persistQueue.catch((error) => console.error("Could not save recording chunk locally:", error));
       };
       recorder.onstop = async () => {
         const finalBlob = new Blob(chunksRef.current, { type: mimeType });
         try {
-          await audioPersistQueueRef.current;
+          await persistQueue.catch((error) => console.warn("An intermediate audio chunk failed; committing the complete final recording:", error));
           if (!user?.id) throw new Error("Sign in is required to save this recording on this device.");
           await putOfflineBlob(user.id, "live-recording-" + recordingId, finalBlob, {
             ...recordingMetadata, mimeType: finalBlob.type || mimeType, size: finalBlob.size,
