@@ -1906,8 +1906,8 @@ export default function LiveSession() {
   const saveNoteEdits = async () => {
     if (!selectedNotebook || !selectedTopic) return;
     const text = noteDraft;
-    setFormattedNotes(text);
-    setNoteEditing(false);
+    // Keep the editor open until the local draft is safely committed.
+    // A failed local write must never discard the user's unsaved text.
     // Update the current page in place (edit only — does not create a new page)
     try {
       setIsSaving(true);
@@ -1928,9 +1928,10 @@ export default function LiveSession() {
       const content = JSON.stringify(doc);
       const offlineDraftId = `${user?.id || "local"}:${selectedNotebook.id}:${selectedTopic.id}:${idx}`;
       // Commit the edit locally before attempting the cloud request.
-      if (user?.id) {
-        await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
-      }
+      if (!user?.id) throw new Error("Sign in before saving note edits on this device.");
+      await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
+      setFormattedNotes(text);
+      setNoteEditing(false);
       setTopicPages(pages);
       setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content });
       const body = JSON.stringify({ name: selectedTopic.name, content });
@@ -1955,7 +1956,9 @@ export default function LiveSession() {
         toast({ title: "Note saved on this device", description: "Cloud is unreachable. Your edit is queued for sync." });
       }
     } catch (e: any) {
-      toast({ title: "Save failed", description: e?.message, variant: "destructive" });
+      setNoteEditing(true);
+      setNoteDraft(text);
+      toast({ title: "Could not save note", description: e?.message || "Your editor remains open; try saving again.", variant: "destructive" });
     } finally {
       setIsSaving(false);
     }
