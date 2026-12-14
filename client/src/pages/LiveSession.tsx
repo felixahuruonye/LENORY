@@ -286,6 +286,8 @@ export default function LiveSession() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const sessionIdRef = useRef(`rec_${Date.now()}`);
+  // Blob IDs captured during the current recording; persisted immediately, not only on Save.
+  const photoBlobIdsRef = useRef<string[]>([]);
   const offlineGalleryOpenKeyRef = useRef<string | null>(null);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
 
@@ -407,6 +409,7 @@ export default function LiveSession() {
       });
       streamRef.current = stream; chunksRef.current = [];
       setAudioBlobs([]); setAudioUrl(null); setTranscript(""); setSegments([]); setFormattedNotes("");
+      setPhotos([]); photoBlobIdsRef.current = [];
       setRecordingDuration(0); sessionIdRef.current = `rec_${Date.now()}`;
 
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
@@ -568,29 +571,43 @@ export default function LiveSession() {
     return null;
   };
 
-  const handleCameraCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCameraCapture = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    // Keep the actual image bytes in the recording draft immediately. A remote
-    // URL is not an offline copy, so uploading here used to make the gallery
-    // lose board photos when the page was later saved.
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setPhotos((previous) => [...previous, reader.result as string]);
-        toast({
-          title: "Board photo saved in this lecture",
-          description: "The image is kept locally and will upload when you save the topic page.",
-        });
-      }
-    };
-    reader.onerror = () => toast({
-      title: "Could not save board photo",
-      description: "Please capture the image again.",
-      variant: "destructive",
-    });
-    reader.readAsDataURL(file);
     e.target.value = "";
+    if (!user?.id) {
+      toast({ title: "Sign in required", description: "LENORY needs your account to save this board photo on this device.", variant: "destructive" });
+      return;
+    }
+    // Commit the original image Blob to IndexedDB at capture time. React state
+    // and object URLs are only previews; neither survives closing the app.
+    const blobId = `live-photo-${sessionIdRef.current}-${Date.now()}-${photoBlobIdsRef.current.length + 1}`;
+    try {
+      await putOfflineBlob(user.id, blobId, file, {
+        userId: user.id,
+        notebookId: selectedNotebook?.id || "",
+        topicId: selectedTopic?.id || "",
+        pageId: sessionIdRef.current,
+        draftSessionId: sessionIdRef.current,
+        role: "board_photo",
+        name: file.name || `board-photo-${photoBlobIdsRef.current.length + 1}.jpg`,
+        mimeType: file.type || "image/jpeg",
+        source: "live-session-camera",
+      });
+      photoBlobIdsRef.current = [...photoBlobIdsRef.current, blobId];
+      setPhotos((previous) => [...previous, URL.createObjectURL(file)]);
+      toast({
+        title: "Board photo saved offline",
+        description: "The original image is safely stored on this device now.",
+      });
+    } catch (error) {
+      console.error("Could not persist captured board photo:", error);
+      toast({
+        title: "Board photo was not saved",
+        description: "Device storage failed. Please try capturing it again.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleUploadRecording = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -831,7 +848,7 @@ export default function LiveSession() {
           transcript: transcript.slice(0, 50000), subject: selectedNotebook?.name || "",
           lecturer: selectedNotebook?.meta?.lecturer || "", topic: selectedTopic?.name || "",
           date: new Date().toISOString().slice(0, 10), hasPhotos: photos.length > 0,
-          photoCount: photos.length, segments: segments.slice(0, 200),
+          photoCount: permanentPhotos.length + photoBlobIds.length, segments: segments.slice(0, 200),
         }),
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || err.message || "Format failed"); }
@@ -1387,6 +1404,35 @@ export default function LiveSession() {
           permanentPhotos.push(photo);
           continue;
         }
+        // Reuse the Blob saved at camera-capture time. Update its metadata to
+        // the permanent topic page ID instead of writing a second copy.
+        const capturedBlobId = photoBlobIdsRef.current[i];
+        if (capturedBlobId && user?.id) {
+          const captured = await getOfflineBlob(user.id, capturedBlobId);
+          if (!captured) throw new Error(`Board image ${i + 1} is missing from this device. Please capture it again.`);
+          await putOfflineBlob(user.id, capturedBlobId, captured.blob, {
+            ...captured.metadata,
+            userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
+            pageId, draftSessionId: undefined, role: "board_photo",
+            name: String(captured.metadata.name || `board-${i + 1}.jpg`),
+            mimeType: captured.blob.type || String(captured.metadata.mimeType || "image/jpeg"),
+          });
+          photoBlobIds.push(capturedBlobId);
+          if (navigator.onLine) {
+            try {
+              const uploaded = await uploadPermanentMedia(selectedNotebook.id, {
+                file: captured.blob, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
+                mimeType: captured.blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
+              });
+              if (uploaded?.url) permanentPhotos.push(uploaded.url);
+              else mediaUploadFailed = true;
+            } catch (error) {
+              console.warn("Board image saved locally; cloud upload will retry:", error);
+              mediaUploadFailed = true;
+            }
+          }
+          continue;
+        }
         let blob: Blob | null = null;
         try {
           const response = await fetch(photo);
@@ -1416,7 +1462,7 @@ export default function LiveSession() {
           }
         }
       }
-      setPhotos(permanentPhotos);
+      setPhotos(navigator.onLine ? permanentPhotos : photos);
 
       // Keep the recording binary in the same durable local store even if the
       // cloud upload succeeds, so the saved page remains usable offline here.
