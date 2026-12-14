@@ -1472,7 +1472,7 @@ export default function LiveSession() {
         duration: recordingDuration,
         photos: permanentPhotos,
         photoBlobIds,
-        photoCount: permanentPhotos.length + photoBlobIds.length,
+        photoCount: photos.length,
         hasRecording: !!(recordingUrl || audioUrl || audioBlobs.length),
         recordingUrl,
         recordingBlobId,
