@@ -571,44 +571,25 @@ export default function LiveSession() {
   const handleCameraCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const localUrl = URL.createObjectURL(file);
-    setPhotos((p) => [...p, localUrl]);
-    // Persist in background when online + notebook selected
-    (async () => {
-      if (!selectedNotebook?.id || !navigator.onLine) {
-        toast({ title: "Photo captured", description: "Will upload when you save online." });
-        // Keep data URL fallback for offline save later
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === "string") {
-            setPhotos((prev) => prev.map((u) => (u === localUrl ? (reader.result as string) : u)));
-          }
-        };
-        reader.readAsDataURL(file);
-        return;
+    // Keep the actual image bytes in the recording draft immediately. A remote
+    // URL is not an offline copy, so uploading here used to make the gallery
+    // lose board photos when the page was later saved.
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setPhotos((previous) => [...previous, reader.result as string]);
+        toast({
+          title: "Board photo saved in this lecture",
+          description: "The image is kept locally and will upload when you save the topic page.",
+        });
       }
-      toast({ title: "Uploading photo…" });
-      const saved = await uploadPermanentMedia(selectedNotebook.id, {
-        file,
-        name: `board-${Date.now()}.jpg`,
-        topicId: selectedTopic?.id,
-        role: "board_photo",
-      });
-      if (saved?.url) {
-        setPhotos((prev) => prev.map((u) => (u === localUrl ? saved.url : u)));
-        toast({ title: "Photo saved permanently" });
-      } else {
-        // Fallback data URL
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === "string") {
-            setPhotos((prev) => prev.map((u) => (u === localUrl ? (reader.result as string) : u)));
-          }
-        };
-        reader.readAsDataURL(file);
-        toast({ title: "Photo kept locally", description: "Permanent upload failed — will retry on save.", variant: "destructive" });
-      }
-    })();
+    };
+    reader.onerror = () => toast({
+      title: "Could not save board photo",
+      description: "Please capture the image again.",
+      variant: "destructive",
+    });
+    reader.readAsDataURL(file);
     e.target.value = "";
   };
 
@@ -1448,7 +1429,8 @@ export default function LiveSession() {
         recordingBlobId = sessionIdRef.current || pageId;
         await putOfflineBlob(user.id, "live-recording-" + recordingBlobId, audioBlobs[0], {
           userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
-          pageId, mimeType: audioBlobs[0].type || "audio/webm", source: "write-my-note",
+          pageId, role: "lecture_recording", name: "Lecture recording",
+          mimeType: audioBlobs[0].type || "audio/webm", source: "write-my-note",
         });
         if (navigator.onLine && !recordingUrl) {
           const blob = audioBlobs[0];
@@ -1490,7 +1472,7 @@ export default function LiveSession() {
         duration: recordingDuration,
         photos: permanentPhotos,
         photoBlobIds,
-        photoCount: permanentPhotos.length,
+        photoCount: permanentPhotos.length + photoBlobIds.length,
         hasRecording: !!(recordingUrl || audioUrl || audioBlobs.length),
         recordingUrl,
         recordingBlobId,
