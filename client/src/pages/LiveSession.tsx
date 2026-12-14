@@ -421,10 +421,23 @@ export default function LiveSession() {
           } catch {}
         }
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const finalBlob = new Blob(chunksRef.current, { type: mimeType });
-        setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
-        stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        try {
+          if (!user?.id) throw new Error("Sign in is required to save this lecture on this device.");
+          // Commit the finalized recording before showing Stop as complete.
+          await putOfflineBlob(user.id, "live-recording-" + sessionIdRef.current, finalBlob, {
+            userId: user.id, notebookId: selectedNotebook?.id, topicId: selectedTopic?.id,
+            startedAt: Date.now(), role: "lecture_recording", name: "Lecture recording",
+            source: "write-my-note", mimeType: finalBlob.type || mimeType,
+          });
+          setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
+          toast({ title: "Recording saved on this device", description: "You can leave this recording and start another. Each recording stays in its own local lecture folder." });
+        } catch (error: any) {
+          toast({ title: "Recording could not be confirmed locally", description: error?.message || "Check device storage before leaving this recording.", variant: "destructive" });
+        } finally {
+          stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        }
       };
       recorder.start(2000);
       setIsRecording(true); setIsPaused(false); setShowStartRecCard(false);
@@ -1893,8 +1906,8 @@ export default function LiveSession() {
   const saveNoteEdits = async () => {
     if (!selectedNotebook || !selectedTopic) return;
     const text = noteDraft;
-    setFormattedNotes(text);
-    setNoteEditing(false);
+    // Keep the editor open until the local draft is safely committed.
+    // A failed local write must never discard the user's unsaved text.
     // Update the current page in place (edit only — does not create a new page)
     try {
       setIsSaving(true);
@@ -1915,9 +1928,10 @@ export default function LiveSession() {
       const content = JSON.stringify(doc);
       const offlineDraftId = `${user?.id || "local"}:${selectedNotebook.id}:${selectedTopic.id}:${idx}`;
       // Commit the edit locally before attempting the cloud request.
-      if (user?.id) {
-        await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
-      }
+      if (!user?.id) throw new Error("Sign in before saving note edits on this device.");
+      await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
+      setFormattedNotes(text);
+      setNoteEditing(false);
       setTopicPages(pages);
       setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content });
       const body = JSON.stringify({ name: selectedTopic.name, content });
@@ -1942,7 +1956,9 @@ export default function LiveSession() {
         toast({ title: "Note saved on this device", description: "Cloud is unreachable. Your edit is queued for sync." });
       }
     } catch (e: any) {
-      toast({ title: "Save failed", description: e?.message, variant: "destructive" });
+      setNoteEditing(true);
+      setNoteDraft(text);
+      toast({ title: "Could not save note", description: e?.message || "Your editor remains open; try saving again.", variant: "destructive" });
     } finally {
       setIsSaving(false);
     }
