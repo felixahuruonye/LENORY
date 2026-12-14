@@ -1374,54 +1374,43 @@ export default function LiveSession() {
       const permanentPhotos: string[] = [];
       const photoBlobIds: string[] = [];
       const pageId = `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      if (!navigator.onLine) {
-        if (!user?.id) throw new Error("Sign in before saving an offline lecture note.");
-        for (let i = 0; i < photos.length; i++) {
-          const photo = photos[i];
-          if (!photo) continue;
-          if (photo.startsWith("http://") || photo.startsWith("https://")) {
-            permanentPhotos.push(photo);
-            continue;
-          }
-          try {
-            const blob = await fetch(photo).then((response) => {
-              if (!response.ok) throw new Error("Could not read the captured photo");
-              return response.blob();
-            });
-            const blobId = `live-photo-${pageId}-${i + 1}`;
-            await putOfflineBlob(user.id, blobId, blob, {
-              userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
-              pageId, role: "board_photo", name: `board-${i + 1}`, mimeType: blob.type,
-            });
-            photoBlobIds.push(blobId);
-          } catch (error) {
-            console.warn("Could not save an offline board photo:", error);
-          }
+      let mediaUploadFailed = false;
+      // Every captured board image is committed to IndexedDB before any network
+      // upload. A failed fetch/upload leaves the durable local copy queued.
+      for (let i = 0; i < photos.length; i++) {
+        const photo = photos[i];
+        if (!photo) continue;
+        if (photo.startsWith("http://") || photo.startsWith("https://")) {
+          permanentPhotos.push(photo);
+          continue;
         }
-      } else {
-        for (let i = 0; i < photos.length; i++) {
-          const photo = photos[i];
-          if (!photo) continue;
-          if (photo.startsWith("http://") || photo.startsWith("https://")) {
-            permanentPhotos.push(photo);
-            continue;
-          }
-          let uploaded: { url: string } | null = null;
-          if (photo.startsWith("data:")) {
-            uploaded = await uploadPermanentMedia(selectedNotebook.id, {
-              dataUrl: photo, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
-              topicId: selectedTopic.id, role: "board_photo",
+        let blob: Blob | null = null;
+        try {
+          const response = await fetch(photo);
+          if (!response.ok) throw new Error("Could not read captured image");
+          blob = await response.blob();
+          if (!user?.id) throw new Error("Sign in before saving board images locally.");
+          const blobId = `live-photo-${pageId}-${i + 1}`;
+          await putOfflineBlob(user.id, blobId, blob, {
+            userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
+            pageId, role: "board_photo", name: `board-${i + 1}.jpg`, mimeType: blob.type,
+          });
+          photoBlobIds.push(blobId);
+        } catch (error) {
+          throw new Error(`Board image ${i + 1} could not be saved on this device: ${error instanceof Error ? error.message : "storage error"}`);
+        }
+        if (navigator.onLine && blob) {
+          try {
+            const uploaded = await uploadPermanentMedia(selectedNotebook.id, {
+              file: blob, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
+              mimeType: blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
             });
-          } else if (photo.startsWith("blob:")) {
-            try {
-              const blob = await fetch(photo).then((response) => response.blob());
-              uploaded = await uploadPermanentMedia(selectedNotebook.id, {
-                file: blob, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
-                mimeType: blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
-              });
-            } catch {}
+            if (uploaded?.url) permanentPhotos.push(uploaded.url);
+            else mediaUploadFailed = true;
+          } catch (error) {
+            console.warn("Board image saved locally; cloud upload will retry:", error);
+            mediaUploadFailed = true;
           }
-          if (uploaded?.url) permanentPhotos.push(uploaded.url);
         }
       }
       setPhotos(permanentPhotos);
@@ -1822,15 +1811,34 @@ export default function LiveSession() {
       );
       const doc: TopicPayload = { version: 2, pages };
       const content = JSON.stringify(doc);
-      const body = JSON.stringify({ name: selectedTopic.name, content });
-      const res = await authFetch(
-        `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body }
-      );
-      if (!res.ok) throw new Error("Save failed");
+      const offlineDraftId = `${user?.id || "local"}:${selectedNotebook.id}:${selectedTopic.id}:${idx}`;
+      // Commit the edit locally before attempting the cloud request.
+      if (user?.id) {
+        await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
+      }
       setTopicPages(pages);
-      setSelectedTopic({ ...selectedTopic, extracted_text: content });
-      toast({ title: "Note saved" });
+      setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content });
+      const body = JSON.stringify({ name: selectedTopic.name, content });
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Sign in to save offline note edits.");
+        const operationId = `live-topic-edit-${selectedTopic.id}-${idx}-${Date.now()}`;
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Note saved on this device", description: "Your edit will sync when the connection returns." });
+        return;
+      }
+      try {
+        const res = await authFetch(
+          `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body }
+        );
+        if (!res.ok) throw new Error("Cloud save failed");
+        toast({ title: "Note saved" });
+      } catch (cloudError) {
+        if (!user?.id) throw cloudError;
+        const operationId = `live-topic-edit-${selectedTopic.id}-${idx}-${Date.now()}`;
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Note saved on this device", description: "Cloud is unreachable. Your edit is queued for sync." });
+      }
     } catch (e: any) {
       toast({ title: "Save failed", description: e?.message, variant: "destructive" });
     } finally {
@@ -1906,7 +1914,7 @@ export default function LiveSession() {
               </div>
               <div className="flex items-center gap-1">
                 <ThemeToggle />
-                <Button variant="ghost" size="icon" asChild><Link href="/dashboard"><ArrowLeft className="w-5 h-5" /></Link></Button>
+                <Button variant="outline" size="sm" asChild><Link href="/offline-library"><HardDrive className="w-4 h-4 mr-1" /> Offline files</Link></Button>\n                <Button variant="ghost" size="icon" asChild><Link href="/dashboard"><ArrowLeft className="w-5 h-5" /></Link></Button>
               </div>
             </div>
           </header>
