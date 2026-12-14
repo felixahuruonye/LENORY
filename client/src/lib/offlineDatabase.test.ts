@@ -6,6 +6,8 @@ import {
   getLocalRecords,
   getPendingOfflineOperations,
   getOfflineBlob,
+  getOfflineBlobs,
+  putOfflineBlob,
   loadQueryRecords,
   enqueueOfflineOperation,
 } from "./offlineDatabase";
@@ -95,4 +97,25 @@ test("upgrades existing native IndexedDB v2 data in place and keeps it usable th
   });
   const pending = await getPendingOfflineOperations("user-a");
   assert.equal(pending[0].payload && (pending[0].payload as { name: string }).name, "Biology");
+});
+
+test("stores a captured board photo Blob immediately and updates its page metadata", async () => {
+  const original = new Blob(["board-photo-bytes"], { type: "image/jpeg" });
+  await putOfflineBlob("user-photo", "live-photo-session-1", original, {
+    notebookId: "notebook-1", topicId: "topic-1", pageId: "session-1", role: "board_photo",
+    mimeType: "image/jpeg", source: "live-session-camera",
+  });
+
+  const galleryBeforeTopicSave = await getOfflineBlobs("user-photo");
+  assert.equal(galleryBeforeTopicSave.length, 1);
+  assert.equal(galleryBeforeTopicSave[0].metadata.role, "board_photo");
+  assert.equal(await galleryBeforeTopicSave[0].blob.text(), "board-photo-bytes");
+
+  await putOfflineBlob("user-photo", "live-photo-session-1", original, {
+    ...galleryBeforeTopicSave[0].metadata, pageId: "page-saved-1", draftSessionId: undefined,
+  });
+  const saved = await getOfflineBlob("user-photo", "live-photo-session-1");
+  assert.ok(saved);
+  assert.equal(saved.metadata.pageId, "page-saved-1");
+  assert.equal(await saved.blob.text(), "board-photo-bytes");
 });
