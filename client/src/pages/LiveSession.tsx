@@ -16,7 +16,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAuthHeaders } from "@/lib/queryClient";
-import { getLocalRecord, putLocalRecord, deleteLocalRecord, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
+import { getLocalRecord, putLocalRecord, deleteLocalRecord, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getPendingOfflineOperations, completeOfflineOperation } from "@/lib/offlineDatabase";
 
 const FOLDER_STORAGE_LIMIT = 100 * 1024 * 1024;
 const TOPIC_STORAGE_LIMIT = 50 * 1024 * 1024;
