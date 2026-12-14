@@ -292,10 +292,19 @@ export default function LiveSession() {
   const { data: folders = [], isLoading: foldersLoading } = useQuery<Notebook[]>({
     queryKey: ["/api/kb/folders"],
     queryFn: async () => {
-      const res = await authFetch("/api/kb/folders");
-      if (!res.ok) throw new Error("Failed to load notebooks");
-      const data = await res.json();
-      return (data || []).map((f: any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+      const local = user?.id ? await getLocalRecord<any[]>(user.id, "kbFolders", "all") : null;
+      if (!navigator.onLine) return (Array.isArray(local) ? local : []).map((f:any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+      try {
+        const res = await authFetch("/api/kb/folders");
+        if (!res.ok) throw new Error("Failed to load notebooks");
+        const data = await res.json();
+        const folders = (data || []).map((f: any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+        if (user?.id) await putLocalRecord(user.id, "kbFolders", "all", folders);
+        return folders;
+      } catch (error) {
+        if (Array.isArray(local)) return local.map((f:any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+        throw error;
+      }
     },
     enabled: !!user,
   });
@@ -304,11 +313,21 @@ export default function LiveSession() {
     queryKey: ["/api/kb/folders", selectedNotebook?.id, "files"],
     queryFn: async () => {
       if (!selectedNotebook) return [];
-      const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}`);
-      if (!res.ok) throw new Error("Failed to load topics");
-      const data = await res.json();
-      const files = Array.isArray(data) ? data : (data.files || []);
-      return files.filter(isTopicFile);
+      const local = user?.id ? await getLocalRecord<any[]>(user.id, "kbFiles", selectedNotebook.id) : null;
+      if (!navigator.onLine || String(selectedNotebook.id).startsWith("local-")) return (Array.isArray(local) ? local : []).filter(isTopicFile);
+      try {
+        const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}`);
+        if (!res.ok) throw new Error("Failed to load topics");
+        const data = await res.json();
+        const files = (Array.isArray(data) ? data : (data.files || [])).filter(isTopicFile);
+        const pending = (Array.isArray(local) ? local : []).filter((f:any)=>f?.isPendingSync);
+        const merged = [...files, ...pending.filter((f:any)=>!files.some((remote:any)=>remote.id===f.id))];
+        if (user?.id) await putLocalRecord(user.id, "kbFiles", selectedNotebook.id, merged);
+        return merged;
+      } catch (error) {
+        if (Array.isArray(local)) return local.filter(isTopicFile);
+        throw error;
+      }
     },
     enabled: !!user && !!selectedNotebook,
   });
@@ -398,7 +417,7 @@ export default function LiveSession() {
           chunksRef.current.push(e.data);
           try {
             await idbPut({ id: sessionIdRef.current, blobs: [...chunksRef.current],
-              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now() } });
+              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now(), role: "lecture_recording", name: "Lecture recording" } });
           } catch {}
         }
       };
