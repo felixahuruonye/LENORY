@@ -1,9 +1,9 @@
 // client/src/pages/KnowledgeBaseHome.tsx
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, Link } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
-import { enqueueOfflineOperation, putLocalRecord, putOfflineBlob, getOfflineBlob } from "@/lib/offlineDatabase";
+import { enqueueOfflineOperation, putLocalRecord, putOfflineBlob, getOfflineBlob, getLocalRecord, deleteOfflineBlob } from "@/lib/offlineDatabase";
 import { supabase } from "@/lib/supabase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -163,8 +163,19 @@ export default function KnowledgeBaseHome() {
   const { data: folders = [], isLoading: foldersLoading, refetch: refetchFolders } = useQuery<Folder[]>({
     queryKey: ["/api/kb/folders"],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/kb/folders");
-      return res.json();
+      const local = user?.id ? await getLocalRecord<Folder[]>(user.id, "kbFolders", "all") : null;
+      if (!navigator.onLine) return Array.isArray(local) ? local : [];
+      try {
+        const res = await apiRequest("GET", "/api/kb/folders");
+        const remote = await res.json();
+        const merged = Array.isArray(remote) ? remote : [];
+        await queryClient.setQueryData(["/api/kb/folders"], merged);
+        if (user?.id) await putLocalRecord(user.id, "kbFolders", "all", merged);
+        return merged;
+      } catch (error) {
+        if (Array.isArray(local)) return local;
+        throw error;
+      }
     },
   });
 
@@ -173,9 +184,20 @@ export default function KnowledgeBaseHome() {
     queryKey: ["/api/kb/folders", selectedFolder?.id, "files"],
     queryFn: async () => {
       if (!selectedFolder) return [];
-      const res = await apiRequest("GET", `/api/kb/folders/${selectedFolder.id}`);
-      const data = await res.json();
-      return Array.isArray(data) ? data : (data.files || []);
+      const local = user?.id ? await getLocalRecord<KBFile[]>(user.id, "kbFiles", selectedFolder.id) : null;
+      if (!navigator.onLine || String(selectedFolder.id).startsWith("local-")) return Array.isArray(local) ? local : [];
+      try {
+        const res = await apiRequest("GET", `/api/kb/folders/${selectedFolder.id}`);
+        const data = await res.json();
+        const remote = Array.isArray(data) ? data : (data.files || []);
+        const pending = (Array.isArray(local) ? local : []).filter((file:any) => file?.isPendingSync);
+        const merged = [...remote, ...pending.filter((file:any) => !remote.some((item:any) => item.id === file.id))];
+        if (user?.id) await putLocalRecord(user.id, "kbFiles", selectedFolder.id, merged);
+        return merged;
+      } catch (error) {
+        if (Array.isArray(local)) return local;
+        throw error;
+      }
     },
     enabled: !!selectedFolder,
   });
@@ -279,22 +301,37 @@ export default function KnowledgeBaseHome() {
   // Upload file to folder
   const uploadFileMutation = useMutation({
     mutationFn: async ({ folderId, file, description, silent }: { folderId: string; file: File; description?: string; silent?: boolean }) => {
-      if (!navigator.onLine && user?.id) {
-        const operationId = "kb-upload-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
-        await putOfflineBlob(user.id, "kb-upload-" + operationId, file, { name: file.name, mimeType: file.type, size: file.size, folderId });
-        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "upload-file", recordId: operationId, payload: { folderId, blobId: "kb-upload-" + operationId, name: file.name, mimeType: file.type, description } });
+      const operationId = "kb-upload-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+      const blobId = "kb-upload-" + operationId;
+      if (user?.id) await putOfflineBlob(user.id, blobId, file, { name: file.name, mimeType: file.type, size: file.size, folderId, source: "knowledge-base" });
+      const savePendingLocally = async () => {
+        if (!user?.id) throw new Error("Sign in to save this upload for later sync.");
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "upload-file", recordId: operationId, payload: { folderId, blobId, name: file.name, mimeType: file.type, description } });
         const localFile: any = { id: "local-" + operationId, folder_id: folderId, name: file.name, file_type: "upload", source_type: "upload", file_size: file.size, mime_type: file.type, created_at: new Date().toISOString(), isPendingSync: true };
         const key = ["/api/kb/folders", folderId, "files"];
         const current = queryClient.getQueryData<KBFile[]>(key) || [];
-        queryClient.setQueryData(key, [...current, localFile]);
-        await putLocalRecord(user.id, "kbFiles", folderId, [...current, localFile]);
+        const next = [...current.filter((item:any)=>item.id!==localFile.id), localFile];
+        queryClient.setQueryData(key, next);
+        await putLocalRecord(user.id, "kbFiles", folderId, next);
         return { data: localFile, silent, offline: true };
+      };
+      if (!navigator.onLine) return savePendingLocally();
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        if (description) formData.append("description", description);
+        const res = await apiRequest("POST", `/api/kb/folders/${folderId}/files`, formData);
+        const remote = await res.json();
+        if (user?.id && remote?.id) {
+          await putOfflineBlob(user.id, "kb-file-" + remote.id, file, { name: file.name, mimeType: file.type, size: file.size, folderId, source: "knowledge-base" });
+          await deleteOfflineBlob(user.id, blobId);
+        }
+        return { data: remote, silent, offline: false };
+      } catch (error) {
+        const message = String((error as any)?.message || error);
+        if (!(error instanceof TypeError) && !/failed to fetch|network|timeout/i.test(message)) throw error;
+        return savePendingLocally();
       }
-      const formData = new FormData();
-      formData.append("file", file);
-      if (description) formData.append("description", description);
-      const res = await apiRequest("POST", `/api/kb/folders/${folderId}/files`, formData);
-      return { data: await res.json(), silent };
     },
     onSuccess: ({ silent, offline }: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders", selectedFolder?.id, "files"] });
@@ -739,6 +776,7 @@ export default function KnowledgeBaseHome() {
     <div className="min-h-screen bg-background">
       {/* Header */}
       <header className="sticky top-0 z-20 border-b border-border/50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        <div className="max-w-7xl mx-auto px-4 pt-2 flex justify-end"><Button variant="outline" size="sm" asChild><Link href="/offline-library"><FolderOpen className="w-4 h-4 mr-2"/> Offline files</Link></Button></div>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-3">

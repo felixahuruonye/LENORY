@@ -292,10 +292,19 @@ export default function LiveSession() {
   const { data: folders = [], isLoading: foldersLoading } = useQuery<Notebook[]>({
     queryKey: ["/api/kb/folders"],
     queryFn: async () => {
-      const res = await authFetch("/api/kb/folders");
-      if (!res.ok) throw new Error("Failed to load notebooks");
-      const data = await res.json();
-      return (data || []).map((f: any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+      const local = user?.id ? await getLocalRecord<any[]>(user.id, "kbFolders", "all") : null;
+      if (!navigator.onLine) return (Array.isArray(local) ? local : []).map((f:any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+      try {
+        const res = await authFetch("/api/kb/folders");
+        if (!res.ok) throw new Error("Failed to load notebooks");
+        const data = await res.json();
+        const folders = (data || []).map((f: any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+        if (user?.id) await putLocalRecord(user.id, "kbFolders", "all", folders);
+        return folders;
+      } catch (error) {
+        if (Array.isArray(local)) return local.map((f:any) => ({ ...f, storageUsed: f.storage_used ?? f.storageUsed ?? 0, meta: parseMeta(f.description) }));
+        throw error;
+      }
     },
     enabled: !!user,
   });
@@ -304,11 +313,21 @@ export default function LiveSession() {
     queryKey: ["/api/kb/folders", selectedNotebook?.id, "files"],
     queryFn: async () => {
       if (!selectedNotebook) return [];
-      const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}`);
-      if (!res.ok) throw new Error("Failed to load topics");
-      const data = await res.json();
-      const files = Array.isArray(data) ? data : (data.files || []);
-      return files.filter(isTopicFile);
+      const local = user?.id ? await getLocalRecord<any[]>(user.id, "kbFiles", selectedNotebook.id) : null;
+      if (!navigator.onLine || String(selectedNotebook.id).startsWith("local-")) return (Array.isArray(local) ? local : []).filter(isTopicFile);
+      try {
+        const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}`);
+        if (!res.ok) throw new Error("Failed to load topics");
+        const data = await res.json();
+        const files = (Array.isArray(data) ? data : (data.files || [])).filter(isTopicFile);
+        const pending = (Array.isArray(local) ? local : []).filter((f:any)=>f?.isPendingSync);
+        const merged = [...files, ...pending.filter((f:any)=>!files.some((remote:any)=>remote.id===f.id))];
+        if (user?.id) await putLocalRecord(user.id, "kbFiles", selectedNotebook.id, merged);
+        return merged;
+      } catch (error) {
+        if (Array.isArray(local)) return local.filter(isTopicFile);
+        throw error;
+      }
     },
     enabled: !!user && !!selectedNotebook,
   });
@@ -398,7 +417,7 @@ export default function LiveSession() {
           chunksRef.current.push(e.data);
           try {
             await idbPut({ id: sessionIdRef.current, blobs: [...chunksRef.current],
-              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now() } });
+              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now(), role: "lecture_recording", name: "Lecture recording" } });
           } catch {}
         }
       };
@@ -1374,54 +1393,43 @@ export default function LiveSession() {
       const permanentPhotos: string[] = [];
       const photoBlobIds: string[] = [];
       const pageId = `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      if (!navigator.onLine) {
-        if (!user?.id) throw new Error("Sign in before saving an offline lecture note.");
-        for (let i = 0; i < photos.length; i++) {
-          const photo = photos[i];
-          if (!photo) continue;
-          if (photo.startsWith("http://") || photo.startsWith("https://")) {
-            permanentPhotos.push(photo);
-            continue;
-          }
-          try {
-            const blob = await fetch(photo).then((response) => {
-              if (!response.ok) throw new Error("Could not read the captured photo");
-              return response.blob();
-            });
-            const blobId = `live-photo-${pageId}-${i + 1}`;
-            await putOfflineBlob(user.id, blobId, blob, {
-              userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
-              pageId, role: "board_photo", name: `board-${i + 1}`, mimeType: blob.type,
-            });
-            photoBlobIds.push(blobId);
-          } catch (error) {
-            console.warn("Could not save an offline board photo:", error);
-          }
+      let mediaUploadFailed = false;
+      // Every captured board image is committed to IndexedDB before any network
+      // upload. A failed fetch/upload leaves the durable local copy queued.
+      for (let i = 0; i < photos.length; i++) {
+        const photo = photos[i];
+        if (!photo) continue;
+        if (photo.startsWith("http://") || photo.startsWith("https://")) {
+          permanentPhotos.push(photo);
+          continue;
         }
-      } else {
-        for (let i = 0; i < photos.length; i++) {
-          const photo = photos[i];
-          if (!photo) continue;
-          if (photo.startsWith("http://") || photo.startsWith("https://")) {
-            permanentPhotos.push(photo);
-            continue;
-          }
-          let uploaded: { url: string } | null = null;
-          if (photo.startsWith("data:")) {
-            uploaded = await uploadPermanentMedia(selectedNotebook.id, {
-              dataUrl: photo, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
-              topicId: selectedTopic.id, role: "board_photo",
+        let blob: Blob | null = null;
+        try {
+          const response = await fetch(photo);
+          if (!response.ok) throw new Error("Could not read captured image");
+          blob = await response.blob();
+          if (!user?.id) throw new Error("Sign in before saving board images locally.");
+          const blobId = `live-photo-${pageId}-${i + 1}`;
+          await putOfflineBlob(user.id, blobId, blob, {
+            userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id,
+            pageId, role: "board_photo", name: `board-${i + 1}.jpg`, mimeType: blob.type,
+          });
+          photoBlobIds.push(blobId);
+        } catch (error) {
+          throw new Error(`Board image ${i + 1} could not be saved on this device: ${error instanceof Error ? error.message : "storage error"}`);
+        }
+        if (navigator.onLine && blob) {
+          try {
+            const uploaded = await uploadPermanentMedia(selectedNotebook.id, {
+              file: blob, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
+              mimeType: blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
             });
-          } else if (photo.startsWith("blob:")) {
-            try {
-              const blob = await fetch(photo).then((response) => response.blob());
-              uploaded = await uploadPermanentMedia(selectedNotebook.id, {
-                file: blob, name: `board-${selectedTopic.id}-${i + 1}.jpg`,
-                mimeType: blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
-              });
-            } catch {}
+            if (uploaded?.url) permanentPhotos.push(uploaded.url);
+            else mediaUploadFailed = true;
+          } catch (error) {
+            console.warn("Board image saved locally; cloud upload will retry:", error);
+            mediaUploadFailed = true;
           }
-          if (uploaded?.url) permanentPhotos.push(uploaded.url);
         }
       }
       setPhotos(permanentPhotos);
@@ -1446,13 +1454,18 @@ export default function LiveSession() {
             : (blob.type || "").includes("mpeg") || (blob.type || "").includes("mp3")
               ? "mp3"
               : "webm";
-          const uploadedAudio = await uploadPermanentMedia(selectedNotebook.id, {
-            file: blob, name: `recording-${selectedTopic.id}-p${topicPages.length + 1}.${ext}`,
-            mimeType: blob.type || "audio/webm", topicId: selectedTopic.id, role: "lecture_recording",
-          });
-          if (uploadedAudio?.url) {
-            recordingUrl = uploadedAudio.url;
-            setAudioUrl(uploadedAudio.url);
+          try {
+            const uploadedAudio = await uploadPermanentMedia(selectedNotebook.id, {
+              file: blob, name: `recording-${selectedTopic.id}-p${topicPages.length + 1}.${ext}`,
+              mimeType: blob.type || "audio/webm", topicId: selectedTopic.id, role: "lecture_recording",
+            });
+            if (uploadedAudio?.url) {
+              recordingUrl = uploadedAudio.url;
+              setAudioUrl(uploadedAudio.url);
+            } else mediaUploadFailed = true;
+          } catch (error) {
+            console.warn("Recording saved locally; cloud upload will retry:", error);
+            mediaUploadFailed = true;
           }
         }
       }
@@ -1799,6 +1812,54 @@ export default function LiveSession() {
     }
   };
 
+  const saveTranscriptEdits = async () => {
+    if (!selectedNotebook || !selectedTopic) {
+      setTranscript(editDraft);
+      setIsEditingTranscript(false);
+      toast({ title: "Transcript updated", description: "Save the page to keep it with this topic." });
+      return;
+    }
+    const text = editDraft.slice(0, 180_000);
+    try {
+      const existingDoc = parseTopicPayload(selectedTopic.extracted_text || selectedTopic.extractedText);
+      let pages = getTopicPages(existingDoc);
+      if (topicPages.length >= pages.length) pages = [...topicPages];
+      const idx = selectedPageIndex;
+      if (idx < 0 || idx >= pages.length) {
+        setTranscript(text);
+        setIsEditingTranscript(false);
+        toast({ title: "Transcript updated", description: "Save the page to store this edit." });
+        return;
+      }
+      pages = pages.map((pg, i) => i === idx ? { ...pg, transcript: text, segments: [] } : pg);
+      const content = JSON.stringify({ version: 2, pages } satisfies TopicPayload);
+      const offlineDraftId = `${user?.id || "local"}:${selectedNotebook.id}:${selectedTopic.id}:${idx}`;
+      if (user?.id) await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
+      setTranscript(text);
+      setSegments([]);
+      setTopicPages(pages);
+      setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content });
+      setIsEditingTranscript(false);
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Sign in to save transcript edits offline.");
+        await enqueueOfflineOperation({ userId: user.id, operationId: `live-transcript-edit-${selectedTopic.id}-${idx}-${Date.now()}`, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Transcript saved on this device", description: "It will sync when the connection returns." });
+        return;
+      }
+      try {
+        const response = await authFetch(`/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: selectedTopic.name, content }) });
+        if (!response.ok) throw new Error("Cloud save failed");
+        toast({ title: "Transcript saved" });
+      } catch {
+        if (!user?.id) throw new Error("Cloud save failed and no local account is available.");
+        await enqueueOfflineOperation({ userId: user.id, operationId: `live-transcript-edit-${selectedTopic.id}-${idx}-${Date.now()}`, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Transcript saved on this device", description: "Cloud is unreachable. Your edit is queued." });
+      }
+    } catch (error:any) {
+      toast({ title: "Could not save transcript", description: error?.message || "Local storage is unavailable.", variant: "destructive" });
+    }
+  };
+
   const saveNoteEdits = async () => {
     if (!selectedNotebook || !selectedTopic) return;
     const text = noteDraft;
@@ -1822,15 +1883,34 @@ export default function LiveSession() {
       );
       const doc: TopicPayload = { version: 2, pages };
       const content = JSON.stringify(doc);
-      const body = JSON.stringify({ name: selectedTopic.name, content });
-      const res = await authFetch(
-        `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
-        { method: "PUT", headers: { "Content-Type": "application/json" }, body }
-      );
-      if (!res.ok) throw new Error("Save failed");
+      const offlineDraftId = `${user?.id || "local"}:${selectedNotebook.id}:${selectedTopic.id}:${idx}`;
+      // Commit the edit locally before attempting the cloud request.
+      if (user?.id) {
+        await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
+      }
       setTopicPages(pages);
-      setSelectedTopic({ ...selectedTopic, extracted_text: content });
-      toast({ title: "Note saved" });
+      setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content });
+      const body = JSON.stringify({ name: selectedTopic.name, content });
+      if (!navigator.onLine) {
+        if (!user?.id) throw new Error("Sign in to save offline note edits.");
+        const operationId = `live-topic-edit-${selectedTopic.id}-${idx}-${Date.now()}`;
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Note saved on this device", description: "Your edit will sync when the connection returns." });
+        return;
+      }
+      try {
+        const res = await authFetch(
+          `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body }
+        );
+        if (!res.ok) throw new Error("Cloud save failed");
+        toast({ title: "Note saved" });
+      } catch (cloudError) {
+        if (!user?.id) throw cloudError;
+        const operationId = `live-topic-edit-${selectedTopic.id}-${idx}-${Date.now()}`;
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
+        toast({ title: "Note saved on this device", description: "Cloud is unreachable. Your edit is queued for sync." });
+      }
     } catch (e: any) {
       toast({ title: "Save failed", description: e?.message, variant: "destructive" });
     } finally {
@@ -1906,7 +1986,7 @@ export default function LiveSession() {
               </div>
               <div className="flex items-center gap-1">
                 <ThemeToggle />
-                <Button variant="ghost" size="icon" asChild><Link href="/dashboard"><ArrowLeft className="w-5 h-5" /></Link></Button>
+                <Button variant="outline" size="sm" asChild><Link href="/offline-library"><HardDrive className="w-4 h-4 mr-1" /> Offline files</Link></Button>\n                <Button variant="ghost" size="icon" asChild><Link href="/dashboard"><ArrowLeft className="w-5 h-5" /></Link></Button>
               </div>
             </div>
           </header>
@@ -2526,7 +2606,7 @@ export default function LiveSession() {
               <div className="space-y-2">
                 <textarea value={editDraft} onChange={(e) => setEditDraft(e.target.value)} className="w-full min-h-[240px] p-3 text-sm rounded-xl border bg-card focus:outline-none focus:ring-1 focus:ring-primary" />
                 <div className="flex gap-2">
-                  <Button size="sm" onClick={() => { setTranscript(editDraft); setIsEditingTranscript(false); toast({ title: "Transcript updated" }); }}>Save edits</Button>
+                  <Button size="sm" onClick={() => { void saveTranscriptEdits(); }}>Save edits</Button>
                   <Button size="sm" variant="ghost" onClick={() => setIsEditingTranscript(false)}>Cancel</Button>
                 </div>
               </div>

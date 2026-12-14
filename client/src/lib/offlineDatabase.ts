@@ -158,6 +158,13 @@ export async function getOfflineBlob(userId: string, id: string): Promise<{ blob
   return row ? { blob: row.blob, metadata: row.metadata || {} } : null;
 }
 
+export async function getOfflineBlobs(userId: string): Promise<Array<{ id: string; blob: Blob; metadata: Record<string, unknown>; updatedAt: number }>> {
+  if (!userId) return [];
+  await ensureLocalDb();
+  const rows = await localDb.blobs.where("userId").equals(userId).toArray();
+  return rows.map(({ id, blob, metadata, updatedAt }) => ({ id, blob, metadata: metadata || {}, updatedAt }));
+}
+
 export async function deleteOfflineBlob(userId: string, id: string): Promise<void> {
   if (!userId || !id) return;
   await ensureLocalDb();

@@ -77,9 +77,8 @@ export default function ProjectWorkspace() {
 
   const loadProjects = async () => {
     if (!user?.id) return;
+    setIsLoading(true);
     try {
-      const response = await apiRequest("GET", "/api/projects");
-      const data = await response.json();
       let cached = (await getLocalRecord<any[]>(user.id, "projects", "all")) || [];
       if (!cached.length) {
         try {
@@ -91,41 +90,42 @@ export default function ProjectWorkspace() {
           }
         } catch {}
       }
-      const pendingLocal = (Array.isArray(cached) ? cached : []).filter((project: any) => project?.isPendingSync);
-      const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
-      setProjects(merged);
-      await putLocalRecord(user.id, "projects", "all", merged);
-      if (merged.length > 0) {
-        setSelectedProject(merged[0]);
-        void loadProjectTasks(merged[0].id);
+      // Paint local projects before attempting any cloud request.
+      setProjects(Array.isArray(cached) ? cached : []);
+      if (cached.length) {
+        setSelectedProject(cached[0]);
+        await loadProjectTasks(cached[0].id);
+      } else {
+        setSelectedProject(null);
+        setTasks([]);
+      }
+      if (!navigator.onLine) return;
+
+      try {
+        const response = await apiRequest("GET", "/api/projects");
+        const data = await response.json();
+        const pendingLocal = cached.filter((project: any) => project?.isPendingSync || String(project?.id || "").startsWith("local-"));
+        const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
+        setProjects(merged);
+        await putLocalRecord(user.id, "projects", "all", merged);
+        if (merged.length && (!selectedProject || !merged.some((p:any)=>p.id===selectedProject.id))) {
+          setSelectedProject(merged[0]);
+          await loadProjectTasks(merged[0].id);
+        }
+      } catch (error) {
+        console.warn("Project cloud refresh failed; keeping device copy:", error);
       }
     } catch (error) {
-      console.error("Load projects error:", error);
-      try {
-        let cached = (await getLocalRecord<any[]>(user.id, "projects", "all")) || [];
-        if (!cached.length) {
-          try {
-            const legacy = JSON.parse(localStorage.getItem(`lenory:projects:${user.id}`) || "[]");
-            if (Array.isArray(legacy) && legacy.length) {
-              cached = legacy;
-              await putLocalRecord(user.id, "projects", "all", legacy);
-              localStorage.removeItem(`lenory:projects:${user.id}`);
-            }
-          } catch {}
-        }
-        setProjects(Array.isArray(cached) ? cached : []);
-        if (cached.length > 0) { setSelectedProject(cached[0]); await loadProjectTasks(cached[0].id); }
-      } catch { setProjects([]); }
+      console.error("Load local projects error:", error);
+      setProjects([]);
     } finally {
       setIsLoading(false);
     }
   };
 
   const loadProjectTasks = async (projectId: string) => {
-    if (!user?.id) return;
+    if (!user?.id || !projectId) return;
     try {
-      const response = await apiRequest("GET", `/api/projects/${projectId}/tasks`);
-      const data = await response.json();
       let cached = (await getLocalRecord<any[]>(user.id, "projectTasks", projectId)) || [];
       if (!cached.length) {
         try {
@@ -137,24 +137,21 @@ export default function ProjectWorkspace() {
           }
         } catch {}
       }
-      const pendingLocal = (Array.isArray(cached) ? cached : []).filter((task: any) => task?.isPendingSync);
-      const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
-      setTasks(merged);
-      await putLocalRecord(user.id, "projectTasks", projectId, merged);
-    } catch (error) {
-      console.error("Load tasks error:", error);
+      setTasks(Array.isArray(cached) ? cached : []);
+      if (!navigator.onLine || String(projectId).startsWith("local-")) return;
       try {
-        let cached = (await getLocalRecord<any[]>(user.id, "projectTasks", projectId)) || [];
-        if (!cached.length) {
-          const legacy = JSON.parse(localStorage.getItem(`lenory:project-tasks:${user.id}:${projectId}`) || "[]");
-          if (Array.isArray(legacy) && legacy.length) {
-            cached = legacy;
-            await putLocalRecord(user.id, "projectTasks", projectId, legacy);
-            localStorage.removeItem(`lenory:project-tasks:${user.id}:${projectId}`);
-          }
-        }
-        setTasks(Array.isArray(cached) ? cached : []);
-      } catch { setTasks([]); }
+        const response = await apiRequest("GET", `/api/projects/${projectId}/tasks`);
+        const data = await response.json();
+        const pendingLocal = cached.filter((task: any) => task?.isPendingSync || String(task?.id || "").startsWith("local-"));
+        const merged = [...(Array.isArray(data) ? data : []), ...pendingLocal.filter((local: any) => !(data || []).some((remote: any) => remote.id === local.id))];
+        setTasks(merged);
+        await putLocalRecord(user.id, "projectTasks", projectId, merged);
+      } catch (error) {
+        console.warn("Project task cloud refresh failed; keeping device copy:", error);
+      }
+    } catch (error) {
+      console.error("Load local project tasks error:", error);
+      setTasks([]);
     }
   };
 
@@ -348,14 +345,14 @@ export default function ProjectWorkspace() {
               >
                 <HelpCircle className="h-5 w-5" />
               </Button>
-              <ThemeToggle />
+              <Button variant="outline" size="sm" asChild><Link href="/offline-library"><FolderOpen className="h-4 w-4 mr-1" /> Offline files</Link></Button>\n              <ThemeToggle />
             </div>
           </div>
         </div>
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: showing the last projects and tasks saved on this device. Creating, editing and deleting require an internet connection.</div>}
+        {!isOnline && <div role="status" className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Offline mode: projects and tasks are loaded from this device. Your changes are saved locally and queued for sync.</div>}
         {/* Create New Project Section */}
         <Card className="mb-8 hover-elevate">
           <CardHeader>
@@ -373,7 +370,6 @@ export default function ProjectWorkspace() {
             />
             <Button 
               onClick={handleCreateProject}
-              disabled={!isOnline}
               data-testid="button-create-project"
               className="min-w-32"
             >
@@ -415,7 +411,6 @@ export default function ProjectWorkspace() {
                         e.stopPropagation();
                         handleDeleteProject(project.id);
                       }}
-                      disabled={!isOnline}
                       data-testid={`button-delete-project-${project.id}`}
                       className="h-8 w-8 p-0"
                     >
@@ -457,7 +452,6 @@ export default function ProjectWorkspace() {
               {/* Add New Task */}
               <div className="flex gap-2">
                 <Input
-                  disabled={!isOnline}
                   placeholder="Add a new task (e.g., Review Chapter 5)..."
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
@@ -467,7 +461,6 @@ export default function ProjectWorkspace() {
                 />
                 <Button 
                   onClick={handleCreateTask}
-                  disabled={!isOnline}
                   data-testid="button-add-task"
                 >
                   <Plus className="h-4 w-4 mr-2" />
@@ -491,7 +484,6 @@ export default function ProjectWorkspace() {
                       <button
                         onClick={() => handleToggleTask(task.id, task.status)}
                         className="flex-shrink-0 hover-elevate disabled:opacity-50"
-                        disabled={!isOnline}
                         data-testid={`button-toggle-task-${task.id}`}
                       >
                         {task.status === "completed" ? (
@@ -522,7 +514,6 @@ export default function ProjectWorkspace() {
                         size="sm"
                         variant="ghost"
                         onClick={() => handleDeleteTask(task.id)}
-                        disabled={!isOnline}
                         data-testid={`button-delete-task-${task.id}`}
                         className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                       >
