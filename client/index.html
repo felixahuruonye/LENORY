@@ -30,23 +30,47 @@
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ('serviceWorker' in navigator) {
+        // Remember whether this page was already controlled. The first-ever
+        // controller should not cause a reload, but an updated worker must.
+        const hadControllerAtLoad = Boolean(navigator.serviceWorker.controller);
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').then((registration) => {
+          navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(async (registration) => {
             console.log('SW registered:', registration.scope);
+
+            const activateWaitingWorker = (worker) => {
+              if (!worker) return;
+              window.__lenoryWaitingWorker = worker;
+              // The worker's cache is installed before it reaches "installed".
+              // Activate it now rather than leaving this app on an old shell.
+              worker.postMessage({ type: 'SKIP_WAITING' });
+            };
+
+            if (registration.waiting && navigator.serviceWorker.controller) {
+              activateWaitingWorker(registration.waiting);
+            }
+
             registration.addEventListener('updatefound', () => {
               const newWorker = registration.installing;
-              if (newWorker) newWorker.addEventListener('statechange', () => {
+              if (!newWorker) return;
+              newWorker.addEventListener('statechange', () => {
                 if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                  window.__lenoryWaitingWorker = newWorker;
+                  activateWaitingWorker(newWorker);
                   window.dispatchEvent(new CustomEvent('lenory:sw-update-available'));
                 }
               });
             });
-            registration.update();
+
+            // Force a fresh check on every app launch; do not reuse a cached
+            // service-worker script response.
+            await registration.update().catch((error) => console.warn('SW update check failed:', error));
           }).catch((error) => console.log('SW registration failed:', error));
         });
+
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (window.__lenoryUpdateConfirmed) window.location.reload();
+          if (hadControllerAtLoad && !window.__lenorySwReloadingForUpdate) {
+            window.__lenorySwReloadingForUpdate = true;
+            window.location.reload();
+          }
         });
       }
     </script>
