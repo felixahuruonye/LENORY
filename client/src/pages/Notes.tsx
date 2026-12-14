@@ -225,8 +225,20 @@ export default function KnowledgeBaseHome() {
         await putLocalRecord(user.id, "kbFolders", "all", [...current, folder]);
         return { offline: true, folder };
       }
-      const res = await apiRequest("POST", "/api/kb/folders", { name, description });
-      return res.json();
+      try {
+        const res = await apiRequest("POST", "/api/kb/folders", { name, description });
+        return res.json();
+      } catch (error) {
+        if (!user?.id) throw error;
+        const operationId = "kb-folder-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+        const folder: any = { id: "local-" + operationId, name, description: description || null, created_at: new Date().toISOString(), isPendingSync: true };
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "create-folder", recordId: folder.id, payload: { name, description, clientMutationId: operationId } });
+        const current = queryClient.getQueryData<Folder[]>(["/api/kb/folders"]) || [];
+        const next = [...current, folder];
+        queryClient.setQueryData(["/api/kb/folders"], next);
+        await putLocalRecord(user.id, "kbFolders", "all", next);
+        return { offline: true, folder };
+      }
     },
     onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });
@@ -252,8 +264,19 @@ export default function KnowledgeBaseHome() {
         await putLocalRecord(user.id, "kbFolders", "all", next);
         return { offline: true };
       }
-      await apiRequest("DELETE", `/api/kb/folders/${id}`);
-      return { offline: false };
+      try {
+        await apiRequest("DELETE", `/api/kb/folders/${id}`);
+        return { offline: false };
+      } catch (error) {
+        if (!user?.id) throw error;
+        const operationId = "kb-delete-folder-" + id + "-" + Date.now();
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "delete-folder", recordId: id, payload: { folderId: id } });
+        const current = queryClient.getQueryData<Folder[]>(["/api/kb/folders"]) || [];
+        const next = current.filter((folder) => folder.id !== id);
+        queryClient.setQueryData(["/api/kb/folders"], next);
+        await putLocalRecord(user.id, "kbFolders", "all", next);
+        return { offline: true };
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });
@@ -435,8 +458,21 @@ export default function KnowledgeBaseHome() {
         await putLocalRecord(user.id, "kbFiles", folderId, [...current, localFile]);
         return { offline: true, file: localFile };
       }
-      const res = await apiRequest("POST", `/api/kb/folders/${folderId}/files/text`, { name, content });
-      return res.json();
+      try {
+        const res = await apiRequest("POST", `/api/kb/folders/${folderId}/files/text`, { name, content });
+        return res.json();
+      } catch (error) {
+        if (!user?.id) throw error;
+        const operationId = "kb-text-" + (globalThis.crypto?.randomUUID?.() || Date.now().toString());
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "create-text", recordId: operationId, payload: { folderId, name, content, clientMutationId: operationId } });
+        const localFile: any = { id: "local-" + operationId, folder_id: folderId, name, file_type: "text", source_type: "text", file_size: content.length, extracted_text: content, created_at: new Date().toISOString(), isPendingSync: true };
+        const key = ["/api/kb/folders", folderId, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        const next = [...current, localFile];
+        queryClient.setQueryData(key, next);
+        await putLocalRecord(user.id, "kbFiles", folderId, next);
+        return { offline: true, file: localFile };
+      }
     },
     onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders", selectedFolder?.id, "files"] });
@@ -465,8 +501,20 @@ export default function KnowledgeBaseHome() {
         await putLocalRecord(user.id, "kbFiles", selectedFolder.id, next);
         return { offline: true };
       }
-      await apiRequest("DELETE", `/api/kb/folders/${selectedFolder.id}/files/${id}`);
-      return { offline: false };
+      try {
+        await apiRequest("DELETE", `/api/kb/folders/${selectedFolder.id}/files/${id}`);
+        return { offline: false };
+      } catch (error) {
+        if (!user?.id) throw error;
+        const operationId = "kb-delete-file-" + id + "-" + Date.now();
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "delete-file", recordId: id, payload: { folderId: selectedFolder.id, fileId: id } });
+        const key = ["/api/kb/folders", selectedFolder.id, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        const next = current.filter((file) => file.id !== id);
+        queryClient.setQueryData(key, next);
+        await putLocalRecord(user.id, "kbFiles", selectedFolder.id, next);
+        return { offline: true };
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders", selectedFolder?.id, "files"] });
@@ -497,8 +545,27 @@ export default function KnowledgeBaseHome() {
         await putLocalRecord(user.id, "kbFiles", selectedFolder.id, next);
         return { file: updated, offline: true };
       }
-      const response = await apiRequest("PUT", `/api/kb/folders/${selectedFolder.id}/files/${file.id}`, { name, content });
-      return { file: await response.json(), offline: false };
+      try {
+        const response = await apiRequest("PUT", `/api/kb/folders/${selectedFolder.id}/files/${file.id}`, { name, content });
+        const saved = await response.json();
+        const key = ["/api/kb/folders", selectedFolder.id, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        const next = current.map((item) => item.id === file.id ? saved : item);
+        queryClient.setQueryData(key, next);
+        if (user?.id) await putLocalRecord(user.id, "kbFiles", selectedFolder.id, next);
+        return { file: saved, offline: false };
+      } catch (error) {
+        if (!user?.id) throw error;
+        const operationId = "kb-update-" + file.id + "-" + Date.now();
+        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "knowledge-base", action: "update-file", recordId: file.id, payload: { folderId: selectedFolder.id, fileId: file.id, name, content } });
+        const updated = { ...file, name, extracted_text: content, file_size: content.length, updated_at: new Date().toISOString(), isPendingSync: true } as any;
+        const key = ["/api/kb/folders", selectedFolder.id, "files"];
+        const current = queryClient.getQueryData<KBFile[]>(key) || [];
+        const next = current.map((item) => item.id === file.id ? updated : item);
+        queryClient.setQueryData(key, next);
+        await putLocalRecord(user.id, "kbFiles", selectedFolder.id, next);
+        return { file: updated, offline: true };
+      }
     },
     onSuccess: (result: any) => {
       setViewingFile(result.file); setEditingFile(false);
