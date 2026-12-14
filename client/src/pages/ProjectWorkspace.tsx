@@ -370,7 +370,6 @@ export default function ProjectWorkspace() {
             />
             <Button 
               onClick={handleCreateProject}
-              disabled={!isOnline}
               data-testid="button-create-project"
               className="min-w-32"
             >
@@ -412,7 +411,6 @@ export default function ProjectWorkspace() {
                         e.stopPropagation();
                         handleDeleteProject(project.id);
                       }}
-                      disabled={!isOnline}
                       data-testid={`button-delete-project-${project.id}`}
                       className="h-8 w-8 p-0"
                     >
@@ -454,7 +452,6 @@ export default function ProjectWorkspace() {
               {/* Add New Task */}
               <div className="flex gap-2">
                 <Input
-                  disabled={!isOnline}
                   placeholder="Add a new task (e.g., Review Chapter 5)..."
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
@@ -464,7 +461,6 @@ export default function ProjectWorkspace() {
                 />
                 <Button 
                   onClick={handleCreateTask}
-                  disabled={!isOnline}
                   data-testid="button-add-task"
                 >
                   <Plus className="h-4 w-4 mr-2" />
@@ -488,7 +484,6 @@ export default function ProjectWorkspace() {
                       <button
                         onClick={() => handleToggleTask(task.id, task.status)}
                         className="flex-shrink-0 hover-elevate disabled:opacity-50"
-                        disabled={!isOnline}
                         data-testid={`button-toggle-task-${task.id}`}
                       >
                         {task.status === "completed" ? (
@@ -519,7 +514,6 @@ export default function ProjectWorkspace() {
                         size="sm"
                         variant="ghost"
                         onClick={() => handleDeleteTask(task.id)}
-                        disabled={!isOnline}
                         data-testid={`button-delete-task-${task.id}`}
                         className="h-8 w-8 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
                       >
