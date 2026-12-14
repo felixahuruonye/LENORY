@@ -421,10 +421,23 @@ export default function LiveSession() {
           } catch {}
         }
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const finalBlob = new Blob(chunksRef.current, { type: mimeType });
-        setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
-        stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        try {
+          if (!user?.id) throw new Error("Sign in is required to save this lecture on this device.");
+          // Commit the finalized recording before showing Stop as complete.
+          await putOfflineBlob(user.id, "live-recording-" + sessionIdRef.current, finalBlob, {
+            userId: user.id, notebookId: selectedNotebook?.id, topicId: selectedTopic?.id,
+            startedAt: Date.now(), role: "lecture_recording", name: "Lecture recording",
+            source: "write-my-note", mimeType: finalBlob.type || mimeType,
+          });
+          setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
+          toast({ title: "Recording saved on this device", description: "You can leave this recording and start another. Each recording stays in its own local lecture folder." });
+        } catch (error: any) {
+          toast({ title: "Recording could not be confirmed locally", description: error?.message || "Check device storage before leaving this recording.", variant: "destructive" });
+        } finally {
+          stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        }
       };
       recorder.start(2000);
       setIsRecording(true); setIsPaused(false); setShowStartRecCard(false);
