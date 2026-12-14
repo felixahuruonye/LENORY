@@ -42,7 +42,18 @@ export default function OfflineLibrary() {
     finally { setBusy(false); }
   }, [user?.id]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    const onResume = () => { if (document.visibilityState !== "hidden") void refresh(); };
+    window.addEventListener("pageshow", onResume);
+    window.addEventListener("focus", onResume);
+    document.addEventListener("visibilitychange", onResume);
+    return () => {
+      window.removeEventListener("pageshow", onResume);
+      window.removeEventListener("focus", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [refresh]);
 
   // Keep object URLs alive for as long as their local blobs are in the gallery.
   // This makes image thumbnails and the full-screen viewer work without internet.
@@ -136,8 +147,10 @@ export default function OfflineLibrary() {
       if (mediaType(item) === "file") continue;
       const notebookId = String(item.metadata.notebookId || "");
       const topicId = String(item.metadata.topicId || "");
-      const pageId = String(item.metadata.pageId || item.metadata.recordingId || "");
-      const groupId = [notebookId || "local", topicId || "unassigned", pageId || item.id.replace(/^live-(recording|photo)-/, "")].join(":");
+      // Media share a draft session while recording and a permanent page ID after saving.
+      const pageId = String(item.metadata.pageId || item.metadata.sessionId || item.metadata.draftSessionId ||
+        item.metadata.recordingId || item.id.replace(/^live-(recording|photo)-/, ""));
+      const groupId = [notebookId || "local", topicId || "unassigned", pageId].join(":");
       let group = groups.get(groupId);
       if (!group) {
         const pageLabel = pageId ? pageId.replace(/^page_/, "Lecture ") : "Saved lecture";
@@ -196,17 +209,21 @@ export default function OfflineLibrary() {
                   {folder.items.map(item => {
                     const type=mediaType(item), name=String(item.metadata.name || (type==="audio" ? "Lecture recording" : "Board image"));
                     return <div key={item.id} className="flex min-w-0 items-center gap-2 rounded-lg border p-2">
-                      <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center shrink-0">{type==="audio"?<Music className="w-4 h-4"/>:<ImageIcon className="w-4 h-4"/>}</div>
-                      <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{name}</p><p className="text-[11px] text-muted-foreground truncate">{item.blob.type || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p></div>
+                      {type==="image" && imageUrls[item.id] ? (
+                        <button type="button" onClick={()=>setPreviewImage({url:imageUrls[item.id],name})} className="w-12 h-12 rounded-md border bg-muted shrink-0 overflow-hidden" aria-label={`Open full image: ${name}`}>
+                          <img src={imageUrls[item.id]} alt={name} className="w-full h-full object-cover"/>
+                        </button>
+                      ) : (
+                        <div className="w-10 h-10 rounded-md bg-primary/10 flex items-center justify-center shrink-0">{type==="audio"?<Music className="w-5 h-5"/>:<ImageIcon className="w-5 h-5"/>}</div>
+                      )}
+                      <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{name}</p><p className="text-[11px] text-muted-foreground truncate">{item.blob.type || item.metadata.mimeType || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p></div>
                       {type==="audio" && <div className="flex shrink-0 items-center gap-1">
                         {currentAudioId === item.id && <span className="text-[10px] sm:text-[11px] font-semibold text-primary whitespace-nowrap">{isAudioPlaying ? "Playing" : "Paused"}</span>}
                         <Button size="icon" variant={currentAudioId === item.id && isAudioPlaying ? "secondary" : "ghost"} className="shrink-0" onClick={()=>void toggleAudio(item)} title={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"} aria-label={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"}>
                           {currentAudioId === item.id && isAudioPlaying ? <Pause className="w-4 h-4"/> : <Play className="w-4 h-4"/>}
                         </Button>
                       </div>}
-                      {type==="image" && imageUrls[item.id] && <button type="button" onClick={()=>setPreviewImage({url:imageUrls[item.id],name})} className="w-12 h-12 shrink-0 overflow-hidden rounded-md border bg-muted" aria-label={`Preview ${name}`}>
-                        <img src={imageUrls[item.id]} alt={name} className="h-full w-full object-cover"/>
-                      </button>}
+                      {type==="image" && imageUrls[item.id] && <span className="text-[10px] text-muted-foreground shrink-0">Tap image</span>}
                       <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>downloadBlob(item)} title="Download"><Download className="w-4 h-4"/></Button>
                       <Button size="icon" variant="ghost" className="shrink-0" onClick={async()=>{if(confirm("Delete this local file from this device?")){await deleteOfflineBlob(user!.id,item.id);await refresh();}}} title="Delete local copy"><Trash2 className="w-4 h-4"/></Button>
                     </div>;
