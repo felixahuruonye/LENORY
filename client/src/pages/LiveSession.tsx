@@ -286,6 +286,8 @@ export default function LiveSession() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const sessionIdRef = useRef(`rec_${Date.now()}`);
+  const offlineGalleryOpenKeyRef = useRef<string | null>(null);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
 
   const firstName = user?.firstName || user?.email?.split("@")[0] || "there";
 
@@ -1676,6 +1678,75 @@ export default function LiveSession() {
     setLocation(`/chat?newFolderSession=${selectedNotebook.id}&folderName=${name}`);
   };
 
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => { window.removeEventListener("online", handleOnline); window.removeEventListener("offline", handleOffline); };
+  }, []);
+
+  // Open a saved lecture directly from Offline Library and reuse Topic File's
+  // existing transcription / note-generation flow with its local audio Blob.
+  useEffect(() => {
+    if (!user?.id || offlineGalleryOpenKeyRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("offlineGenerate") !== "1") return;
+    const notebookId = params.get("notebookId") || "";
+    const topicId = params.get("topicId") || "";
+    const pageId = params.get("pageId") || "";
+    if (!notebookId || !topicId) return;
+    if (!selectedNotebook || selectedNotebook.id !== notebookId) {
+      const notebook = folders.find((item) => item.id === notebookId);
+      if (notebook) { setSelectedNotebook(notebook); setView("notebook"); }
+      return;
+    }
+    if (topicsLoading) return;
+    const topic = topicFiles.find((item) => item.id === topicId);
+    if (!topic) return;
+    const pages = getTopicPages(parseTopicPayload(topic.extracted_text || topic.extractedText));
+    const pageIndex = Math.max(0, pages.findIndex((page) => page.id === pageId));
+    const page = pages[pageIndex];
+    if (!page) return;
+    offlineGalleryOpenKeyRef.current = `${notebookId}:${topicId}:${page.id}`;
+    setSelectedTopic(topic);
+    setTopicPages(pages);
+    setSelectedPageIndex(pageIndex);
+    const pageState = loadPageIntoState(page);
+    setTranscript(pageState.transcript);
+    setFormattedNotes(pageState.formattedNotes);
+    setSegments(pageState.segments);
+    setRecordingDuration(pageState.duration);
+    setDetectedLanguage(pageState.language);
+    setPhotos(pageState.photos);
+    setAudioUrl(pageState.recordingUrl || null);
+    setAudioBlobs([]);
+    setTopicTab("live");
+    setView("recording");
+    const recordingId = page.recordingBlobId ? "live-recording-" + page.recordingBlobId : "";
+    if (recordingId) {
+      void getOfflineBlob(user.id, recordingId).then((saved) => {
+        if (!saved) {
+          if (!pageState.recordingUrl) toast({ title: "Recording not found on this device", description: "The lecture metadata exists, but its audio file is missing.", variant: "destructive" });
+          return;
+        }
+        const localUrl = URL.createObjectURL(saved.blob);
+        setAudioBlobs([saved.blob]);
+        setAudioUrl(localUrl);
+        if (!pageState.duration) {
+          const audio = new Audio(localUrl);
+          audio.onloadedmetadata = () => { if (Number.isFinite(audio.duration) && audio.duration > 0) setRecordingDuration(Math.round(audio.duration)); };
+        }
+      }).catch((error) => toast({ title: "Could not open saved recording", description: error?.message || "Local audio could not be read.", variant: "destructive" }));
+    }
+    if (page.photoBlobIds?.length) {
+      void Promise.all(page.photoBlobIds.map((id) => getOfflineBlob(user.id, id))).then((rows) => {
+        const localPhotos = rows.filter(Boolean).map((row) => URL.createObjectURL(row!.blob));
+        setPhotos([...(page.photos || []), ...localPhotos]);
+      });
+    }
+  }, [user?.id, folders, selectedNotebook?.id, topicsLoading, topicFiles, toast]);
+
   if (authLoading) return <div className="min-h-screen flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
 
   const handleDigitizeComplete = async (result: DigitizeResult) => {
@@ -1892,57 +1963,56 @@ export default function LiveSession() {
 
   const saveNoteEdits = async () => {
     if (!selectedNotebook || !selectedTopic) return;
-    const text = noteDraft;
-    setFormattedNotes(text);
-    setNoteEditing(false);
-    // Update the current page in place (edit only — does not create a new page)
+    const text = noteDraft.slice(0, 180_000);
+    const idx = selectedPageIndex;
     try {
       setIsSaving(true);
       const existingDoc = parseTopicPayload(selectedTopic.extracted_text || selectedTopic.extractedText);
       let pages = getTopicPages(existingDoc);
       if (topicPages.length >= pages.length) pages = [...topicPages];
-      const idx = selectedPageIndex;
-      if (idx < 0 || idx >= pages.length) {
-        // Fall back to append via normal save
-        setFormattedNotes(text);
-        await saveToTopic();
-        return;
-      }
-      pages = pages.map((pg, i) =>
-        i === idx ? { ...pg, formattedNotes: text.slice(0, 180_000) } : pg
-      );
-      const doc: TopicPayload = { version: 2, pages };
-      const content = JSON.stringify(doc);
-      const offlineDraftId = `${user?.id || "local"}:${selectedNotebook.id}:${selectedTopic.id}:${idx}`;
-      // Commit the edit locally before attempting the cloud request.
-      if (user?.id) {
-        await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
-      }
+      if (idx < 0 || idx >= pages.length) throw new Error("This note page could not be found. Reopen the topic and try again.");
+      pages = pages.map((pg, i) => i === idx ? { ...pg, formattedNotes: text } : pg);
+      const content = JSON.stringify({ version: 2, pages } satisfies TopicPayload);
+      const offlineDraftId = user?.id ? `${user.id}:${selectedNotebook.id}:${selectedTopic.id}:${idx}` : null;
+      if (!user?.id || !offlineDraftId) throw new Error("Sign in to save note edits on this device.");
+      await idbPutDraft({ id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id, topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now() });
+      const updatedTopic = { ...selectedTopic, extracted_text: content, extractedText: content, size_bytes: new Blob([content]).size };
       setTopicPages(pages);
-      setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content });
-      const body = JSON.stringify({ name: selectedTopic.name, content });
+      setSelectedTopic(updatedTopic);
+      setFormattedNotes(text);
+      const queueCloudSave = async () => enqueueOfflineOperation({
+        userId: user.id!,
+        operationId: `live-note-edit-${selectedTopic.id}-${idx}-${Date.now()}`,
+        entity: "live-session",
+        action: "update-topic-page",
+        recordId: selectedTopic.id,
+        payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId },
+      });
       if (!navigator.onLine) {
-        if (!user?.id) throw new Error("Sign in to save offline note edits.");
-        const operationId = `live-topic-edit-${selectedTopic.id}-${idx}-${Date.now()}`;
-        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
-        toast({ title: "Note saved on this device", description: "Your edit will sync when the connection returns." });
+        await queueCloudSave();
+        setNoteEditing(false);
+        toast({ title: "Note saved on this device", description: "Your edit is safely stored and will sync when internet returns." });
         return;
       }
       try {
-        const res = await authFetch(
-          `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
-          { method: "PUT", headers: { "Content-Type": "application/json" }, body }
-        );
-        if (!res.ok) throw new Error("Cloud save failed");
-        toast({ title: "Note saved" });
-      } catch (cloudError) {
-        if (!user?.id) throw cloudError;
-        const operationId = `live-topic-edit-${selectedTopic.id}-${idx}-${Date.now()}`;
-        await enqueueOfflineOperation({ userId: user.id, operationId, entity: "live-session", action: "update-topic-page", recordId: selectedTopic.id, payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId } });
-        toast({ title: "Note saved on this device", description: "Cloud is unreachable. Your edit is queued for sync." });
+        const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: selectedTopic.name, content }),
+        });
+        if (!res.ok) {
+          const error = await res.json().catch(() => ({}));
+          throw new Error(error.message || error.error || `Cloud save failed (${res.status})`);
+        }
+        await idbDeleteDraft(offlineDraftId);
+        setNoteEditing(false);
+        toast({ title: "Note saved", description: "Your edited note is saved to LENORY and this device." });
+      } catch {
+        await queueCloudSave();
+        setNoteEditing(false);
+        toast({ title: "Note saved on this device", description: "Cloud is unreachable. Your edit is queued and will sync automatically." });
       }
     } catch (e: any) {
-      toast({ title: "Save failed", description: e?.message, variant: "destructive" });
+      toast({ title: "Note not saved", description: e?.message || "Could not save this note. Your editor remains open so you can retry.", variant: "destructive" });
     } finally {
       setIsSaving(false);
     }
@@ -2580,10 +2650,14 @@ export default function LiveSession() {
               )}
               {!isRecording && audioUrl && (
                 <>
-                  <Button size="lg" className="gap-2 px-8" onClick={transcribeAudio} disabled={isTranscribing}>
-                    {isTranscribing ? <Loader2 className="w-5 h-5 animate-spin" /> : <BookOpen className="w-5 h-5" />}Generate My Notes
+                  <Button size="lg" className="gap-2 px-8" onClick={transcribeAudio} disabled={!isOnline || isTranscribing || !audioBlobs.length} title={!isOnline ? "Reconnect to generate your note" : "Generate your Smart Note"}>
+                    {isTranscribing ? <Loader2 className="w-5 h-5 animate-spin" /> : <BookOpen className="w-5 h-5" />}Generate My Note
                   </Button>
-                  <Button variant="outline" size="lg" onClick={() => setShowStartRecCard(true)}>Record Again</Button>
+                  {!isOnline && selectedTopic && <Button size="lg" variant="outline" className="w-full max-w-sm gap-2" onClick={() => void saveToTopic()} disabled={isSaving || !audioBlobs.length}>
+                    {isSaving ? <Loader2 className="w-4 h-4 animate-spin"/> : <Save className="w-4 h-4"/>}Save Recording Offline
+                  </Button>}
+                  <Button variant="outline" size="lg" onClick={() => setShowStartRecCard(true)}>Record Another</Button>
+                  {!isOnline && <p className="text-xs text-muted-foreground text-center">Save this recording to the topic before starting another. Generate My Note becomes available when you reconnect.</p>}
                 </>
               )}
             </div>
@@ -2629,7 +2703,7 @@ export default function LiveSession() {
             {!transcript && !isTranscribing && audioUrl && (
               <div className="text-center space-y-3 py-8">
                 <p className="text-sm text-muted-foreground">Audio ready. Generate a transcript.</p>
-                <Button onClick={transcribeAudio} className="gap-2"><BookOpen className="w-4 h-4" />Generate My Notes</Button>
+                <Button onClick={transcribeAudio} className="gap-2" disabled={!isOnline || !audioBlobs.length}><BookOpen className="w-4 h-4" />Generate My Note</Button>
               </div>
             )}
             {isEditingTranscript ? (

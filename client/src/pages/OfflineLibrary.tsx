@@ -1,52 +1,48 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "wouter";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { getLocalRecords, getOfflineBlobs, deleteOfflineBlob } from "@/lib/offlineDatabase";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, RefreshCw, Download, Play, Image as ImageIcon, Music, FolderOpen, FileText, Briefcase, Trash2, HardDrive } from "lucide-react";
+import { ArrowLeft, RefreshCw, Download, Play, Image as ImageIcon, Music, FolderOpen, Briefcase, Trash2, HardDrive, Sparkles, ChevronDown, ChevronRight } from "lucide-react";
 
 type LocalBlob = { id: string; blob: Blob; metadata: Record<string, unknown>; updatedAt: number };
 type LocalItem = { id: string; value: any; updatedAt: number };
+type LectureFolder = { id: string; notebookId: string; topicId: string; pageId: string; title: string; items: LocalBlob[] };
 
 export default function OfflineLibrary() {
   const { user } = useAuth();
+  const [, setLocation] = useLocation();
   const [blobs, setBlobs] = useState<LocalBlob[]>([]);
   const [kbFolders, setKbFolders] = useState<any[]>([]);
   const [kbFiles, setKbFiles] = useState<LocalItem[]>([]);
   const [projects, setProjects] = useState<any[]>([]);
   const [busy, setBusy] = useState(true);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
+  const [expanded, setExpanded] = useState<string[]>([]);
 
   const refresh = useCallback(async () => {
     if (!user?.id) return;
     setBusy(true);
     try {
       const [savedBlobs, folders, files, projectRows] = await Promise.all([
-        getOfflineBlobs(user.id),
-        getLocalRecords<any[]>(user.id, "kbFolders"),
-        getLocalRecords<any[]>(user.id, "kbFiles"),
-        getLocalRecords<any[]>(user.id, "projects"),
+        getOfflineBlobs(user.id), getLocalRecords<any[]>(user.id, "kbFolders"),
+        getLocalRecords<any[]>(user.id, "kbFiles"), getLocalRecords<any[]>(user.id, "projects"),
       ]);
       setBlobs(savedBlobs.sort((a,b) => b.updatedAt-a.updatedAt));
       setKbFolders(folders.flatMap(row => Array.isArray(row.value) ? row.value : []));
-      setKbFiles(files);
-      setProjects(projectRows.flatMap(row => Array.isArray(row.value) ? row.value : []));
-    } catch (error) {
-      console.error("Could not read offline library:", error);
-    } finally { setBusy(false); }
+      setKbFiles(files); setProjects(projectRows.flatMap(row => Array.isArray(row.value) ? row.value : []));
+    } catch (error) { console.error("Could not read offline library:", error); }
+    finally { setBusy(false); }
   }, [user?.id]);
 
   useEffect(() => { void refresh(); }, [refresh]);
-
-  const downloadBlob = (item: LocalBlob) => {
-    const url = URL.createObjectURL(item.blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = String(item.metadata.name || item.id);
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  };
+  useEffect(() => {
+    const online = () => setIsOnline(true), offline = () => setIsOnline(false);
+    window.addEventListener("online", online); window.addEventListener("offline", offline);
+    return () => { window.removeEventListener("online", online); window.removeEventListener("offline", offline); };
+  }, []);
 
   const mediaType = (item: LocalBlob) => {
     const role = String(item.metadata.role || "");
@@ -54,42 +50,94 @@ export default function OfflineLibrary() {
     if (role.includes("recording") || item.blob.type.startsWith("audio/")) return "audio";
     return "file";
   };
+  const topicNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of kbFiles) if (Array.isArray(row.value)) for (const file of row.value) if (file?.id) map.set(String(file.id), String(file.name || "Lecture"));
+    return map;
+  }, [kbFiles]);
+  const notebookNames = useMemo(() => new Map<string, string>(kbFolders.map(folder => [String(folder.id), String(folder.name || "Notebook")])), [kbFolders]);
+  const lectureFolders = useMemo<LectureFolder[]>(() => {
+    const groups = new Map<string, LectureFolder>();
+    for (const item of blobs) {
+      if (mediaType(item) === "file") continue;
+      const notebookId = String(item.metadata.notebookId || "");
+      const topicId = String(item.metadata.topicId || "");
+      const pageId = String(item.metadata.pageId || item.metadata.recordingId || "");
+      const groupId = [notebookId || "local", topicId || "unassigned", pageId || item.id.replace(/^live-(recording|photo)-/, "")].join(":");
+      let group = groups.get(groupId);
+      if (!group) {
+        const pageLabel = pageId ? pageId.replace(/^page_/, "Lecture ") : "Saved lecture";
+        group = { id: groupId, notebookId, topicId, pageId, title: topicNames.get(topicId) || pageLabel, items: [] };
+        groups.set(groupId, group);
+      }
+      group.items.push(item);
+    }
+    return [...groups.values()].sort((a,b) => Math.max(...b.items.map(x=>x.updatedAt)) - Math.max(...a.items.map(x=>x.updatedAt)));
+  }, [blobs, topicNames]);
+
+  const downloadBlob = (item: LocalBlob) => {
+    const url = URL.createObjectURL(item.blob), a = document.createElement("a");
+    a.href = url; a.download = String(item.metadata.name || item.id); a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+  const toggleFolder = (id: string) => setExpanded(current => current.includes(id) ? current.filter(x=>x!==id) : [...current,id]);
+  const generateNote = (folder: LectureFolder) => {
+    if (!isOnline || !folder.notebookId || !folder.topicId) return;
+    setLocation(`/live-session?offlineGenerate=1&notebookId=${encodeURIComponent(folder.notebookId)}&topicId=${encodeURIComponent(folder.topicId)}&pageId=${encodeURIComponent(folder.pageId)}`);
+  };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center gap-3">
-          <Link href="/dashboard"><Button variant="ghost" size="icon"><ArrowLeft className="w-5 h-5"/></Button></Link>
+        <div className="max-w-4xl mx-auto w-full px-3 sm:px-4 py-3 flex items-center gap-2 sm:gap-3">
+          <Link href="/dashboard"><Button variant="ghost" size="icon" className="shrink-0"><ArrowLeft className="w-5 h-5"/></Button></Link>
           <div className="flex-1 min-w-0"><h1 className="font-bold text-lg">Offline Library</h1><p className="text-xs text-muted-foreground">Files saved on this device</p></div>
-          <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={busy}><RefreshCw className={`w-4 h-4 mr-2 ${busy ? "animate-spin" : ""}`}/>Refresh</Button>
+          <Badge variant={isOnline ? "outline" : "secondary"} className="shrink-0">{isOnline ? "Online" : "Offline"}</Badge>
+          <Button size="sm" variant="outline" className="shrink-0 px-2 sm:px-3" onClick={() => void refresh()} disabled={busy}><RefreshCw className={`w-4 h-4 sm:mr-2 ${busy ? "animate-spin" : ""}`}/><span className="hidden sm:inline">Refresh</span></Button>
         </div>
       </header>
-      <main className="max-w-4xl mx-auto p-4 space-y-6">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <main className="w-full max-w-4xl mx-auto px-3 sm:px-4 py-4 space-y-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
           <Card><CardContent className="p-3"><Music className="w-5 h-5 mb-2 text-primary"/><p className="text-xl font-bold">{blobs.filter(x=>mediaType(x)==="audio").length}</p><p className="text-xs text-muted-foreground">Recordings</p></CardContent></Card>
           <Card><CardContent className="p-3"><ImageIcon className="w-5 h-5 mb-2 text-primary"/><p className="text-xl font-bold">{blobs.filter(x=>mediaType(x)==="image").length}</p><p className="text-xs text-muted-foreground">Board images</p></CardContent></Card>
           <Card><CardContent className="p-3"><FolderOpen className="w-5 h-5 mb-2 text-primary"/><p className="text-xl font-bold">{kbFolders.length}</p><p className="text-xs text-muted-foreground">KB folders</p></CardContent></Card>
           <Card><CardContent className="p-3"><Briefcase className="w-5 h-5 mb-2 text-primary"/><p className="text-xl font-bold">{projects.length}</p><p className="text-xs text-muted-foreground">Projects</p></CardContent></Card>
         </div>
-
-        <section className="space-y-3">
-          <div className="flex items-center justify-between"><h2 className="font-semibold flex items-center gap-2"><HardDrive className="w-4 h-4"/> Saved recordings and images</h2><Badge variant="secondary">{blobs.length} files</Badge></div>
-          {!blobs.length && !busy && <Card><CardContent className="p-6 text-center text-sm text-muted-foreground">No local media saved yet. Record a lecture or capture a board image and it will appear here.</CardContent></Card>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            {blobs.map(item => {
-              const type=mediaType(item);
-              const name=String(item.metadata.name || (type==="audio" ? "Lecture recording" : type==="image" ? "Board image" : item.id));
-              return <Card key={item.id}><CardContent className="p-3 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">{type==="audio"?<Music className="w-5 h-5"/>:type==="image"?<ImageIcon className="w-5 h-5"/>:<FileText className="w-5 h-5"/>}</div>
-                <div className="flex-1 min-w-0"><p className="font-medium text-sm truncate">{name}</p><p className="text-xs text-muted-foreground">{item.blob.type || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p><Badge variant="outline" className="mt-1 text-[10px]">Saved on device</Badge></div>
-                {type==="audio" && <Button size="icon" variant="ghost" onClick={()=>{const u=URL.createObjectURL(item.blob);const a=new Audio(u);void a.play();a.onended=()=>URL.revokeObjectURL(u);}} title="Play"><Play className="w-4 h-4"/></Button>}
-                <Button size="icon" variant="ghost" onClick={()=>downloadBlob(item)} title="Download"><Download className="w-4 h-4"/></Button>
-                <Button size="icon" variant="ghost" onClick={async()=>{if(confirm("Delete this local file from this device?")){await deleteOfflineBlob(user!.id,item.id);await refresh();}}} title="Delete local copy"><Trash2 className="w-4 h-4"/></Button>
+        <section className="space-y-3 min-w-0">
+          <div className="flex items-center justify-between gap-2"><h2 className="font-semibold flex items-center gap-2 min-w-0"><HardDrive className="w-4 h-4 shrink-0"/><span className="truncate">Saved recordings and board images</span></h2><Badge variant="secondary" className="shrink-0">{lectureFolders.length} folders</Badge></div>
+          {!lectureFolders.length && !busy && <Card><CardContent className="p-5 text-center text-sm text-muted-foreground">No local lecture media saved yet. Stop a recording and choose Save Recording Offline to create its folder.</CardContent></Card>}
+          <div className="space-y-3">
+            {lectureFolders.map(folder => {
+              const opened = expanded.includes(folder.id);
+              const audioCount = folder.items.filter(x=>mediaType(x)==="audio").length;
+              const imageCount = folder.items.filter(x=>mediaType(x)==="image").length;
+              const notebookName = notebookNames.get(folder.notebookId) || "Offline recordings";
+              return <Card key={folder.id} className="overflow-hidden"><CardContent className="p-0">
+                <button type="button" onClick={()=>toggleFolder(folder.id)} className="w-full min-w-0 flex items-center gap-3 p-3 sm:p-4 text-left hover:bg-muted/40">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0"><FolderOpen className="w-5 h-5 text-primary"/></div>
+                  <div className="flex-1 min-w-0"><p className="font-semibold text-sm truncate">{folder.title}</p><p className="text-xs text-muted-foreground truncate">{notebookName} · {audioCount} recording{audioCount===1?"":"s"} · {imageCount} board image{imageCount===1?"":"s"}</p></div>
+                  {opened ? <ChevronDown className="w-4 h-4 shrink-0"/> : <ChevronRight className="w-4 h-4 shrink-0"/>}
+                </button>
+                {opened && <div className="border-t p-3 sm:p-4 space-y-3"><div className="space-y-2">
+                  {folder.items.map(item => {
+                    const type=mediaType(item), name=String(item.metadata.name || (type==="audio" ? "Lecture recording" : "Board image"));
+                    return <div key={item.id} className="flex min-w-0 items-center gap-2 rounded-lg border p-2">
+                      <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center shrink-0">{type==="audio"?<Music className="w-4 h-4"/>:<ImageIcon className="w-4 h-4"/>}</div>
+                      <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{name}</p><p className="text-[11px] text-muted-foreground truncate">{item.blob.type || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p></div>
+                      {type==="audio" && <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>{const u=URL.createObjectURL(item.blob), a=new Audio(u);void a.play();a.onended=()=>URL.revokeObjectURL(u);}} title="Play"><Play className="w-4 h-4"/></Button>}
+                      <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>downloadBlob(item)} title="Download"><Download className="w-4 h-4"/></Button>
+                      <Button size="icon" variant="ghost" className="shrink-0" onClick={async()=>{if(confirm("Delete this local file from this device?")){await deleteOfflineBlob(user!.id,item.id);await refresh();}}} title="Delete local copy"><Trash2 className="w-4 h-4"/></Button>
+                    </div>;
+                  })}
+                </div><div className="flex flex-col sm:flex-row gap-2">
+                  <Button className="w-full sm:w-auto gap-2" disabled={!isOnline || !folder.notebookId || !folder.topicId || !folder.items.some(x=>mediaType(x)==="audio")} onClick={()=>generateNote(folder)}><Sparkles className="w-4 h-4"/>Generate My Note</Button>
+                  {!isOnline && <p className="text-xs text-muted-foreground self-center">Connect to the internet to generate your Smart Note.</p>}
+                  {isOnline && !folder.items.some(x=>mediaType(x)==="audio") && <p className="text-xs text-muted-foreground self-center">This folder has no saved recording.</p>}
+                </div></div>}
               </CardContent></Card>;
             })}
           </div>
         </section>
-
         <section className="space-y-3">
           <h2 className="font-semibold flex items-center gap-2"><FolderOpen className="w-4 h-4"/> Knowledge Base saved locally</h2>
           <Card><CardContent className="p-4 space-y-2">
@@ -98,7 +146,6 @@ export default function OfflineLibrary() {
             <Link href="/knowledge-base"><Button variant="outline" size="sm">Open Knowledge Base</Button></Link>
           </CardContent></Card>
         </section>
-
         <section className="space-y-3">
           <h2 className="font-semibold flex items-center gap-2"><Briefcase className="w-4 h-4"/> Project Workspace saved locally</h2>
           <Card><CardContent className="p-4 space-y-2">
