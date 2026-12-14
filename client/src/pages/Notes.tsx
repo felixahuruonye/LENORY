@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
-import { enqueueOfflineOperation, putLocalRecord, putOfflineBlob, getOfflineBlob } from "@/lib/offlineDatabase";
+import { enqueueOfflineOperation, putLocalRecord, putOfflineBlob, getOfflineBlob, getLocalRecord } from "@/lib/offlineDatabase";
 import { supabase } from "@/lib/supabase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -163,8 +163,19 @@ export default function KnowledgeBaseHome() {
   const { data: folders = [], isLoading: foldersLoading, refetch: refetchFolders } = useQuery<Folder[]>({
     queryKey: ["/api/kb/folders"],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/kb/folders");
-      return res.json();
+      const local = user?.id ? await getLocalRecord<Folder[]>(user.id, "kbFolders", "all") : null;
+      if (!navigator.onLine) return Array.isArray(local) ? local : [];
+      try {
+        const res = await apiRequest("GET", "/api/kb/folders");
+        const remote = await res.json();
+        const merged = Array.isArray(remote) ? remote : [];
+        await queryClient.setQueryData(["/api/kb/folders"], merged);
+        if (user?.id) await putLocalRecord(user.id, "kbFolders", "all", merged);
+        return merged;
+      } catch (error) {
+        if (Array.isArray(local)) return local;
+        throw error;
+      }
     },
   });
 
@@ -173,9 +184,20 @@ export default function KnowledgeBaseHome() {
     queryKey: ["/api/kb/folders", selectedFolder?.id, "files"],
     queryFn: async () => {
       if (!selectedFolder) return [];
-      const res = await apiRequest("GET", `/api/kb/folders/${selectedFolder.id}`);
-      const data = await res.json();
-      return Array.isArray(data) ? data : (data.files || []);
+      const local = user?.id ? await getLocalRecord<KBFile[]>(user.id, "kbFiles", selectedFolder.id) : null;
+      if (!navigator.onLine || String(selectedFolder.id).startsWith("local-")) return Array.isArray(local) ? local : [];
+      try {
+        const res = await apiRequest("GET", `/api/kb/folders/${selectedFolder.id}`);
+        const data = await res.json();
+        const remote = Array.isArray(data) ? data : (data.files || []);
+        const pending = (Array.isArray(local) ? local : []).filter((file:any) => file?.isPendingSync);
+        const merged = [...remote, ...pending.filter((file:any) => !remote.some((item:any) => item.id === file.id))];
+        if (user?.id) await putLocalRecord(user.id, "kbFiles", selectedFolder.id, merged);
+        return merged;
+      } catch (error) {
+        if (Array.isArray(local)) return local;
+        throw error;
+      }
     },
     enabled: !!selectedFolder,
   });
