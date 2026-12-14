@@ -48,6 +48,11 @@ export default function OfflineLibrary() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const mediaGroups = Array.from(blobs.reduce((groups, item) => {
+    const key = String(item.metadata.pageId || item.metadata.sessionId || item.metadata.topicId || item.id);
+    const current = groups.get(key) || [];
+    current.push(item); groups.set(key, current); return groups;
+  }, new Map<string, LocalBlob[]>()).entries());
   const mediaType = (item: LocalBlob) => {
     const role = String(item.metadata.role || "");
     if (role.includes("photo") || item.blob.type.startsWith("image/")) return "image";
@@ -58,13 +63,13 @@ export default function OfflineLibrary() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center gap-3">
+        <div className="w-full max-w-4xl mx-auto px-3 sm:px-4 py-3 flex items-center gap-2 sm:gap-3 min-w-0">
           <Link href="/dashboard"><Button variant="ghost" size="icon"><ArrowLeft className="w-5 h-5"/></Button></Link>
           <div className="flex-1 min-w-0"><h1 className="font-bold text-lg">Offline Library</h1><p className="text-xs text-muted-foreground">Files saved on this device</p></div>
-          <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={busy}><RefreshCw className={`w-4 h-4 mr-2 ${busy ? "animate-spin" : ""}`}/>Refresh</Button>
+          <Button size="sm" variant="outline" className="shrink-0 px-2 sm:px-3" onClick={() => void refresh()} disabled={busy}><RefreshCw className={`w-4 h-4 sm:mr-2 ${busy ? "animate-spin" : ""}`}/><span className="hidden sm:inline">Refresh</span></Button>
         </div>
       </header>
-      <main className="max-w-4xl mx-auto p-4 space-y-6">
+      <main className="w-full max-w-4xl mx-auto px-3 py-4 sm:p-4 space-y-5 overflow-x-hidden">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Card><CardContent className="p-3"><Music className="w-5 h-5 mb-2 text-primary"/><p className="text-xl font-bold">{blobs.filter(x=>mediaType(x)==="audio").length}</p><p className="text-xs text-muted-foreground">Recordings</p></CardContent></Card>
           <Card><CardContent className="p-3"><ImageIcon className="w-5 h-5 mb-2 text-primary"/><p className="text-xl font-bold">{blobs.filter(x=>mediaType(x)==="image").length}</p><p className="text-xs text-muted-foreground">Board images</p></CardContent></Card>
@@ -75,18 +80,32 @@ export default function OfflineLibrary() {
         <section className="space-y-3">
           <div className="flex items-center justify-between"><h2 className="font-semibold flex items-center gap-2"><HardDrive className="w-4 h-4"/> Saved recordings and images</h2><Badge variant="secondary">{blobs.length} files</Badge></div>
           {!blobs.length && !busy && <Card><CardContent className="p-6 text-center text-sm text-muted-foreground">No local media saved yet. Record a lecture or capture a board image and it will appear here.</CardContent></Card>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            {blobs.map(item => {
-              const type=mediaType(item);
-              const name=String(item.metadata.name || (type==="audio" ? "Lecture recording" : type==="image" ? "Board image" : item.id));
-              return <Card key={item.id}><CardContent className="p-3 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">{type==="audio"?<Music className="w-5 h-5"/>:type==="image"?<ImageIcon className="w-5 h-5"/>:<FileText className="w-5 h-5"/>}</div>
-                <div className="flex-1 min-w-0"><p className="font-medium text-sm truncate">{name}</p><p className="text-xs text-muted-foreground">{item.blob.type || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p><Badge variant="outline" className="mt-1 text-[10px]">Saved on device</Badge></div>
-                {type==="audio" && <Button size="icon" variant="ghost" onClick={()=>{const u=URL.createObjectURL(item.blob);const a=new Audio(u);void a.play();a.onended=()=>URL.revokeObjectURL(u);}} title="Play"><Play className="w-4 h-4"/></Button>}
-                <Button size="icon" variant="ghost" onClick={()=>downloadBlob(item)} title="Download"><Download className="w-4 h-4"/></Button>
-                <Button size="icon" variant="ghost" onClick={async()=>{if(confirm("Delete this local file from this device?")){await deleteOfflineBlob(user!.id,item.id);await refresh();}}} title="Delete local copy"><Trash2 className="w-4 h-4"/></Button>
-              </CardContent></Card>;
-            })}
+          <div className="space-y-3">
+            {mediaGroups.map(([groupId, items]) => (
+              <Card key={groupId} className="w-full overflow-hidden">
+                <details className="group">
+                  <summary className="list-none cursor-pointer p-3 sm:p-4 flex items-center gap-3">
+                    <div className="w-11 h-11 shrink-0 rounded-xl bg-primary/10 flex items-center justify-center"><FolderOpen className="w-5 h-5"/></div>
+                    <div className="min-w-0 flex-1"><p className="font-semibold text-sm truncate">{String(items[0]?.metadata.topicName || items[0]?.metadata.name || "Offline lecture")}</p><p className="text-xs text-muted-foreground">{items.filter(x=>mediaType(x)==="audio").length} recording · {items.filter(x=>mediaType(x)==="image").length} board images</p></div>
+                    <Badge variant="secondary" className="shrink-0">{items.length}</Badge>
+                  </summary>
+                  <div className="border-t p-3 space-y-2">
+                    {items.map(item => {
+                      const type=mediaType(item);
+                      const name=String(item.metadata.name || (type==="audio" ? "Lecture recording" : type==="image" ? "Board image" : item.id));
+                      return <div key={item.id} className="min-w-0 rounded-lg border p-2 flex items-center gap-2">
+                        <div className="w-9 h-9 shrink-0 rounded-lg bg-muted flex items-center justify-center">{type==="audio"?<Music className="w-4 h-4"/>:type==="image"?<ImageIcon className="w-4 h-4"/>:<FileText className="w-4 h-4"/>}</div>
+                        <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{name}</p><p className="text-[11px] text-muted-foreground truncate">{Math.max(1,Math.round(item.blob.size/1024))} KB · Saved on device</p></div>
+                        {type==="audio" && <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>{const u=URL.createObjectURL(item.blob);const a=new Audio(u);void a.play();a.onended=()=>URL.revokeObjectURL(u);}} title="Play"><Play className="w-4 h-4"/></Button>}
+                        {type==="image" && <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>{const u=URL.createObjectURL(item.blob);window.open(u,"_blank","noopener");window.setTimeout(()=>URL.revokeObjectURL(u),30000);}} title="View"><ImageIcon className="w-4 h-4"/></Button>}
+                        <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>downloadBlob(item)} title="Download"><Download className="w-4 h-4"/></Button>
+                        <Button size="icon" variant="ghost" className="shrink-0" onClick={async()=>{if(confirm("Delete this local file from this device?")){await deleteOfflineBlob(user!.id,item.id);await refresh();}}} title="Delete local copy"><Trash2 className="w-4 h-4"/></Button>
+                      </div>;
+                    })}
+                  </div>
+                </details>
+              </Card>
+            ))}
           </div>
         </section>
 

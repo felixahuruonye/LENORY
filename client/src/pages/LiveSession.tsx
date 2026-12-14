@@ -16,7 +16,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getAuthHeaders } from "@/lib/queryClient";
-import { getLocalRecord, putLocalRecord, deleteLocalRecord, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation } from "@/lib/offlineDatabase";
+import { getLocalRecord, putLocalRecord, deleteLocalRecord, putOfflineBlob, getOfflineBlob, enqueueOfflineOperation, getPendingOfflineOperations, completeOfflineOperation } from "@/lib/offlineDatabase";
 
 const FOLDER_STORAGE_LIMIT = 100 * 1024 * 1024;
 const TOPIC_STORAGE_LIMIT = 50 * 1024 * 1024;
@@ -245,6 +245,13 @@ export default function LiveSession() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
 
+  const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
+  useEffect(() => {
+    const update = () => setIsOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => { window.removeEventListener("online", update); window.removeEventListener("offline", update); };
+  }, []);
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
@@ -412,19 +419,40 @@ export default function LiveSession() {
       const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 });
       mediaRecorderRef.current = recorder;
 
-      recorder.ondataavailable = async (e) => {
-        if (e.data && e.data.size > 0) {
-          chunksRef.current.push(e.data);
-          try {
-            await idbPut({ id: sessionIdRef.current, blobs: [...chunksRef.current],
-              meta: { userId: user?.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id, startedAt: Date.now(), role: "lecture_recording", name: "Lecture recording" } });
-          } catch {}
+      const recordingSessionId = sessionIdRef.current;
+      const chunkWrites: Promise<void>[] = [];
+      recorder.ondataavailable = (e) => {
+        if (!e.data || e.data.size === 0) return;
+        chunksRef.current.push(e.data);
+        if (user?.id) {
+          const chunkIndex = chunksRef.current.length - 1;
+          const chunkId = `live-recording-${recordingSessionId}-chunk-${chunkIndex}`;
+          const write = putOfflineBlob(user.id, chunkId, e.data, {
+            userId: user.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id,
+            sessionId: recordingSessionId, chunkIndex, role: "lecture_recording_chunk",
+            name: "Lecture recording (saving)", startedAt: Date.now(), source: "write-my-note",
+          });
+          chunkWrites.push(write);
         }
       };
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const finalBlob = new Blob(chunksRef.current, { type: mimeType });
-        setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
-        stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        try {
+          await Promise.all(chunkWrites);
+          if (user?.id && finalBlob.size) {
+            await putOfflineBlob(user.id, "live-recording-" + recordingSessionId, finalBlob, {
+              userId: user.id, topicId: selectedTopic?.id, notebookId: selectedNotebook?.id,
+              sessionId: recordingSessionId, role: "lecture_recording", name: `Lecture recording ${new Date().toLocaleString()}`,
+              mimeType, source: "write-my-note", completed: true, durationSec: recordingDuration,
+            });
+          }
+          setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
+          toast({ title: "Recording saved on this device", description: "You can start another recording. This lecture remains in your Offline Lecture Gallery." });
+        } catch (error: any) {
+          toast({ title: "Recording save needs attention", description: error?.message || "Could not finish saving this recording locally.", variant: "destructive" });
+        } finally {
+          stream.getTracks().forEach((t) => t.stop()); streamRef.current = null;
+        }
       };
       recorder.start(2000);
       setIsRecording(true); setIsPaused(false); setShowStartRecCard(false);
@@ -975,26 +1003,34 @@ export default function LiveSession() {
         toast({ title: "Saved on this device", description: "Your lecture notes and transcript are stored locally. Reconnect and use Save to sync them to LENORY." });
         return;
       }
-      const res = await authFetch(
-        `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: selectedTopic.name, content }),
-        }
-      );
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || `Save failed (${res.status})`);
-      }
-      setTopicPages(pages);
-      setSelectedTopic({
-        ...selectedTopic,
-        extracted_text: content,
-        extractedText: content,
-        size_bytes: content.length,
+      // Commit the editable page locally before attempting the cloud write.
+      if (!user?.id || !offlineDraftId) throw new Error("Sign in to save this note.");
+      await idbPutDraft({
+        id: offlineDraftId, userId: user.id, notebookId: selectedNotebook.id,
+        topicId: selectedTopic.id, pageIndex: idx, content, savedAt: Date.now(),
       });
-      if (offlineDraftId) { try { await idbDeleteDraft(offlineDraftId); } catch {} }
+      const operationId = `live-topic-edit-${selectedTopic.id}-${idx}`;
+      await enqueueOfflineOperation({
+        userId: user.id, operationId, entity: "live-session", action: "update-topic-page",
+        recordId: selectedTopic.id,
+        payload: { notebookId: selectedNotebook.id, topicId: selectedTopic.id, name: selectedTopic.name, content, offlineDraftId },
+      });
+      setTopicPages(pages);
+      setSelectedTopic({ ...selectedTopic, extracted_text: content, extractedText: content, size_bytes: content.length });
+      try {
+        const res = await authFetch(
+          `/api/kb/folders/${selectedNotebook.id}/files/${selectedTopic.id}`,
+          { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: selectedTopic.name, content }) }
+        );
+        if (!res.ok) throw new Error(`Save failed (${res.status})`);
+        await idbDeleteDraft(offlineDraftId);
+        const pending = await getPendingOfflineOperations(user.id);
+        const duplicate = pending.find((op) => op.operationId === operationId);
+        if (duplicate) await completeOfflineOperation(user.id, operationId);
+        toast({ title: "Note saved", description: "Saved on this device and synced to LENORY Cloud." });
+      } catch (cloudError) {
+        toast({ title: "Saved on this device", description: "Cloud is unavailable. Your edits are safely queued and will sync when connection returns." });
+      }
     } catch (e: any) {
       console.warn("persistLiveClassPage", e);
       toast({
@@ -2580,8 +2616,8 @@ export default function LiveSession() {
               )}
               {!isRecording && audioUrl && (
                 <>
-                  <Button size="lg" className="gap-2 px-8" onClick={transcribeAudio} disabled={isTranscribing}>
-                    {isTranscribing ? <Loader2 className="w-5 h-5 animate-spin" /> : <BookOpen className="w-5 h-5" />}Generate My Notes
+                  <Button size="lg" className="gap-2 px-8" onClick={transcribeAudio} disabled={isTranscribing || !isOnline} title={!isOnline ? "Connect to the internet to generate your note" : "Generate transcript and smart note"}>
+                    {isTranscribing ? <Loader2 className="w-5 h-5 animate-spin" /> : <BookOpen className="w-5 h-5" />}{isOnline ? "Generate My Note" : "Generate My Note (online only)"}
                   </Button>
                   <Button variant="outline" size="lg" onClick={() => setShowStartRecCard(true)}>Record Again</Button>
                 </>
@@ -2629,7 +2665,7 @@ export default function LiveSession() {
             {!transcript && !isTranscribing && audioUrl && (
               <div className="text-center space-y-3 py-8">
                 <p className="text-sm text-muted-foreground">Audio ready. Generate a transcript.</p>
-                <Button onClick={transcribeAudio} className="gap-2"><BookOpen className="w-4 h-4" />Generate My Notes</Button>
+                <Button onClick={transcribeAudio} className="gap-2 w-full sm:w-auto" disabled={!isOnline || isTranscribing}><BookOpen className="w-4 h-4" />{isOnline ? "Generate My Note" : "Generate My Note (online only)"}</Button>
               </div>
             )}
             {isEditingTranscript ? (
