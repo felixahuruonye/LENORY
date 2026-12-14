@@ -1454,13 +1454,18 @@ export default function LiveSession() {
             : (blob.type || "").includes("mpeg") || (blob.type || "").includes("mp3")
               ? "mp3"
               : "webm";
-          const uploadedAudio = await uploadPermanentMedia(selectedNotebook.id, {
-            file: blob, name: `recording-${selectedTopic.id}-p${topicPages.length + 1}.${ext}`,
-            mimeType: blob.type || "audio/webm", topicId: selectedTopic.id, role: "lecture_recording",
-          });
-          if (uploadedAudio?.url) {
-            recordingUrl = uploadedAudio.url;
-            setAudioUrl(uploadedAudio.url);
+          try {
+            const uploadedAudio = await uploadPermanentMedia(selectedNotebook.id, {
+              file: blob, name: `recording-${selectedTopic.id}-p${topicPages.length + 1}.${ext}`,
+              mimeType: blob.type || "audio/webm", topicId: selectedTopic.id, role: "lecture_recording",
+            });
+            if (uploadedAudio?.url) {
+              recordingUrl = uploadedAudio.url;
+              setAudioUrl(uploadedAudio.url);
+            } else mediaUploadFailed = true;
+          } catch (error) {
+            console.warn("Recording saved locally; cloud upload will retry:", error);
+            mediaUploadFailed = true;
           }
         }
       }
