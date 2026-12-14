@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { getLocalRecords, getOfflineBlobs, deleteOfflineBlob } from "@/lib/offlineDatabase";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { ArrowLeft, RefreshCw, Download, Play, Image as ImageIcon, Music, FolderOpen, Briefcase, Trash2, HardDrive, Sparkles, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowLeft, RefreshCw, Download, Play, Pause, X, Image as ImageIcon, Music, FolderOpen, Briefcase, Trash2, HardDrive, Sparkles, ChevronDown, ChevronRight } from "lucide-react";
 
 type LocalBlob = { id: string; blob: Blob; metadata: Record<string, unknown>; updatedAt: number };
 type LocalItem = { id: string; value: any; updatedAt: number };
@@ -21,6 +21,11 @@ export default function OfflineLibrary() {
   const [busy, setBusy] = useState(true);
   const [isOnline, setIsOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : false);
   const [expanded, setExpanded] = useState<string[]>([]);
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const [previewImage, setPreviewImage] = useState<{ url: string; name: string } | null>(null);
+  const [currentAudioId, setCurrentAudioId] = useState<string | null>(null);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const refresh = useCallback(async () => {
     if (!user?.id) return;
@@ -38,6 +43,65 @@ export default function OfflineLibrary() {
   }, [user?.id]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  // Keep object URLs alive for as long as their local blobs are in the gallery.
+  // This makes image thumbnails and the full-screen viewer work without internet.
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const item of blobs) {
+      if (mediaType(item) === "image") next[item.id] = URL.createObjectURL(item.blob);
+    }
+    setImageUrls(next);
+    return () => Object.values(next).forEach(url => URL.revokeObjectURL(url));
+  }, [blobs]);
+
+  useEffect(() => {
+    return () => {
+      const audio = audioRef.current;
+      if (audio) {
+        audio.pause();
+        URL.revokeObjectURL(audio.src);
+        audioRef.current = null;
+      }
+    };
+  }, []);
+
+  const toggleAudio = async (item: LocalBlob) => {
+    const existing = audioRef.current;
+    if (currentAudioId === item.id && existing) {
+      if (existing.paused) {
+        try { await existing.play(); } catch (error) {
+          console.error("Could not resume offline recording:", error);
+          setIsAudioPlaying(false);
+        }
+      } else {
+        existing.pause();
+      }
+      return;
+    }
+
+    if (existing) {
+      existing.pause();
+      URL.revokeObjectURL(existing.src);
+    }
+    const audio = new Audio(URL.createObjectURL(item.blob));
+    audioRef.current = audio;
+    setCurrentAudioId(item.id);
+    setIsAudioPlaying(false);
+    audio.onplay = () => setIsAudioPlaying(true);
+    audio.onpause = () => setIsAudioPlaying(false);
+    audio.onended = () => setIsAudioPlaying(false);
+    audio.onerror = () => {
+      setIsAudioPlaying(false);
+      console.error("Could not play this saved offline recording.");
+    };
+    try {
+      await audio.play();
+    } catch (error) {
+      console.error("Could not play offline recording:", error);
+      setIsAudioPlaying(false);
+    }
+  };
   useEffect(() => {
     const online = () => setIsOnline(true), offline = () => setIsOnline(false);
     window.addEventListener("online", online); window.addEventListener("offline", offline);
@@ -124,7 +188,15 @@ export default function OfflineLibrary() {
                     return <div key={item.id} className="flex min-w-0 items-center gap-2 rounded-lg border p-2">
                       <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center shrink-0">{type==="audio"?<Music className="w-4 h-4"/>:<ImageIcon className="w-4 h-4"/>}</div>
                       <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{name}</p><p className="text-[11px] text-muted-foreground truncate">{item.blob.type || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p></div>
-                      {type==="audio" && <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>{const u=URL.createObjectURL(item.blob), a=new Audio(u);void a.play();a.onended=()=>URL.revokeObjectURL(u);}} title="Play"><Play className="w-4 h-4"/></Button>}
+                      {type==="audio" && <div className="flex shrink-0 items-center gap-1">
+                        {currentAudioId === item.id && <span className="hidden sm:inline text-[11px] font-medium text-primary">{isAudioPlaying ? "Playing" : "Paused"}</span>}
+                        <Button size="icon" variant={currentAudioId === item.id && isAudioPlaying ? "secondary" : "ghost"} className="shrink-0" onClick={()=>void toggleAudio(item)} title={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"} aria-label={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"}>
+                          {currentAudioId === item.id && isAudioPlaying ? <Pause className="w-4 h-4"/> : <Play className="w-4 h-4"/>}
+                        </Button>
+                      </div>}
+                      {type==="image" && imageUrls[item.id] && <button type="button" onClick={()=>setPreviewImage({url:imageUrls[item.id],name})} className="w-12 h-12 shrink-0 overflow-hidden rounded-md border bg-muted" aria-label={`Preview ${name}`}>
+                        <img src={imageUrls[item.id]} alt={name} className="h-full w-full object-cover"/>
+                      </button>}
                       <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>downloadBlob(item)} title="Download"><Download className="w-4 h-4"/></Button>
                       <Button size="icon" variant="ghost" className="shrink-0" onClick={async()=>{if(confirm("Delete this local file from this device?")){await deleteOfflineBlob(user!.id,item.id);await refresh();}}} title="Delete local copy"><Trash2 className="w-4 h-4"/></Button>
                     </div>;
