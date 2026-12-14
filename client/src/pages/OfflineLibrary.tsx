@@ -117,9 +117,11 @@ export default function OfflineLibrary() {
   }, []);
 
   const mediaType = (item: LocalBlob) => {
-    const role = String(item.metadata.role || "");
-    if (role.includes("photo") || item.blob.type.startsWith("image/")) return "image";
-    if (role.includes("recording") || item.blob.type.startsWith("audio/")) return "audio";
+    const role = String(item.metadata.role || "").toLowerCase();
+    const mime = String(item.blob.type || item.metadata.mimeType || "").toLowerCase();
+    const source = String(item.metadata.source || "").toLowerCase();
+    if (role.includes("photo") || mime.startsWith("image/")) return "image";
+    if (role.includes("recording") || mime.startsWith("audio/") || source === "write-my-note") return "audio";
     return "file";
   };
   const topicNames = useMemo(() => {
