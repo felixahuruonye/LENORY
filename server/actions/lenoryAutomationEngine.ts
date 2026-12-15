@@ -53,8 +53,8 @@ export interface AutomationEngineResult {
 
 function cleanDescription(value: string): string {
   return String(value || "LENORY browser workflow")
-    .replace(/(password|passcode|token|secret|api[_ -]?key|otp|verification code)\\s*[:=]\\s*[^\\s,;]+/gi, "$1=[redacted]")
-    .replace(/\\b(?:Bearer|Basic)\\s+[A-Za-z0-9._~+\\/-]+=*/gi, "[redacted authorization]")
+    .replace(/(password|passcode|token|secret|api[_ -]?key|otp|verification code)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/-]+=*/gi, "[redacted authorization]")
     .slice(0, 500);
 }
 
