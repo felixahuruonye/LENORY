@@ -147,6 +147,16 @@ export async function runPageActions(input: {
         notes.push("wait");
         await appendEvent(input.taskId, input.userId, "wait", "Wait condition completed");
       } else if (op === "press") {
+        if (String(action.key).toLowerCase() === "enter") {
+          const activeForm = await page.evaluate(() => {
+            const active: any = document.activeElement;
+            const form: any = active?.closest?.("form");
+            return String(form?.action || "") + " " + String(active?.getAttribute?.("aria-label") || "");
+          });
+          if (/(checkout|payment|purchase|transfer|delete|publish|place-order)/i.test(activeForm)) {
+            throw new Error("This action requires you to confirm it manually in the LENORY browser workspace.");
+          }
+        }
         await page.keyboard.press(action.key);
         notes.push(`press:${action.key}`);
         await appendEvent(input.taskId, input.userId, "press", "Keyboard action completed");
