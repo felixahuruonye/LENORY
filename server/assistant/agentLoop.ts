@@ -21,8 +21,8 @@ import { toolRequestDelete } from "./tools/deleteFlow";
 import { toolGenerateDiagram } from "./tools/svgDiagram";
 import { toolGenerateImage, toolEditImage, toolUpscaleImage, toolControlImage, toolImageTo3D } from "./tools/images";
 import { sandboxConfigured, toolRunCode, toolListProjects, toolCreateProject, toolAddProjectFile, toolAddProjectTask } from "./tools/extra";
-import { toolBrowserOpenAndRead, toolBrowserScreenshot, toolBrowserGetTaskStatus } from "./tools/browser";
-import { toolBrowserOpenSession, toolBrowserHandoffHuman, toolBrowserResume, toolBrowserCloseSession, toolBrowserNavigate, toolBrowserClick, toolBrowserFill, toolBrowserSelect, toolBrowserExtract, toolBrowserScreenshot, toolBrowserScroll, toolBrowserWait, toolBrowserRunSteps } from "./tools/browserWorkspace";
+import { toolBrowserOpenAndRead, toolBrowserScreenshot as toolBrowserScreenshotLegacy, toolBrowserGetTaskStatus } from "./tools/browser";
+import { toolBrowserOpenSession, toolBrowserHandoffHuman, toolBrowserResume, toolBrowserCloseSession, toolBrowserNavigate, toolBrowserClick, toolBrowserFill, toolBrowserSelect, toolBrowserExtract, toolBrowserScreenshot, toolBrowserScroll, toolBrowserWait, toolBrowserRunSteps, toolBrowserExecuteWorkflow } from "./tools/browserWorkspace";
 
 export interface AgentInput {
   userId: string;
@@ -134,7 +134,12 @@ Content rules by format: pdf/docx/rtf/txt/md/html -> clean Markdown (# headings,
   { cap: "memory", intent: /\b(remember|memory|what do you know about me)\b/i,
     schema: fn("memory_list", "List what is currently saved in the student's memory.", {}, []), run: (c) => toolMemoryList(c) },
   // LENORY ACTIONS — browser tools (gated by browserAutomation; master flag checked inside tools)
-  { cap: "browserAutomation", intent: /\b(open|visit|browse|browser|website|web page|screenshot|navigate|go to)\b/i,
+// One-shot secure workflow: opens a cloud browser, runs the full action array,
+  // streams a live preview to Chat, captures evidence, and closes the session in finally.
+  { cap: "browserAutomation", intent: /\\b(log ?in|sign ?in|navigate|browse|website|web ?page|fill (?:out )?form|complete (?:a )?form|scrape|extract|multi.?step|workflow|logout|log ?out)\\b|https?:\\/\\//i,
+    schema: fn("browser_execute_workflow", "Execute a complete user-authorized workflow in the LENORY Secure Automation Engine. Provide ordered actions: navigate, click, type, fill, select, wait, scroll, press, extract, screenshot, or logout (click the logout control). The engine captures evidence after each step and closes the cloud browser when finished. For passwords, one-time codes, CAPTCHA, or identity verification, pause and ask the user to enter them in the live browser preview; never request or automate those secrets. Do not submit payments, purchases, account deletion, or other irreversible actions without a separate user confirmation.", { description: { type: "string" }, actions: { type: "array", items: { type: "object", properties: { op: { type: "string" }, url: { type: "string" }, selector: { type: "string" }, value: { type: "string" }, ms: { type: "number" }, amount: { type: "number" }, direction: { type: "string" }, key: { type: "string" }, fullPage: { type: "boolean" } } } } }, ["actions"]),
+    run: (c, a) => toolBrowserExecuteWorkflow(c, a) },
+    { cap: "browserAutomation", intent: /\b(open|visit|browse|browser|website|web page|screenshot|navigate|go to)\b/i,
     schema: fn("browser_open_and_read", "Open a public http(s) website with the remote LENORY browser, read the page text, and optionally capture a screenshot. Use when the student asks to open a site, read a page, or take a screenshot. Only public websites — never localhost or private IPs. Returns title, text, task id, screenshots.", { url: { type: "string", description: "Full public URL including https://" }, screenshot: { type: "boolean", description: "Capture screenshot (default true)" }, description: { type: "string", description: "Short task label" } }, ["url"]),
     run: (c, a) => toolBrowserOpenAndRead(c, a) },
   { cap: "browserAutomation", intent: /\b(screenshot|capture|snap)\b/i,
