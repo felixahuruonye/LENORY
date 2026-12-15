@@ -108,35 +108,54 @@ export async function closeBrowserSessionForTask(taskId: string, userId: string)
   const task = await getActionTask(taskId, userId);
   if (!task?.browserSessionId || task.workflowState?.closedAt) return;
   const openedAt = task.workflowState?.openedAt ? Date.parse(task.workflowState.openedAt) : Date.now();
-  const durationSec = Math.max(1, Math.round((Date.now() - openedAt) / 1000));
+  const elapsed = Date.now() - openedAt;
+  const durationSec = Math.max(1, Math.round((Number.isFinite(elapsed) ? elapsed : 0) / 1000));
   const limits = loadCostLimits();
   const capped = Math.min(durationSec, limits.maxSessionDurationSec);
+  const closingState = {
+    ...(task.workflowState || {}),
+    cleanupPending: true,
+    closingAt: new Date().toISOString(),
+  };
 
+  // Mark the lease pending before the remote call so a process crash is recoverable.
+  await setWorkflowState(taskId, userId, closingState).catch(() => {});
   try {
     const runtime = await getActiveRuntime();
     await runtime.closeSession(task.browserSessionId, userId);
   } catch {
     await setWorkflowState(taskId, userId, {
-      ...(task.workflowState || {}),
-      cleanupPending: true,
+      ...closingState,
       cleanupRequestedAt: new Date().toISOString(),
-    });
+    }).catch(() => {});
     await appendEvent(taskId, userId, "cleanup_pending", "LENORY will retry browser session termination.");
     throw new Error("LENORY could not confirm browser session termination. Cleanup will retry automatically.");
   }
 
-  await settleBrowserUsage({
-    userId,
-    taskId,
-    sessionId: task.browserSessionId,
-    provider: "cloud",
-    durationSec: capped,
-    reservationId: task.workflowState?.reservationId,
-  });
+  try {
+    await settleBrowserUsage({
+      userId,
+      taskId,
+      sessionId: task.browserSessionId,
+      provider: "cloud",
+      durationSec: capped,
+      reservationId: task.workflowState?.reservationId,
+    });
+  } catch {
+    await setWorkflowState(taskId, userId, {
+      ...closingState,
+      usageSettlementPending: true,
+      cleanupRequestedAt: new Date().toISOString(),
+    }).catch(() => {});
+    await appendEvent(taskId, userId, "usage_pending", "LENORY will retry usage settlement and capacity release.");
+    throw new Error("LENORY could not finalize browser usage accounting. Cleanup will retry automatically.");
+  }
+
   await setWorkflowState(taskId, userId, {
-    ...(task.workflowState || {}),
+    ...closingState,
     closedAt: new Date().toISOString(),
     cleanupPending: false,
+    usageSettlementPending: false,
   });
   await appendEvent(taskId, userId, "browser_closed", `Browser session closed after ${capped}s`);
 }
