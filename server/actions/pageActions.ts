@@ -4,7 +4,7 @@
  */
 import { getActiveRuntime } from "./sessionManager";
 import { getActionTask, appendEvent, setWorkflowState } from "./taskService";
-import { assertPublicHttpUrl } from "./security";
+import { assertPublicHttpUrl, assertPublicHttpUrlResolved } from "./security";
 
 export type PageAction =
   | { op: "navigate"; url: string }
@@ -81,7 +81,7 @@ export async function runPageActions(input: {
     const page = context.pages()[0] || (await context.newPage());
     page.setDefaultTimeout(25000);
     await page.route("**/*", async (route: any) => {
-      const blocked = assertPublicHttpUrl(route.request().url());
+      const blocked = await assertPublicHttpUrlResolved(route.request().url());
       if (blocked) {
         await route.abort("blockedbyclient").catch(() => {});
         return;
@@ -107,10 +107,10 @@ export async function runPageActions(input: {
       const action = input.actions[actionIndex];
       const op = action.op;
       if (op === "navigate") {
-        const block = assertPublicHttpUrl(action.url);
+        const block = await assertPublicHttpUrlResolved(action.url);
         if (block) throw new Error(block);
         await page.goto(action.url, { waitUntil: "domcontentloaded", timeout: 45000 });
-        const redirectedBlock = assertPublicHttpUrl(page.url());
+        const redirectedBlock = await assertPublicHttpUrlResolved(page.url());
         if (redirectedBlock) throw new Error("Navigation stopped because the destination is not permitted.");
         notes.push("navigated");
         await appendEvent(input.taskId, input.userId, "navigate", "Page navigation completed");
