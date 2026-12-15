@@ -33,12 +33,8 @@ export async function uploadEvidence(input: {
       .from(BUCKET)
       .upload(pathKey, input.buffer, { contentType: input.mimeType, upsert: true });
     if (error) {
-      console.warn("[actions evidence] upload failed:", error.message);
-      // Try public bucket as last resort for MVP visibility
-      const pub = "lenory-kb-media";
-      await supabaseDb.storage.from(pub).upload(pathKey, input.buffer, { contentType: input.mimeType, upsert: true }).catch(() => {});
-      const { data } = supabaseDb.storage.from(pub).getPublicUrl(pathKey);
-      if (data?.publicUrl) return { url: data.publicUrl, path: pathKey };
+      // Evidence may contain account or learning data. Never fall back to a public bucket.
+      console.warn("[actions evidence] private upload unavailable; keeping evidence on the user's device.");
       return null;
     }
     // Signed URL (1 hour) for private bucket
@@ -48,8 +44,7 @@ export async function uploadEvidence(input: {
     if (!signErr && signed?.signedUrl) {
       return { url: signed.signedUrl, path: pathKey };
     }
-    const { data } = supabaseDb.storage.from(BUCKET).getPublicUrl(pathKey);
-    return data?.publicUrl ? { url: data.publicUrl, path: pathKey } : { url: "", path: pathKey };
+    return null;
   } catch (e: any) {
     console.warn("[actions evidence]", e?.message);
     return null;
