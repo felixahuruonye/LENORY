@@ -127,6 +127,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
     description: `LENORY browser workflow (${actions.length} actions)`,
     tool: "browser_execute_workflow",
     payload: { actionCount: actions.length },
+    initialStatus: "running",
   });
 
   let sessionOpened = false;
