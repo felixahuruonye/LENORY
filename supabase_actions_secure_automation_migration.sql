@@ -1,5 +1,5 @@
 -- LENORY Secure Automation Engine: atomic usage + capacity reservations.
--- This is additive and preserves the existing action tables and policies.
+-- Additive RPC; it reuses the existing action_browser_slots and action_usage tables.
 create or replace function public.reserve_action_browser_slot(
   p_user_id text,
   p_session_hint text,
@@ -26,6 +26,13 @@ declare
   v_monthly_reserved numeric := 0;
   v_global_spend numeric := 0;
   v_global_reserved numeric := 0;
+  v_daily_remaining integer := 0;
+  v_monthly_remaining integer := 0;
+  v_spend_remaining numeric := 0;
+  v_cost_per_minute numeric := 0;
+  v_reserved_minutes integer := 0;
+  v_estimated_cost_usd numeric := 0;
+  v_spend_minutes integer := 0;
   v_slot_id text := 'slot_' || gen_random_uuid()::text;
 begin
   if p_user_id is null or btrim(p_user_id) = '' then
@@ -79,13 +86,18 @@ begin
   from public.action_browser_slots
   where user_id = p_user_id and open is true and created_at >= v_month_start;
 
-  if coalesce(p_daily_limit, 0) <= 0 or v_daily_used + v_daily_reserved + p_reserved_minutes > p_daily_limit then
-    return jsonb_build_object('ok', false, 'reason', 'Daily browser allowance is reserved or used.');
+  v_daily_remaining := floor(coalesce(p_daily_limit, 0) - v_daily_used - v_daily_reserved)::integer;
+  v_monthly_remaining := floor(coalesce(p_monthly_limit, 0) - v_monthly_used - v_monthly_reserved)::integer;
+  v_reserved_minutes := least(p_reserved_minutes, v_daily_remaining, v_monthly_remaining);
+
+  if v_reserved_minutes <= 0 then
+    return jsonb_build_object('ok', false, 'reason', 'Daily or monthly browser allowance is reserved or used.');
   end if;
 
-  if coalesce(p_monthly_limit, 0) <= 0 or v_monthly_used + v_monthly_reserved + p_reserved_minutes > p_monthly_limit then
-    return jsonb_build_object('ok', false, 'reason', 'Monthly browser allowance is reserved or used.');
-  end if;
+  v_cost_per_minute := case
+    when p_reserved_minutes > 0 then greatest(coalesce(p_estimated_cost_usd, 0), 0) / p_reserved_minutes
+    else 0
+  end;
 
   select coalesce(sum(estimated_cost_usd), 0)
   into v_global_spend
@@ -103,21 +115,37 @@ begin
   from public.action_browser_slots
   where open is true and created_at >= v_month_start;
 
-  if coalesce(p_global_monthly_spend_ceiling, 0) <= 0
-     or v_global_spend + v_global_reserved + coalesce(p_estimated_cost_usd, 0) > p_global_monthly_spend_ceiling then
+  v_spend_remaining := coalesce(p_global_monthly_spend_ceiling, 0) - v_global_spend - v_global_reserved;
+  if v_spend_remaining <= 0 then
     return jsonb_build_object('ok', false, 'reason', 'LENORY monthly automation budget is reserved or used.');
   end if;
+
+  if v_cost_per_minute > 0 then
+    v_spend_minutes := floor(v_spend_remaining / v_cost_per_minute)::integer;
+    v_reserved_minutes := least(v_reserved_minutes, v_spend_minutes);
+  end if;
+
+  if v_reserved_minutes <= 0 then
+    return jsonb_build_object('ok', false, 'reason', 'LENORY monthly automation budget is reserved or used.');
+  end if;
+
+  v_estimated_cost_usd := round(v_reserved_minutes * v_cost_per_minute, 6);
 
   insert into public.action_browser_slots (id, user_id, session_hint, open, created_at)
   values (
     v_slot_id,
     p_user_id,
-    coalesce(p_session_hint, '') || '::' || p_reserved_minutes::text || '::' || coalesce(p_estimated_cost_usd, 0)::text,
+    coalesce(p_session_hint, '') || '::' || v_reserved_minutes::text || '::' || v_estimated_cost_usd::text,
     true,
     v_now
   );
 
-  return jsonb_build_object('ok', true, 'slot_id', v_slot_id);
+  return jsonb_build_object(
+    'ok', true,
+    'slot_id', v_slot_id,
+    'reserved_minutes', v_reserved_minutes,
+    'estimated_cost_usd', v_estimated_cost_usd
+  );
 exception
   when others then
     return jsonb_build_object('ok', false, 'reason', 'LENORY could not verify browser capacity. Please retry shortly.');
