@@ -14,7 +14,6 @@ import { supabaseDb } from "../db";
 export interface CostLimits {
   maxSessionDurationSec: number;
   idleTimeoutSec: number;
-  maxConcurrentPerUser: number;
   maxConcurrentGlobal: number;
   dailyUserSessionMinutes: number;
   monthlyUserSessionMinutes: number;
@@ -35,7 +34,6 @@ export function loadCostLimits(): CostLimits {
   return {
     maxSessionDurationSec: n("ACTIONS_MAX_SESSION_SEC", 15 * 60),
     idleTimeoutSec: n("ACTIONS_IDLE_TIMEOUT_SEC", 3 * 60),
-    maxConcurrentPerUser: n("ACTIONS_MAX_CONCURRENT_PER_USER", 1),
     maxConcurrentGlobal: n("ACTIONS_MAX_CONCURRENT_GLOBAL", 10),
     dailyUserSessionMinutes: n("ACTIONS_DAILY_USER_MINUTES", 30),
     monthlyUserSessionMinutes: n("ACTIONS_MONTHLY_USER_MINUTES", 120),
@@ -142,24 +140,8 @@ async function claimDbConcurrentSlot(userId: string, sessionHint: string): Promi
   }
   const limits = loadCostLimits();
   try {
-    // Count open slots for user
-    const { count: userCount, error: e1 } = await supabaseDb
-      .from("action_browser_slots")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", userId)
-      .eq("open", true);
-    if (e1) {
-      const msg = String(e1.message || "");
-      // Table not migrated yet — fall back to in-process limits so browsing still works
-      if (/action_browser_slots|schema cache|does not exist|Could not find the table/i.test(msg)) {
-        console.warn("[costControl] action_browser_slots missing — using in-memory concurrent limits only. Run supabase_actions_phase3_migration.sql");
-        return { ok: true };
-      }
-      return { ok: false, reason: `Slot check failed: ${e1.message}` };
-    }
-    if ((userCount || 0) >= limits.maxConcurrentPerUser) {
-      return { ok: false, reason: `Concurrent browser limit reached (${limits.maxConcurrentPerUser} per user)` };
-    }
+    // Per-user concurrency is intentionally unrestricted. Only the global
+    // infrastructure guard remains, alongside time/spend quotas.
     const { count: globalCount, error: e2 } = await supabaseDb
       .from("action_browser_slots")
       .select("id", { count: "exact", head: true })
@@ -183,17 +165,18 @@ async function claimDbConcurrentSlot(userId: string, sessionHint: string): Promi
   }
 }
 
-async function releaseDbConcurrentSlot(userId: string, sessionId?: string) {
+async function releaseDbConcurrentSlot(userId: string, sessionId?: string, taskId?: string) {
   if (!supabaseDb) return;
   try {
     // Mark oldest open slot closed for user (best-effort)
-    const { data } = await supabaseDb
+    let query = supabaseDb
       .from("action_browser_slots")
       .select("id")
       .eq("user_id", userId)
-      .eq("open", true)
-      .order("created_at", { ascending: true })
-      .limit(1);
+      .eq("open", true);
+    if (taskId) query = query.eq("session_hint", taskId);
+    else if (sessionId) query = query.eq("session_id", sessionId);
+    const { data } = await query.order("created_at", { ascending: true }).limit(1);
     const id = data?.[0]?.id;
     if (id) {
       await supabaseDb.from("action_browser_slots").update({ open: false, closed_at: new Date().toISOString(), session_id: sessionId || null }).eq("id", id);
@@ -214,10 +197,6 @@ export async function reserveBrowserUsage(input: {
   if (!userId) return { ok: false, reason: "Unauthenticated" };
 
   // Concurrent per user
-  const userSet = activeByUser.get(userId) || new Set<string>();
-  if (userSet.size >= limits.maxConcurrentPerUser) {
-    return { ok: false, reason: `Concurrent browser limit reached (${limits.maxConcurrentPerUser} per user)` };
-  }
   if (activeGlobal.size >= limits.maxConcurrentGlobal) {
     return { ok: false, reason: `Global concurrent browser limit reached (${limits.maxConcurrentGlobal})` };
   }
@@ -299,10 +278,10 @@ export function trackSessionOpen(userId: string, sessionId: string) {
   activeGlobal.add(sessionId);
 }
 
-export function trackSessionClose(userId: string, sessionId: string) {
+export function trackSessionClose(userId: string, sessionId: string, taskId?: string) {
   activeByUser.get(userId)?.delete(sessionId);
   activeGlobal.delete(sessionId);
-  void releaseDbConcurrentSlot(userId, sessionId);
+  void releaseDbConcurrentSlot(userId, sessionId, taskId);
 }
 
 export async function settleBrowserUsage(input: {
@@ -319,7 +298,7 @@ export async function settleBrowserUsage(input: {
   monthlySpendEstimateUsd += estimatedCostUsd;
 
   if (input.reservationId) reservations.delete(input.reservationId);
-  trackSessionClose(input.userId, input.sessionId);
+  trackSessionClose(input.userId, input.sessionId, input.taskId);
 
   if (!supabaseDb) return;
   try {
