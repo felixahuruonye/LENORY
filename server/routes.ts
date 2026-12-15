@@ -626,6 +626,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(400).json({ success: false, message: e?.message || "Live View unavailable" });
     }
   });
+  app.get("/api/actions/tasks/:id/observe", supabaseAuth, async (req: any, res) => {
+    try {
+      const { observeBrowserPage } = await import("./actions/pageActions");
+      const snapshot = await observeBrowserPage(req.params.id, req.userId);
+      res.json({ success: true, snapshot });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e?.message || "Browser page observation unavailable" });
+    }
+  });
   app.post("/api/actions/tasks/:id/resume", supabaseAuth, async (req: any, res) => {
     try {
       const { resumeFromHuman } = await import("./actions/sessionManager");
