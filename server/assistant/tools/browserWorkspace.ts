@@ -418,52 +418,77 @@ export async function toolBrowserRunSteps(
   if (!steps.length) return { tool: "browser_run_steps", success: false, summary: "steps required", error: "steps" };
 
   const actions: any[] = [];
-  for (const s of steps.slice(0, 12)) {
-    const op = String(s.op || "").toLowerCase();
-    if (op === "navigate" && s.url) actions.push({ op: "navigate", url: s.url });
-    else if (op === "click" && s.selector) actions.push({ op: "click", selector: s.selector });
-    else if (op === "fill" && s.selector) actions.push({ op: "fill", selector: s.selector, value: s.value ?? "" });
-    else if (op === "select" && s.selector) actions.push({ op: "select", selector: s.selector, value: s.value ?? "" });
-    else if (op === "scroll") actions.push({ op: "scroll", direction: s.direction || "down", amount: s.amount });
-    else if (op === "wait") actions.push({ op: "wait", ms: s.ms, selector: s.selector });
-    else if (op === "extract") actions.push({ op: "extract", selector: s.selector });
-    else if (op === "screenshot") actions.push({ op: "screenshot", fullPage: !!s.fullPage });
-    else if (op === "press" && s.key) actions.push({ op: "press", key: s.key });
+  for (const step of steps.slice(0, 12)) {
+    const op = String(step.op || "").toLowerCase();
+    if (op === "navigate" && step.url) actions.push({ op: "navigate", url: step.url });
+    else if (op === "click" && step.selector) actions.push({ op: "click", selector: step.selector });
+    else if (op === "fill" && step.selector) actions.push({ op: "fill", selector: step.selector, value: step.value ?? "" });
+    else if (op === "select" && step.selector) actions.push({ op: "select", selector: step.selector, value: step.value ?? "" });
+    else if (op === "scroll") actions.push({ op: "scroll", direction: step.direction || "down", amount: step.amount });
+    else if (op === "wait") actions.push({ op: "wait", ms: step.ms, selector: step.selector });
+    else if (op === "extract") actions.push({ op: "extract", selector: step.selector });
+    else if (op === "screenshot") actions.push({ op: "screenshot", fullPage: !!step.fullPage });
+    else if (op === "press" && step.key) actions.push({ op: "press", key: step.key });
   }
-  if (!actions.length) {
-    return { tool: "browser_run_steps", success: false, summary: "No valid steps", error: "invalid_steps" };
+  if (!actions.length) return { tool: "browser_run_steps", success: false, summary: "No valid steps", error: "invalid_steps" };
+
+  ctx.onStatus?.("using_feature", `LENORY browser steps (${actions.length})`);
+  let result: Awaited<ReturnType<typeof runPageActions>> | undefined;
+  let cleanupFailed = false;
+  try {
+    result = await runPageActions({
+      userId: ctx.userId,
+      taskId,
+      actions,
+      captureEveryStep: true,
+      isCancelled: ctx.isCancelled,
+    });
+    const finalStatus = ctx.isCancelled?.() ? "cancelled" : result.success ? "completed" : "failed";
+    await updateTaskStatus(taskId, ctx.userId, finalStatus, {
+      error: finalStatus === "completed" ? undefined : result.error || (finalStatus === "cancelled" ? "Cancelled by user" : "Browser steps failed"),
+      result: finalStatus === "completed" ? { title: result.title, url: result.url, screenshotCount: result.screenshots?.length || 0 } : undefined,
+    });
+    await appendEvent(taskId, ctx.userId, finalStatus, finalStatus === "completed" ? "Browser workflow completed." : "Browser workflow ended.");
+  } finally {
+    // The interactive handoff ends here; the remote session is always released.
+    try {
+      await closeBrowserSessionForTask(taskId, ctx.userId);
+    } catch {
+      cleanupFailed = true;
+    }
+    ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
+      taskId,
+      status: cleanupFailed ? "failed" : "completed",
+      detail: cleanupFailed ? "LENORY could not confirm browser session termination; cleanup is being retried." : "Browser workflow completed and the session was closed.",
+    })}`);
   }
 
-  ctx.onStatus?.("using_feature", `Browser steps (${actions.length})`);
-  const r = await runPageActions({ userId: ctx.userId, taskId, actions });
-  const images =
-    r.screenshotBase64
-      ? [
-          {
-            url: `data:image/png;base64,${r.screenshotBase64}`,
-            title: `Screenshot ${r.title || taskId}`,
-            storeLocally: true,
-            taskId,
-            base64: r.screenshotBase64,
-            mimeType: "image/png",
-          },
-        ]
-      : undefined;
-
+  if (!result) return { tool: "browser_run_steps", success: false, summary: "LENORY could not execute the browser steps.", error: "execution_failed" };
+  const images = (result.screenshots || []).map((shot) => ({
+    url: `data:${shot.mimeType};base64,${shot.base64}`,
+    title: `LENORY step ${shot.step}: ${shot.action}`,
+    id: `lenory_${taskId}_${shot.step}`,
+    taskId,
+    base64: shot.base64,
+    mimeType: shot.mimeType,
+    storeLocally: true,
+  }));
   return {
     tool: "browser_run_steps",
-    success: r.success,
-    summary: r.success
-      ? `${r.summary}${r.title ? ` | ${r.title}` : ""}${r.text ? ` | text ${r.text.length} chars` : ""}`
-      : r.summary,
-    error: r.error,
+    success: result.success && !cleanupFailed,
+    summary: cleanupFailed
+      ? "LENORY could not confirm browser session termination. Cleanup is being retried."
+      : result.success
+        ? `${result.summary}${result.title ? ` | ${result.title}` : ""}${result.text ? ` | text ${result.text.length} chars` : ""}`
+        : result.summary,
+    error: cleanupFailed ? "cleanup_pending" : result.error,
     data: {
       taskId,
-      url: r.url,
-      title: r.title,
-      text: r.text,
-      screenshotBase64: r.screenshotBase64,
-      storeLocally: !!r.screenshotBase64,
+      url: result.url,
+      title: result.title,
+      text: result.text,
+      screenshots: images.map(({ url, title, id }) => ({ url, title, id })),
+      finalStatus: cleanupFailed ? "failed" : result.success ? "completed" : "failed",
     },
     images,
   };
