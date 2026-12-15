@@ -108,7 +108,7 @@ export async function runPageActions(input: {
       const op = action.op;
       if (op === "navigate") {
         const block = assertPublicHttpUrl(action.url);
-        if (block) return { success: false, summary: block, error: block };
+        if (block) throw new Error(block);
         await page.goto(action.url, { waitUntil: "domcontentloaded", timeout: 45000 });
         const redirectedBlock = assertPublicHttpUrl(page.url());
         if (redirectedBlock) throw new Error("Navigation stopped because the destination is not permitted.");
@@ -134,6 +134,7 @@ export async function runPageActions(input: {
         const dy = (action.direction || "down") === "up" ? -amount : amount;
         await page.mouse.wheel(0, dy);
         notes.push(`scroll:${action.direction || "down"}`);
+        await appendEvent(input.taskId, input.userId, "scroll", `Scrolled ${action.direction || "down"}`);
       } else if (op === "wait") {
         if (action.selector) {
           await page.locator(action.selector).first().waitFor({ state: "visible", timeout: action.ms || 20000 });
@@ -141,9 +142,11 @@ export async function runPageActions(input: {
           await page.waitForTimeout(Math.min(action.ms || 1000, 15000));
         }
         notes.push("wait");
+        await appendEvent(input.taskId, input.userId, "wait", "Wait condition completed");
       } else if (op === "press") {
         await page.keyboard.press(action.key);
         notes.push(`press:${action.key}`);
+        await appendEvent(input.taskId, input.userId, "press", "Keyboard action completed");
       } else if (op === "extract") {
         if (action.selector) {
           lastText = (await page.locator(action.selector).first().innerText({ timeout: 15000 }).catch(() => "")) || "";
@@ -202,7 +205,7 @@ export async function runPageActions(input: {
     const rawMessage = String(e?.message || "Automation failed.");
     const msg = rawMessage
       .replace(/browserbase|playwright|chromium|cdp/gi, "LENORY browser service")
-      .replace(/(?:api[_-]?key|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+      .replace(/(api[_-]?key|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
       .slice(0, 240);
     await appendEvent(input.taskId, input.userId, "action_error", msg);
     return { success: false, summary: msg, error: msg, screenshots };
