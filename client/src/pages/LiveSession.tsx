@@ -2175,9 +2175,17 @@ export default function LiveSession() {
                 <h1 className="text-xl font-bold tracking-tight">Hello, {firstName} <span aria-hidden>👋</span></h1>
                 <p className="text-sm text-muted-foreground">Let's make your notes smarter.</p>
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 <ThemeToggle />
-                <Button variant="outline" size="sm" asChild><Link href="/offline-library"><HardDrive className="w-4 h-4 mr-1" /> Offline files</Link></Button>\n                <Button variant="ghost" size="icon" asChild><Link href="/dashboard"><ArrowLeft className="w-5 h-5" /></Link></Button>
+                <Button variant="outline" size="sm" asChild className="px-2 sm:px-3">
+                  <Link href="/offline-library" className="flex items-center gap-1">
+                    <HardDrive className="w-4 h-4" />
+                    <span className="hidden xs:inline sm:inline text-xs sm:text-sm">Offline</span>
+                  </Link>
+                </Button>
+                <Button variant="ghost" size="icon" asChild className="shrink-0" aria-label="Back to dashboard">
+                  <Link href="/dashboard"><ArrowLeft className="w-5 h-5" /></Link>
+                </Button>
               </div>
             </div>
           </header>

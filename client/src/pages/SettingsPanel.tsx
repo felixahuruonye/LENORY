@@ -15,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   ArrowLeft, Settings, Bell, Lock, Keyboard, Volume2, User, Coins, 
   Camera, CheckCircle2, Shield, Crown, Zap, Sparkles,
-} from "lucide-react";
+, Smartphone, Download, RefreshCw } from "lucide-react";
 import { useVoice, AVAILABLE_VOICES } from "@/lib/useVoice";
 import { apiRequest } from "@/lib/queryClient";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
@@ -203,6 +203,18 @@ export default function SettingsPanel() {
 
           {/* Content */}
           <div className="flex-1 space-y-6">
+            <Card className="border-primary/20" data-testid="card-settings-app-update">
+              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm">App update</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Download LENORY or install the latest version on this phone.</p>
+                </div>
+                <Button className="w-full sm:w-auto shrink-0" onClick={() => setLocation("/settings/app-update")} data-testid="button-open-app-update">
+                  Open app update
+                </Button>
+              </CardContent>
+            </Card>
+
             {activeTab === "profile" && (
               <Card data-testid="card-settings-profile">
                 <div className="flex items-center gap-3 p-6 border-b border-border/50">

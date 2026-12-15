@@ -20,6 +20,7 @@ import MemoryPanel from "@/pages/MemoryPanel";
 import StudyPlans from "@/pages/StudyPlans";
 import Pricing from "@/pages/Pricing";
 import SettingsPanel from "@/pages/SettingsPanel";
+import AppUpdate from "@/pages/AppUpdate";
 import Capabilities from "@/pages/Capabilities";
 import ActionsConfig from "@/pages/ActionsConfig";
 import AudioSystem from "@/pages/AudioSystem";
@@ -123,6 +124,7 @@ function Router() {
       <Route path="/languages" component={Languages} />
       <Route path="/pricing" component={Pricing} />
       <Route path="/settings" component={SettingsPanel} />
+      <Route path="/settings/app-update" component={AppUpdate} />
       <Route path="/capabilities" component={Capabilities} />
       <Route path="/capabilities/actions" component={ActionsConfig} />
       <Route path="/audio" component={AudioSystem} />
