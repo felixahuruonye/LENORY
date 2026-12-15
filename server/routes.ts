@@ -623,7 +623,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const lv = await liveViewForTask(req.params.id, req.userId);
       res.json({ success: true, ...lv });
     } catch (e: any) {
-      res.status(400).json({ success: false, message: e?.message || "Live View unavailable" });
+      // Preserve the real cause: 404 unknown task, 409 no/ended session, 502/503 provider.
+      const status = Number.isInteger(e?.statusCode) ? e.statusCode : 500;
+      console.warn(`[actions] live-view task=${req.params.id} status=${status} code=${e?.code || "UNKNOWN"}: ${String(e?.message || "").slice(0, 200)}`);
+      res.status(status).json({ success: false, code: e?.code || "LIVE_VIEW_FAILED", taskStatus: e?.taskStatus, message: e?.message || "Live View unavailable" });
+    }
+  });
+  // Backend-authoritative attachment: which running browser task should the preview show?
+  app.get("/api/actions/browser/active", supabaseAuth, async (req: any, res) => {
+    try {
+      const { findActiveBrowserTask } = await import("./actions/sessionManager");
+      const conversationId = typeof req.query.sessionId === "string" && req.query.sessionId ? req.query.sessionId : null;
+      const task = await findActiveBrowserTask(req.userId, conversationId);
+      if (!task) return res.json({ success: true, task: null });
+      res.json({ success: true, task: { id: task.id, status: task.status, description: task.description, sessionId: task.sessionId } });
+    } catch (e: any) {
+      console.warn("[actions] active browser task lookup failed:", String(e?.message || "").slice(0, 200));
+      res.status(500).json({ success: false, code: "ACTIVE_LOOKUP_FAILED", message: "Could not look up the active browser task." });
     }
   });
   app.get("/api/actions/tasks/:id/observe", supabaseAuth, async (req: any, res) => {

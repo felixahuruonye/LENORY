@@ -1316,8 +1316,14 @@ export default function Chat() {
                 ];
                 for (const tr of tools) {
                   if (tr?.success === false || tr?.result?.success === false) continue;
+                  // Only browser tools may attach the preview; other tools (documents,
+                  // exports, ...) can also carry a taskId and must not open it.
+                  const toolName = String(tr?.tool || tr?.name || tr?.result?.tool || "");
+                  if (!/^browser/i.test(toolName)) continue;
                   const candidates = [tr?.data, tr?.result?.data, tr?.result, tr];
                   const d = candidates.find((candidate) => candidate?.taskId);
+                  // A finished one-shot read has no live session; don't open a dead preview.
+                  if (d && ["completed", "failed", "cancelled", "timed_out"].includes(String(d.status || ""))) continue;
                   if (d?.taskId) {
                     setBrowserTaskId(String(d.taskId));
                     setBrowserWorkspaceReadOnly(false);
@@ -2299,6 +2305,8 @@ export default function Chat() {
         taskId={browserTaskId}
         initialLiveViewUrl={browserLiveViewUrl}
         readOnly={browserWorkspaceReadOnly}
+        conversationId={currentSessionId}
+        onTaskAttached={(id) => { setBrowserTaskId(id); setBrowserWorkspaceReadOnly(false); }}
         onPageChange={handleBrowserPageChange}
         onClose={() => setBrowserWorkspaceOpen(false)}
       />

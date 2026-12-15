@@ -9,6 +9,10 @@ type Props = {
   onClose: () => void;
   initialLiveViewUrl?: string | null;
   readOnly?: boolean;
+  /** Conversation the preview belongs to; used to find its active browser task. */
+  conversationId?: string | null;
+  /** Called when the backend resolves which task this preview should show. */
+  onTaskAttached?: (taskId: string) => void;
   onPageChange?: (snapshot: { taskId: string; url: string; title: string; text: string; fields: Array<{ type: string; name: string; id: string; placeholder: string; label: string; sensitive: boolean; value?: string }> }) => void;
 };
 
@@ -16,7 +20,21 @@ type Props = {
  * LENORY Browser Workspace — obtains a fresh signed live-view URL whenever
  * opened or refreshed. A stale iframe is never presented as a working preview.
  */
-export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false, onPageChange }: Props) {
+/** apiRequest throws `Error("<status>: <body>")`; recover the status and structured body. */
+function parseApiError(cause: any): { status: number | null; code?: string; message: string } {
+  const raw = String(cause?.message || "");
+  const m = raw.match(/^(\d{3}):\s*([\s\S]*)$/);
+  if (!m) return { status: null, message: raw || "Network error while loading the browser preview." };
+  const status = Number(m[1]);
+  try {
+    const body = JSON.parse(m[2]);
+    return { status, code: body?.code, message: body?.message || `Preview request failed (HTTP ${status}).` };
+  } catch {
+    return { status, message: m[2].slice(0, 200) || `Preview request failed (HTTP ${status}).` };
+  }
+}
+
+export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false, conversationId, onTaskAttached, onPageChange }: Props) {
   const { toast } = useToast();
   const [liveViewUrl, setLiveViewUrl] = useState<string | null>(initialLiveViewUrl || null);
   const [status, setStatus] = useState<string>(initialLiveViewUrl ? "connecting" : "idle");
@@ -26,18 +44,44 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   const [interactive, setInteractive] = useState(!readOnly);
   const [iframeVersion, setIframeVersion] = useState(0);
   const requestId = useRef(0);
+  const liveViewUrlRef = useRef<string | null>(initialLiveViewUrl || null);
   const previewRetryCount = useRef(0);
   const onPageChangeRef = useRef(onPageChange);
   useEffect(() => { onPageChangeRef.current = onPageChange; }, [onPageChange]);
+  const onTaskAttachedRef = useRef(onTaskAttached);
+  useEffect(() => { onTaskAttachedRef.current = onTaskAttached; }, [onTaskAttached]);
 
   useEffect(() => {
     setInteractive(!readOnly);
   }, [readOnly]);
+  useEffect(() => { liveViewUrlRef.current = liveViewUrl; }, [liveViewUrl]);
 
   const refreshLiveView = useCallback(async () => {
     if (!taskId) {
-      setStatus("unavailable");
-      setError("There is no browser task attached to this preview.");
+      // Nothing attached yet: ask the backend which browser task (if any) is active
+      // for this conversation instead of showing an error.
+      const currentRequest = ++requestId.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const qs = conversationId ? `?sessionId=${encodeURIComponent(conversationId)}` : "";
+        const res = await apiRequest("GET", `/api/actions/browser/active${qs}`);
+        const data = await res.json().catch(() => ({}));
+        if (currentRequest !== requestId.current) return;
+        if (data?.task?.id) {
+          onTaskAttachedRef.current?.(String(data.task.id));
+          return; // parent re-renders with the task id, which triggers the real refresh
+        }
+        setLiveViewUrl(null);
+        setStatus("idle");
+        setError("No browser is running right now. Ask LENORY to open a website and the preview will attach automatically.");
+      } catch (cause: any) {
+        if (currentRequest !== requestId.current) return;
+        setStatus("unavailable");
+        setError(parseApiError(cause).message);
+      } finally {
+        if (currentRequest === requestId.current) setLoading(false);
+      }
       return;
     }
     const currentRequest = ++requestId.current;
@@ -47,12 +91,9 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
     try {
       const res = await apiRequest("GET", `/api/actions/tasks/${encodeURIComponent(taskId)}/live-view`);
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || data?.success === false) {
-        throw new Error(data?.message || `Preview request failed (HTTP ${res.status}).`);
-      }
       const nextUrl = typeof data?.liveViewUrl === "string" ? data.liveViewUrl.trim() : "";
       if (!nextUrl || !/^https:\/\//i.test(nextUrl)) {
-        throw new Error("The browser session has no active live preview URL. It may have ended; start a new browser task and try again.");
+        throw new Error("502: " + JSON.stringify({ code: "PROVIDER_ERROR", message: "The browser session has no live preview URL yet." }));
       }
       if (currentRequest !== requestId.current) return;
       setLiveViewUrl(nextUrl);
@@ -60,30 +101,32 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
       setStatus("live");
     } catch (cause: any) {
       if (currentRequest !== requestId.current) return;
-      // The browser tool may already have returned a signed live-view URL
-      // before the task lookup endpoint is ready. Keep that URL as a fallback
-      // instead of blanking a working preview on a transient lookup failure.
-      const fallbackUrl = typeof initialLiveViewUrl === "string" ? initialLiveViewUrl.trim() : "";
-      if (/^https:\/\//i.test(fallbackUrl)) {
+      const info = parseApiError(cause);
+      // The session is definitively gone (task unknown / ended / never had a session):
+      // never present a dead iframe as live.
+      const definitive = info.status === 404 || info.status === 409 || info.code === "SESSION_ENDED";
+      // Transient failures (network, 5xx, provider hiccup) must not erase a valid URL.
+      const fallbackUrl = (typeof initialLiveViewUrl === "string" ? initialLiveViewUrl.trim() : "") || liveViewUrlRef.current || "";
+      if (!definitive && /^https:\/\//i.test(fallbackUrl)) {
         setLiveViewUrl(fallbackUrl);
         setStatus("live");
         setError(null);
       } else {
         setLiveViewUrl(null);
-        setStatus("unavailable");
-        setError(cause?.message || "LENORY could not load the browser preview. Check your connection and retry.");
+        setStatus(definitive ? (info.code === "NO_SESSION" ? "starting" : "ended") : "unavailable");
+        setError(info.message || "LENORY could not load the browser preview. Check your connection and retry.");
       }
     } finally {
       if (currentRequest === requestId.current) setLoading(false);
     }
-  }, [taskId, initialLiveViewUrl]);
+  }, [taskId, conversationId, initialLiveViewUrl]);
 
   useEffect(() => {
     previewRetryCount.current = 0;
   }, [open, taskId]);
 
   useEffect(() => {
-    if (!open || !taskId || liveViewUrl || loading || status !== "unavailable" || previewRetryCount.current >= 6) return;
+    if (!open || !taskId || liveViewUrl || loading || (status !== "unavailable" && status !== "starting") || previewRetryCount.current >= 6) return;
     const timer = window.setTimeout(() => {
       previewRetryCount.current += 1;
       void refreshLiveView();
@@ -232,7 +275,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b bg-muted/40">
         <span className="text-sm font-medium flex-1 min-w-0 truncate">Browser Preview</span>
         <span className="text-xs text-muted-foreground" aria-live="polite">{loading ? "Refreshing…" : status.replace("_", " ")}</span>
-        <button type="button" disabled={loading || !taskId} className="p-1.5 rounded hover:bg-muted disabled:opacity-40" title="Reload preview" aria-label="Reload browser preview" onClick={() => void refreshLiveView()}>
+        <button type="button" disabled={loading} className="p-1.5 rounded hover:bg-muted disabled:opacity-40" title="Reload preview" aria-label="Reload browser preview" onClick={() => void refreshLiveView()}>
           <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
         </button>
         {!readOnly && (
@@ -276,9 +319,9 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
               <AlertCircle className="w-6 h-6 text-amber-500" />
             )}
             <p>{loading ? "Connecting to the secure browser preview…" : error || "No active browser preview is available."}</p>
-            {!loading && taskId && (
+            {!loading && (
               <button type="button" onClick={() => void refreshLiveView()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
-                <RefreshCw className="w-4 h-4" /> Try again
+                <RefreshCw className="w-4 h-4" /> {taskId ? "Try again" : "Check again"}
               </button>
             )}
           </div>

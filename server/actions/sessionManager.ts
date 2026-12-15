@@ -84,11 +84,65 @@ export async function openBrowserSessionForTask(input: {
   }
 }
 
+export const TERMINAL_TASK_STATUSES = ["completed", "failed", "cancelled", "timed_out"] as const;
+
+/** Error carrying an HTTP status and a stable machine-readable code for the preview. */
+export class LiveViewError extends Error {
+  constructor(message: string, readonly statusCode: number, readonly code: string, readonly taskStatus?: string) {
+    super(message);
+  }
+}
+
 export async function liveViewForTask(taskId: string, userId: string) {
   const task = await getActionTask(taskId, userId);
-  if (!task?.browserSessionId) throw new Error("No browser session on this task");
-  const runtime = await getActiveRuntime();
-  return runtime.getLiveView(task.browserSessionId, userId);
+  if (!task) throw new LiveViewError("Browser task not found.", 404, "TASK_NOT_FOUND");
+  if (!task.browserSessionId) {
+    throw new LiveViewError(
+      "This task has no browser session yet. It may still be starting.",
+      409,
+      "NO_SESSION",
+      task.status,
+    );
+  }
+  if (task.workflowState?.closedAt || (TERMINAL_TASK_STATUSES as readonly string[]).includes(task.status)) {
+    throw new LiveViewError(
+      `This browser task has ${task.workflowState?.closedAt ? "closed" : task.status}. Start a new browser task to get a live preview.`,
+      409,
+      "SESSION_ENDED",
+      task.status,
+    );
+  }
+  let runtime;
+  try {
+    runtime = await getActiveRuntime();
+  } catch (error: any) {
+    throw new LiveViewError(error?.message || "Browser service is unavailable.", 503, "RUNTIME_UNAVAILABLE", task.status);
+  }
+  try {
+    const view = await runtime.getLiveView(task.browserSessionId, userId);
+    return { ...view, taskStatus: task.status };
+  } catch (error: any) {
+    // Provider 404 means the remote session is gone; anything else is treated as transient.
+    const gone = error?.statusCode === 404;
+    throw new LiveViewError(
+      gone ? "The remote browser session has ended." : (error?.message || "Browser preview is temporarily unavailable."),
+      gone ? 409 : 502,
+      gone ? "SESSION_ENDED" : "PROVIDER_ERROR",
+      task.status,
+    );
+  }
+}
+
+/** Newest non-terminal browser task for this user (optionally for one conversation). */
+export async function findActiveBrowserTask(userId: string, conversationId?: string | null) {
+  const { listUserTasks } = await import("./taskService");
+  const tasks = await listUserTasks(userId, 40);
+  return tasks.find((t) =>
+    !!t.browserSessionId &&
+    !t.workflowState?.closedAt &&
+    !(TERMINAL_TASK_STATUSES as readonly string[]).includes(t.status) &&
+    (!conversationId || t.sessionId === conversationId),
+  ) || null;
 }
 
 export async function pauseForHuman(taskId: string, userId: string, detail?: string) {
