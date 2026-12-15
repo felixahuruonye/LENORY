@@ -124,7 +124,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
   const task = await createActionTask({
     userId: input.userId,
     sessionId: input.sessionId,
-    description: cleanDescription(input.description),
+    description: `LENORY browser workflow (${actions.length} actions)`,
     tool: "browser_execute_workflow",
     payload: { actionCount: actions.length },
   });
