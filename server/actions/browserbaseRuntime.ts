@@ -16,12 +16,28 @@ function apiKey(): string {
 function projectId(): string | undefined {
   return process.env.BROWSERBASE_PROJECT_ID || undefined;
 }
-function safeProviderError(status: number): Error {
-  const error: any = new Error(status === 429
+function safeProviderError(status: number, body?: any): Error {
+  const providerDetail = [
+    body?.message,
+    body?.error_description,
+    typeof body?.error === "string" ? body.error : body?.error?.message,
+    body?.detail,
+  ].filter((value) => typeof value === "string" && value.trim())
+    .join(" ")
+    .replace(/(api[_-]?key|token|secret|authorization)\\s*[:=]\\s*[^\\s,;]+/gi, "$1=[redacted]")
+    .replace(/wss?:\\/\\/[^\\s]+/gi, "[redacted connection]")
+    .replace(/https?:\\/\\/[^\\s]+/gi, "[redacted URL]")
+    .slice(0, 220);
+  const message = status === 429
     ? "LENORY browser capacity is temporarily busy. Please retry shortly."
     : status >= 500
       ? "LENORY browser service is temporarily unavailable."
-      : "LENORY could not establish the requested browser session.");
+      : status === 400
+        ? "Browser provider rejected the session settings (HTTP 400)" + (providerDetail ? ": " + providerDetail : ". Check the Browserbase project configuration and session settings.")
+        : status === 401 || status === 403
+          ? "Browser provider authentication or project permission was rejected. Check the server-side Browserbase API key and project access."
+          : "Browser provider request failed (HTTP " + status + ")" + (providerDetail ? ": " + providerDetail : ".");
+  const error: any = new Error(message);
   error.statusCode = status;
   return error;
 }
@@ -38,7 +54,7 @@ async function cloudRequest(path: string, init: RequestInit = {}): Promise<any> 
   const raw = await response.text();
   let body: any = null;
   try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
-  if (!response.ok) throw safeProviderError(response.status);
+  if (!response.ok) throw safeProviderError(response.status, body);
   return body;
 }
 
@@ -52,11 +68,12 @@ export class BrowserbaseRuntime implements BrowserRuntime {
   async createSession(opts: CreateSessionOptions): Promise<BrowserSessionHandle> {
     const requestBody: Record<string, unknown> = {
       projectId: projectId(),
-      keepAlive: opts.keepAlive === true,
       browserSettings: {
         viewport: opts.viewport || { width: 1440, height: 900 },
       },
     };
+    // Omit false rather than sending an unnecessary provider option.
+    if (opts.keepAlive === true) requestBody.keepAlive = true;
     const session = await cloudRequest("/sessions", {
       method: "POST",
       body: JSON.stringify(requestBody),
