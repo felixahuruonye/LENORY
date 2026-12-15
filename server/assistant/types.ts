@@ -122,6 +122,8 @@ export interface ToolContext {
   userEmail?: string;
   sessionId?: string | null;
   onStatus?: (status: AssistantStatus, detail?: string) => void;
+  /** True when the requesting chat stream has been cancelled or disconnected. */
+  isCancelled?: () => boolean;
   /** The mode the student is on; image tools pick Stability (Ultra/Fast) or Nano Banana (Vision) from it */
   lane?: "ultra" | "fast" | "vision";
 }
