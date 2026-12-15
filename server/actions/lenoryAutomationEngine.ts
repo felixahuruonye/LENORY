@@ -55,6 +55,7 @@ function cleanDescription(value: string): string {
   return String(value || "LENORY browser workflow")
     .replace(/(password|passcode|token|secret|api[_ -]?key|otp|verification code)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+\/-]+=*/gi, "[redacted authorization]")
+    .replace(/https?:\/\/[^\s]+/gi, "[redacted URL]")
     .slice(0, 500);
 }
 
@@ -62,6 +63,8 @@ function cleanError(error: unknown): string {
   return String((error as any)?.message || "The automation could not be completed.")
     .replace(/browserbase|playwright|chromium|cdp/gi, "LENORY browser service")
     .replace(/(api[_-]?key|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+    .replace(/wss?:\/\/[^\s]+/gi, "[redacted browser connection]")
+    .replace(/https?:\/\/[^\s]+/gi, "[redacted URL]")
     .slice(0, 240);
 }
 
