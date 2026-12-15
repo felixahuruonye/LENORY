@@ -60,6 +60,7 @@ export async function toolBrowserOpenSession(
     description: "LENORY interactive browser session",
     tool: "browser_open_session",
     payload: { url: safeUrl },
+    initialStatus: "running",
   });
 
   const opened = await openBrowserSessionForTask({ userId: ctx.userId, taskId: task.id });
