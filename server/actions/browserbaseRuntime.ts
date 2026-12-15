@@ -24,9 +24,9 @@ function safeProviderError(status: number, body?: any): Error {
     body?.detail,
   ].filter((value) => typeof value === "string" && value.trim())
     .join(" ")
-    .replace(/(api[_-]?key|token|secret|authorization)\\s*[:=]\\s*[^\\s,;]+/gi, "$1=[redacted]")
-    .replace(/wss?:\\/\\/[^\\s]+/gi, "[redacted connection]")
-    .replace(/https?:\\/\\/[^\\s]+/gi, "[redacted URL]")
+    .replace(/(api[_-]?key|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+    .replace(/wss?:\/\/[^\s]+/gi, "[redacted connection]")
+    .replace(/https?:\/\/[^\s]+/gi, "[redacted URL]")
     .slice(0, 220);
   const message = status === 429
     ? "LENORY browser capacity is temporarily busy. Please retry shortly."
