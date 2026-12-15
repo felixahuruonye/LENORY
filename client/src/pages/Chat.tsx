@@ -1383,7 +1383,7 @@ export default function Chat() {
       `Page title: ${snapshot.title}`,
       `Visible page text: ${snapshot.text.slice(0, 3500)}`,
       `Visible form fields (sensitive values are deliberately omitted): ${JSON.stringify(visibleFields)}`,
-      "Use the existing browser task/session only. Do not create a second browser session. You may continue safe navigation and fill ordinary fields only when the user's requested values are known. Never fill or read passwords, OTPs, payment/card data, PINs, or security answers. Do not click a final purchase, payment, transfer, delete, or irreversible confirmation; leave those to the user.",
+      "Use the existing browser task/session only. Do not create a second browser session. First call browser_resume with this taskId to resume the user handoff, then continue safe navigation and fill ordinary fields only when the user's requested values are known. Never fill or read passwords, OTPs, payment/card data, PINs, or security answers. Do not click a final purchase, payment, transfer, delete, or irreversible confirmation; leave those to the user.",
     ].join("\n\n");
     await handleSendMessage(continuation);
   };
