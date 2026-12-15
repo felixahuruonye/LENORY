@@ -84,7 +84,7 @@ function normalizeActions(input: AutomationAction[]): PageAction[] {
       case "logout": {
         const selector = String(action.selector || "").trim();
         if (!selector) throw new Error("A selector is required for this action.");
-        if (action.op === "click" && /submit|purchase|checkout|delete|remove|pay|send|publish|confirm|transfer|place-order/i.test(selector)) {
+        if (action.op === "click" && /purchase|checkout|delete|remove|pay|send|publish|confirm|transfer|place-order/i.test(selector)) {
           throw new Error("This action needs your confirmation. Complete it yourself in the LENORY browser preview.");
         }
         return { op: "click", selector: selector.slice(0, 500) };
