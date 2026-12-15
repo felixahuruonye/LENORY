@@ -1312,7 +1312,10 @@ export default function Chat() {
               if (evt.artifacts?.length) { setLatestArtifacts(evt.artifacts); (window as any).__lenoryPendingArtifacts = evt.artifacts; }
               (window as any).__lenoryLastStreamDone = evt;
               try {
-                const tools = evt.toolsUsed || evt.toolResults || [];
+                const tools = [
+                  ...(Array.isArray(evt.toolsUsed) ? evt.toolsUsed : []),
+                  ...(Array.isArray(evt.toolResults) ? evt.toolResults : []),
+                ];
                 for (const tr of tools) {
                   const candidates = [tr?.data, tr?.result?.data, tr?.result, tr];
                   const d = candidates.find((candidate) => candidate?.taskId);
