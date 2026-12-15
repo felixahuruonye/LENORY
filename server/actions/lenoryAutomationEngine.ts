@@ -193,6 +193,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
       if (input.isCancelled?.()) {
         finalStatus = "cancelled";
         failure = "Automation cancelled by user.";
+        await updateTaskStatus(task.id, input.userId, "cancelled", { error: failure });
       } else {
         throw new Error(result.error || result.summary || "Browser action failed.");
       }
@@ -214,6 +215,9 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
       try {
         await closeBrowserSessionForTask(task.id, input.userId);
       } catch {
+        failure = "LENORY could not confirm browser session termination. Cleanup is being retried.";
+        finalStatus = "failed";
+        await updateTaskStatus(task.id, input.userId, "failed", { error: failure });
         await appendEvent(task.id, input.userId, "cleanup_pending", "Session release will be retried by the cleanup watchdog.");
       }
     }
