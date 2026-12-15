@@ -50,6 +50,92 @@ async function touchActivity(taskId: string, userId: string) {
   await setWorkflowState(taskId, userId, ws);
 }
 
+/**
+ * Resolve brittle login selectors using semantic attributes as a fallback.
+ * Passwords, OTPs, card data and security fields are never filled by automation.
+ */
+async function resolveSafeFillTarget(page: any, selector: string, timeoutMs: number) {
+  const primary = page.locator(selector).first();
+  try {
+    await primary.waitFor({ state: "visible", timeout: Math.min(timeoutMs, 3500) });
+    const safe = await primary.evaluate((el: HTMLElement) => {
+      const input = el as HTMLInputElement;
+      const meta = [
+        input.type, input.name, input.id, input.autocomplete,
+        input.placeholder, input.getAttribute("aria-label") || "",
+      ].join(" ").toLowerCase();
+      return {
+        editable: !input.disabled && !input.readOnly &&
+          (input.tagName === "TEXTAREA" || input.tagName === "INPUT" || input.isContentEditable),
+        sensitive: /password|one-time-code|\botp\b|verification|security.?code|cvv|cvc|card.?number|credit.?card|payment|secret|token|pin/.test(meta),
+      };
+    });
+    if (!safe.editable) throw new Error("The matched element is not an editable field.");
+    if (safe.sensitive) throw new Error("For your security, enter passwords, verification codes and payment details yourself in the LENORY browser preview.");
+    return primary;
+  } catch (primaryError: any) {
+    if (String(primaryError?.message || "").includes("For your security")) throw primaryError;
+    // Some sites render their login controls after the initial document load.
+    await page.locator("input:visible").first().waitFor({
+      state: "visible",
+      timeout: Math.min(timeoutMs, 8000),
+    }).catch(() => {});
+
+    const emailHint = /email|e-mail|mail|username|user.?name/i.test(selector);
+    const emailCandidates = [
+      'input[type="email"]:visible',
+      'input[autocomplete="email"]:visible',
+      'input[name*="email" i]:visible',
+      'input[id*="email" i]:visible',
+      'input[placeholder*="email" i]:visible',
+      'input[aria-label*="email" i]:visible',
+      'input[name*="user" i]:visible',
+      'input[autocomplete="username"]:visible',
+    ];
+    const ordinaryCandidates = [
+      'input:visible:not([type="hidden"]):not([type="password"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="file"])',
+      "textarea:visible",
+      '[contenteditable="true"]:visible',
+    ];
+    const ordered = emailHint ? [...emailCandidates, ...ordinaryCandidates] : ordinaryCandidates;
+    const seen = new Set<string>();
+    const candidates: Array<{ locator: any; email: boolean }> = [];
+    for (const candidateSelector of ordered) {
+      const loc = page.locator(candidateSelector);
+      const count = Math.min(await loc.count().catch(() => 0), 12);
+      for (let i = 0; i < count; i++) {
+        const item = loc.nth(i);
+        const identity = await item.evaluate((el: HTMLElement) => {
+          const input = el as HTMLInputElement;
+          const meta = [
+            input.type, input.name, input.id, input.autocomplete,
+            input.placeholder, input.getAttribute("aria-label") || "",
+          ].join(" ").toLowerCase();
+          return {
+            key: [el.tagName, input.type, input.name, input.id, input.placeholder].join("|"),
+            safe: !input.disabled && !input.readOnly &&
+              !/password|one-time-code|\botp\b|verification|security.?code|cvv|cvc|card.?number|credit.?card|payment|secret|token|pin/.test(meta),
+            email: /email|e-mail|mail|username|user.?name/.test(meta),
+          };
+        }).catch(() => null);
+        if (!identity || !identity.safe || seen.has(identity.key)) continue;
+        seen.add(identity.key);
+        candidates.push({ locator: item, email: identity.email });
+      }
+    }
+    const semantic = emailHint ? candidates.filter((item) => item.email) : [];
+    const matches = semantic.length ? semantic : candidates;
+    if (matches.length === 1) return matches[0].locator;
+    if (emailHint && matches.length > 1) {
+      throw new Error("LENORY found multiple possible email/username fields and did not guess. Identify the field by its visible placeholder, name, or label.");
+    }
+    throw new Error(
+      'Could not find one unambiguous editable field for selector "' + selector.slice(0, 100) +
+      '". The page may still be loading, the field may be inside a frame, or the selector may not match. Try a visible placeholder, name, or label.'
+    );
+  }
+}
+
 export async function runPageActions(input: {
   userId: string;
   taskId: string;
@@ -122,7 +208,7 @@ export async function runPageActions(input: {
         notes.push("clicked");
         await appendEvent(input.taskId, input.userId, "click", "Page element clicked");
       } else if (op === "fill") {
-        const loc = page.locator(action.selector).first();
+        const loc = await resolveSafeFillTarget(page, action.selector, action.timeoutMs || 20000);
         await loc.fill(String(action.value ?? ""), { timeout: action.timeoutMs || 20000 });
         notes.push("filled");
         await appendEvent(input.taskId, input.userId, "fill", "Form field updated");

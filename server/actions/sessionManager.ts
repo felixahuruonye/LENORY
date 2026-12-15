@@ -67,7 +67,9 @@ export async function openBrowserSessionForTask(input: {
       provider: handle.provider,
       reservationId: reserved.reservation.reservationId,
     };
-  } catch {
+  } catch (error: any) {
+    const reason = String(error?.message || "LENORY could not create a secure browser session. Please retry shortly.").slice(0, 260);
+    await appendEvent(input.taskId, input.userId, "browser_session_error", reason).catch(() => {});
     if (handle?.sessionId && runtime) {
       try { await runtime.closeSession(handle.sessionId, input.userId); } catch {}
       try { const { trackSessionClose } = await import("./costControl"); trackSessionClose(input.userId, handle.sessionId, input.taskId); } catch {}
@@ -78,7 +80,7 @@ export async function openBrowserSessionForTask(input: {
       const { releaseReservation } = await import("./costControl");
       releaseReservation(reserved.reservation.reservationId);
     } catch {}
-    return { ok: false, reason: "LENORY could not create a secure browser session. Please retry shortly." };
+    return { ok: false, reason };
   }
 }
 
