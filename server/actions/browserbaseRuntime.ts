@@ -107,30 +107,48 @@ export class BrowserbaseRuntime implements BrowserRuntime {
   }
 
   async closeSession(sessionId: string, _userId: string): Promise<void> {
+    const isTerminal = (status: unknown) =>
+      ["COMPLETED", "ERROR", "TIMED_OUT"].includes(String(status || "").toUpperCase());
+    const waitForTermination = async (): Promise<boolean> => {
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        try {
+          const detail = await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`);
+          if (isTerminal(detail?.status)) return true;
+        } catch (error: any) {
+          if (error?.statusCode === 404) return true;
+        }
+      }
+      return false;
+    };
+
     let closed = false;
     try {
-      await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`, {
+      const released = await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`, {
         method: "POST",
         body: JSON.stringify({ projectId: projectId(), status: "REQUEST_RELEASE" }),
       });
-      closed = true;
+      closed = isTerminal(released?.status) || await waitForTermination();
     } catch (releaseError: any) {
       if (releaseError?.statusCode === 404) {
-        closed = true; // The remote session has already terminated.
+        closed = true;
       } else {
         try {
           await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
           closed = true;
         } catch (deleteError: any) {
           if (deleteError?.statusCode === 404) closed = true;
-          // The lease watchdog retries any termination that cannot be confirmed.
         }
       }
     } finally {
-      registry.delete(sessionId);
-      markSessionClosed(sessionId);
+      if (closed) {
+        registry.delete(sessionId);
+        markSessionClosed(sessionId);
+      }
     }
-    if (!closed) throw new Error("LENORY could not confirm browser session termination. Cleanup will retry automatically.");
+    if (!closed) {
+      throw new Error("LENORY could not confirm browser session termination. Cleanup will retry automatically.");
+    }
   }
 }
 
