@@ -124,6 +124,6 @@ export async function closeBrowserSessionForTask(taskId: string, userId: string)
     durationSec: capped,
     reservationId: task.workflowState?.reservationId,
   });
-  trackSessionClose(userId, task.browserSessionId);
+  trackSessionClose(userId, task.browserSessionId, taskId);
   await appendEvent(taskId, userId, "browser_closed", `Session closed after ${capped}s`);
 }
