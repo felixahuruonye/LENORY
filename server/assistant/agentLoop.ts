@@ -21,8 +21,8 @@ import { toolRequestDelete } from "./tools/deleteFlow";
 import { toolGenerateDiagram } from "./tools/svgDiagram";
 import { toolGenerateImage, toolEditImage, toolUpscaleImage, toolControlImage, toolImageTo3D } from "./tools/images";
 import { sandboxConfigured, toolRunCode, toolListProjects, toolCreateProject, toolAddProjectFile, toolAddProjectTask } from "./tools/extra";
-import { toolBrowserOpenAndRead, toolBrowserScreenshot, toolBrowserGetTaskStatus } from "./tools/browser";
-import { toolBrowserOpenSession, toolBrowserHandoffHuman, toolBrowserResume, toolBrowserCloseSession, toolBrowserNavigate, toolBrowserClick, toolBrowserFill, toolBrowserSelect, toolBrowserExtract, toolBrowserScreenshot, toolBrowserScroll, toolBrowserWait, toolBrowserRunSteps } from "./tools/browserWorkspace";
+import { toolBrowserGetTaskStatus } from "./tools/browser";
+import { toolBrowserOpenSession, toolBrowserHandoffHuman, toolBrowserResume, toolBrowserCloseSession, toolBrowserNavigate, toolBrowserClick, toolBrowserFill, toolBrowserSelect, toolBrowserExtract, toolBrowserScreenshot, toolBrowserScroll, toolBrowserWait, toolBrowserRunSteps, toolBrowserExecuteWorkflow } from "./tools/browserWorkspace";
 
 export interface AgentInput {
   userId: string;
@@ -134,17 +134,22 @@ Content rules by format: pdf/docx/rtf/txt/md/html -> clean Markdown (# headings,
   { cap: "memory", intent: /\b(remember|memory|what do you know about me)\b/i,
     schema: fn("memory_list", "List what is currently saved in the student's memory.", {}, []), run: (c) => toolMemoryList(c) },
   // LENORY ACTIONS — browser tools (gated by browserAutomation; master flag checked inside tools)
-  { cap: "browserAutomation", intent: /\b(open|visit|browse|browser|website|web page|screenshot|navigate|go to)\b/i,
+// One-shot secure workflow: opens a cloud browser, runs the full action array,
+  // streams a live preview to Chat, captures evidence, and closes the session in finally.
+  { cap: "browserAutomation", intent: /\b(log ?in|sign ?in|navigate|browse|website|web ?page|fill (?:out )?form|complete (?:a )?form|scrape|extract|multi.?step|workflow|logout|log ?out|book|reserve|apply|register|upload|download|portal|dashboard|account|submit|check status)\b|https?:\/\//i,
+    schema: fn("browser_execute_workflow", "Execute a complete user-authorized workflow in the LENORY Secure Automation Engine. Provide ordered actions: navigate, click, type, fill, select, wait, scroll, press, extract, screenshot, or logout (click the logout control). The engine captures evidence after each step and closes the cloud browser when finished. For passwords, one-time codes, CAPTCHA, or identity verification, pause and ask the user to enter them in the live browser preview; never request or automate those secrets. If an action requires a sensitive or irreversible confirmation, stop and use the interactive browser session for the user to confirm manually.", { description: { type: "string" }, actions: { type: "array", items: { type: "object", properties: { op: { type: "string" }, url: { type: "string" }, selector: { type: "string" }, value: { type: "string" }, ms: { type: "number" }, amount: { type: "number" }, direction: { type: "string" }, key: { type: "string" }, fullPage: { type: "boolean" } } } } }, ["actions"]),
+    run: (c, a) => toolBrowserExecuteWorkflow(c, a) },
+    { cap: "browserAutomation", intent: /\b(open|visit|browse|browser|website|web page|screenshot|navigate|go to)\b/i,
     schema: fn("browser_open_and_read", "Open a public http(s) website with the remote LENORY browser, read the page text, and optionally capture a screenshot. Use when the student asks to open a site, read a page, or take a screenshot. Only public websites — never localhost or private IPs. Returns title, text, task id, screenshots.", { url: { type: "string", description: "Full public URL including https://" }, screenshot: { type: "boolean", description: "Capture screenshot (default true)" }, description: { type: "string", description: "Short task label" } }, ["url"]),
-    run: (c, a) => toolBrowserOpenAndRead(c, a) },
+    run: (c, a) => toolBrowserExecuteWorkflow(c, { description: a.description || "Open and read a public webpage", actions: [{ op: "navigate", url: a.url }, ...(a.screenshot === false ? [] : [{ op: "screenshot" } as const]), { op: "extract" }] }) },
   { cap: "browserAutomation", intent: /\b(screenshot|capture|snap)\b/i,
     schema: fn("browser_screenshot", "Open a public URL in the remote browser and capture a screenshot.", { url: { type: "string" } }, ["url"]),
-    run: (c, a) => toolBrowserScreenshot(c, a) },
+    run: (c, a) => toolBrowserExecuteWorkflow(c, { description: "Capture a webpage screenshot", actions: [{ op: "navigate", url: a.url }, { op: "screenshot" }] }) },
   { cap: "browserAutomation", intent: /\b(task status|browser task|action task)\b/i,
     schema: fn("browser_get_task_status", "Get status, events, and screenshots for a LENORY ACTIONS browser task by id.", { taskId: { type: "string" } }, ["taskId"]),
     run: (c, a) => toolBrowserGetTaskStatus(c, a) },
   { cap: "browserAutomation", intent: /\b(open|browser session|workspace|live view)\b/i,
-    schema: fn("browser_open_session", "Open a persistent remote browser session (Browserbase), navigate to a public URL, and return taskId + liveViewUrl for the Browser Workspace. Session stays open for AI or human control.", { url: { type: "string" }, description: { type: "string" } }, ["url"]),
+    schema: fn("browser_open_session", "Open a persistent LENORY cloud browser session, navigate to a public URL, and return taskId + liveViewUrl for the Browser Workspace. Session stays open for AI or human control.", { url: { type: "string" }, description: { type: "string" } }, ["url"]),
     run: (c, a) => toolBrowserOpenSession(c, a) },
   { cap: "browserAutomation", intent: /\b(hand.?off|take over|human|captcha|verify)\b/i,
     schema: fn("browser_handoff_human", "Pause automation and hand the same browser session to the user in Browser Workspace (CAPTCHA, login, or review).", { taskId: { type: "string" }, reason: { type: "string" } }, ["taskId"]),
@@ -192,7 +197,7 @@ export function toolsPolicyBlock(names: string[]): string {
   const hasBrowser = names.some((n) => n.startsWith("browser_"));
   return `## TOOLS (real, executed by the server)
 You can call: ${names.join(", ")}.
-${hasBrowser ? "- Browser tools ARE ENABLED for this student. Use browser_open_session for a public URL, then navigate/click/fill/extract/screenshot as needed. Never say browsing is switched off when these tools are listed.\n" : ""}
+${hasBrowser ? "- Browser tools ARE ENABLED for this student. For complete multi-step work, prefer browser_execute_workflow with the ordered action array; it opens a live preview, captures evidence after each step, and closes the cloud session automatically. Use browser_open_session only when the user needs an interactive session or human handoff. Never say browsing is switched off when these tools are listed.\n" : ""}
 - Simple questions: answer directly, no tools.
 - Files: write the COMPLETE real content first, then call generate_file once per file. Never tell the student to make the file themselves, never paste fake links. The download card appears automatically only after the server confirms the file.
 - Current facts, research, references, "latest", reports needing facts: call web_research (not your memory). Write only from the returned sources, cite them as [1], [2], and finish with a Sources list. If sources are missing, outdated or disagree, say so.
@@ -250,7 +255,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   const toolsUsed: string[] = [];
   const failedTools: { tool: string; error: string }[] = [];
   const folders: { id: string; name: string }[] = [];
-  const ctx: ToolContext = { userId: input.userId, sessionId: input.sessionId, onStatus: input.onStatus, lane: input.lane };
+  const ctx: ToolContext = { userId: input.userId, sessionId: input.sessionId, onStatus: input.onStatus, isCancelled: input.isCancelled, lane: input.lane };
   let modelUsed = "";
   let answer = "";
   let corrected = false;

@@ -117,11 +117,10 @@ export function capabilityAvailability() {
     codeExecution: !!process.env.CODE_SANDBOX_URL,
     imageGeneration: !!(process.env.STABILITY_API_KEY || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY),
     webSearch: !!(process.env.TAVILY_API_KEY || process.env.GEMINI_API_KEY),
-    /** True when a browser runtime is configured (Browserbase key or local Playwright flag) */
+    /** True only when the cloud browser credentials required by this runtime exist. */
     browserAutomation:
-      process.env.ACTIONS_BROWSER_ENABLED === "1" ||
-      process.env.PLAYWRIGHT_AVAILABLE === "1" ||
-      !!(process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_API_KEY.length > 8),
+      !!(process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_API_KEY.length > 8 &&
+        process.env.BROWSERBASE_PROJECT_ID),
     actionsWorker: process.env.ACTIONS_WORKER === "1" || process.env.ACTIONS_WORKER_URL ? true : false,
   };
 }

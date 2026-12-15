@@ -392,6 +392,7 @@ export default function Chat() {
   // UI state
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [browserWorkspaceOpen, setBrowserWorkspaceOpen] = useState(false);
+  const [browserWorkspaceReadOnly, setBrowserWorkspaceReadOnly] = useState(false);
   const [browserTaskId, setBrowserTaskId] = useState<string | null>(null);
   const [browserLiveViewUrl, setBrowserLiveViewUrl] = useState<string | null>(null);
   const [browserBtnLabel, setBrowserBtnLabel] = useState("Browser");
@@ -1269,7 +1270,27 @@ export default function Chat() {
                 }
               }
             }
-            else if (evt.type === "status") { setChatAction(evt.status); setChatSteps((prev) => (prev.length && prev[prev.length - 1].status === evt.status && prev[prev.length - 1].detail === evt.detail ? prev : [...prev, { status: evt.status, detail: evt.detail }].slice(-12))); }
+            else if (evt.type === "status") {
+              setChatAction(evt.status);
+              let displayDetail = evt.detail;
+              if (typeof evt.detail === "string" && evt.detail.startsWith("LENORY_BROWSER_PROGRESS:")) {
+                try {
+                  const progress = JSON.parse(evt.detail.slice("LENORY_BROWSER_PROGRESS:".length));
+                  displayDetail = progress?.detail || "LENORY browser workflow is running.";
+                  if (progress?.taskId) {
+                    setBrowserTaskId(progress.taskId);
+                    setBrowserWorkspaceReadOnly(true);
+                    if (progress.liveViewUrl) setBrowserLiveViewUrl(progress.liveViewUrl);
+                    if (["completed", "failed", "cancelled"].includes(progress.status)) {
+                      setBrowserWorkspaceOpen(false);
+                    } else {
+                      setBrowserWorkspaceOpen(true);
+                    }
+                  }
+                } catch { displayDetail = "LENORY browser workflow is running."; }
+              }
+              setChatSteps((prev) => (prev.length && prev[prev.length - 1].status === evt.status && prev[prev.length - 1].detail === displayDetail ? prev : [...prev, { status: evt.status, detail: displayDetail }].slice(-12)));
+            }
             else if (evt.type === "done") {
               finalSources = evt.sources || null;
               if (evt.artifacts?.length) { setLatestArtifacts(evt.artifacts); (window as any).__lenoryPendingArtifacts = evt.artifacts; }
@@ -1280,6 +1301,7 @@ export default function Chat() {
                   const d = tr?.data || tr;
                   if (d?.taskId && (d?.liveViewUrl || d?.browserSessionId)) {
                     setBrowserTaskId(d.taskId);
+                    setBrowserWorkspaceReadOnly(false);
                     if (d.liveViewUrl) setBrowserLiveViewUrl(d.liveViewUrl);
                     setBrowserWorkspaceOpen(true);
                     break;
@@ -2227,6 +2249,7 @@ export default function Chat() {
         open={browserWorkspaceOpen}
         taskId={browserTaskId}
         initialLiveViewUrl={browserLiveViewUrl}
+        readOnly={browserWorkspaceReadOnly}
         onClose={() => setBrowserWorkspaceOpen(false)}
       />
 

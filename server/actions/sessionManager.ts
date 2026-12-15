@@ -7,24 +7,23 @@ import { browserbaseRuntime } from "./browserbaseRuntime";
 import {
   reserveBrowserUsage,
   trackSessionOpen,
-  trackSessionClose,
   settleBrowserUsage,
   loadCostLimits,
 } from "./costControl";
-import { attachBrowserSession, updateTaskStatus, appendEvent, getActionTask } from "./taskService";
+import { attachBrowserSession, updateTaskStatus, appendEvent, getActionTask, setWorkflowState } from "./taskService";
 
 export async function getActiveRuntime() {
   const name = getRuntimeProviderName();
   if (name === "browserbase") {
     if (!(await browserbaseRuntime.isAvailable())) {
       throw new Error(
-        "Browser sessions unavailable: BROWSERBASE_API_KEY is not configured on this server. The app can start, but open-session is disabled until the key is set."
+        "LENORY Secure Automation Engine is not configured yet. Please contact the platform administrator."
       );
     }
     return browserbaseRuntime;
   }
   throw new Error(
-    "Local Playwright runtime is not fully wired in this build. Set BROWSER_RUNTIME=browserbase and BROWSERBASE_API_KEY."
+    "LENORY Secure Automation Engine is unavailable in this environment."
   );
 }
 
@@ -32,47 +31,54 @@ export async function openBrowserSessionForTask(input: {
   userId: string;
   taskId: string;
   viewport?: { width: number; height: number };
+  keepAlive?: boolean;
 }): Promise<
   | { ok: true; sessionId: string; provider: string; reservationId: string }
   | { ok: false; reason: string }
 > {
-  const reserved = await reserveBrowserUsage({
-    userId: input.userId,
-    taskId: input.taskId,
-  });
+  const reserved = await reserveBrowserUsage({ userId: input.userId, taskId: input.taskId });
   if (!reserved.ok) return reserved;
 
+  let runtime: any = null;
+  let handle: any = null;
   try {
-    const runtime = await getActiveRuntime();
-    const handle = await runtime.createSession({
+    runtime = await getActiveRuntime();
+    handle = await runtime.createSession({
       userId: input.userId,
       taskId: input.taskId,
       viewport: input.viewport,
-      keepAlive: true,
+      keepAlive: input.keepAlive !== false,
     });
-    trackSessionOpen(input.userId, handle.sessionId);
     await attachBrowserSession(input.taskId, input.userId, {
       provider: handle.provider,
       browserSessionId: handle.sessionId,
       workflowState: {
         reservationId: reserved.reservation.reservationId,
+        reservedMinutes: reserved.reservation.reservedMinutes,
         openedAt: handle.createdAt,
+        cleanupPending: false,
       },
     });
-    await appendEvent(input.taskId, input.userId, "browser_session", `Opened ${handle.provider} session`);
+    trackSessionOpen(input.userId, handle.sessionId);
+    await appendEvent(input.taskId, input.userId, "browser_session", "LENORY secure browser session opened.");
     return {
       ok: true,
       sessionId: handle.sessionId,
       provider: handle.provider,
       reservationId: reserved.reservation.reservationId,
     };
-  } catch (e: any) {
-    // Fail closed: release reservation so unused capacity is not held indefinitely
+  } catch {
+    if (handle?.sessionId && runtime) {
+      try { await runtime.closeSession(handle.sessionId, input.userId); } catch {}
+      try { const { trackSessionClose } = await import("./costControl"); trackSessionClose(input.userId, handle.sessionId, input.taskId); } catch {}
+    } else {
+      try { const { trackSessionClose } = await import("./costControl"); trackSessionClose(input.userId, "", input.taskId); } catch {}
+    }
     try {
       const { releaseReservation } = await import("./costControl");
       releaseReservation(reserved.reservation.reservationId);
     } catch {}
-    return { ok: false, reason: e?.message || "Failed to open browser session" };
+    return { ok: false, reason: "LENORY could not create a secure browser session. Please retry shortly." };
   }
 }
 
@@ -101,29 +107,60 @@ export async function resumeFromHuman(taskId: string, userId: string) {
 
 export async function closeBrowserSessionForTask(taskId: string, userId: string) {
   const task = await getActionTask(taskId, userId);
-  if (!task?.browserSessionId) return;
-  const openedAt = task.workflowState?.openedAt
-    ? Date.parse(task.workflowState.openedAt)
-    : Date.now();
-  const durationSec = Math.max(1, Math.round((Date.now() - openedAt) / 1000));
+  if (!task?.browserSessionId || task.workflowState?.closedAt) return;
+  const openedAt = task.workflowState?.openedAt ? Date.parse(task.workflowState.openedAt) : Date.now();
+  const elapsed = Date.now() - openedAt;
+  const durationSec = Math.max(1, Math.round((Number.isFinite(elapsed) ? elapsed : 0) / 1000));
   const limits = loadCostLimits();
-  const capped = Math.min(durationSec, limits.maxSessionDurationSec);
+  const reservedSeconds = Number(task.workflowState?.reservedMinutes || 0) * 60;
+  const sessionCap = reservedSeconds > 0
+    ? Math.min(limits.maxSessionDurationSec, reservedSeconds)
+    : limits.maxSessionDurationSec;
+  const capped = Math.min(durationSec, sessionCap);
+  const closingState = {
+    ...(task.workflowState || {}),
+    cleanupPending: true,
+    closingAt: new Date().toISOString(),
+  };
 
+  // Mark the lease pending before the remote call so a process crash is recoverable.
+  await setWorkflowState(taskId, userId, closingState).catch(() => {});
   try {
     const runtime = await getActiveRuntime();
     await runtime.closeSession(task.browserSessionId, userId);
-  } catch (e: any) {
-    console.warn("[sessionManager] close:", e?.message);
+  } catch {
+    await setWorkflowState(taskId, userId, {
+      ...closingState,
+      cleanupRequestedAt: new Date().toISOString(),
+    }).catch(() => {});
+    await appendEvent(taskId, userId, "cleanup_pending", "LENORY will retry browser session termination.");
+    throw new Error("LENORY could not confirm browser session termination. Cleanup will retry automatically.");
   }
 
-  await settleBrowserUsage({
-    userId,
-    taskId,
-    sessionId: task.browserSessionId,
-    provider: task.browserProvider || "browserbase",
-    durationSec: capped,
-    reservationId: task.workflowState?.reservationId,
+  try {
+    await settleBrowserUsage({
+      userId,
+      taskId,
+      sessionId: task.browserSessionId,
+      provider: "cloud",
+      durationSec: capped,
+      reservationId: task.workflowState?.reservationId,
+    });
+  } catch {
+    await setWorkflowState(taskId, userId, {
+      ...closingState,
+      usageSettlementPending: true,
+      cleanupRequestedAt: new Date().toISOString(),
+    }).catch(() => {});
+    await appendEvent(taskId, userId, "usage_pending", "LENORY will retry usage settlement and capacity release.");
+    throw new Error("LENORY could not finalize browser usage accounting. Cleanup will retry automatically.");
+  }
+
+  await setWorkflowState(taskId, userId, {
+    ...closingState,
+    closedAt: new Date().toISOString(),
+    cleanupPending: false,
+    usageSettlementPending: false,
   });
-  trackSessionClose(userId, task.browserSessionId);
-  await appendEvent(taskId, userId, "browser_closed", `Session closed after ${capped}s`);
+  await appendEvent(taskId, userId, "browser_closed", `Browser session closed after ${capped}s`);
 }

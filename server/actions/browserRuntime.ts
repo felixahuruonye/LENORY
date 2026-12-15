@@ -1,34 +1,32 @@
 /**
- * Provider-independent browser runtime for LENORY ACTIONS.
- * Browserbase now; local Playwright / VPS later via same interface.
- *
- * Security: CDP connect URLs never leave the backend.
- * Frontend only receives authenticated Live View URLs.
+ * Provider-independent browser runtime contract for LENORY AI Secure Automation Engine.
+ * Connection credentials are backend-only and must never be returned to clients.
  */
-
 export type BrowserProvider = "browserbase" | "local";
 
 export interface CreateSessionOptions {
   userId: string;
   taskId?: string;
   viewport?: { width: number; height: number };
-  /** Keep session alive while awaiting human (provider-dependent). */
   keepAlive?: boolean;
 }
 
 export interface BrowserSessionHandle {
   provider: BrowserProvider;
   sessionId: string;
-  /** Internal only — never send to frontend */
+  /** Internal-only remote debugging endpoint. Never serialize to API responses. */
   connectUrl?: string;
   createdAt: string;
   userId: string;
   taskId?: string;
 }
 
+/** Backwards-compatible name used by the cloud runtime adapter. */
+export type BrowserSessionInfo = BrowserSessionHandle;
+
 export interface LiveViewInfo {
   sessionId: string;
-  /** Short-lived embeddable Live View URL for the authenticated owner */
+  /** Short-lived preview URL scoped to the task owner. */
   liveViewUrl: string;
   debuggerUrl?: string;
   pages?: { url?: string; debuggerFullscreenUrl?: string }[];
@@ -38,38 +36,27 @@ export interface BrowserRuntime {
   readonly provider: BrowserProvider;
   isAvailable(): Promise<boolean>;
   createSession(opts: CreateSessionOptions): Promise<BrowserSessionHandle>;
-  /** Connect Playwright to an existing session (backend only). */
   getConnectUrl(sessionId: string): Promise<string>;
   getLiveView(sessionId: string, userId: string): Promise<LiveViewInfo>;
   closeSession(sessionId: string, userId: string): Promise<void>;
 }
 
-/** In-memory registry of active sessions owned by this process (supplemented by DB). */
-const sessionRegistry = new Map<
-  string,
-  BrowserSessionHandle & { closed?: boolean }
->();
+const sessionRegistry = new Map<string, BrowserSessionHandle & { closed?: boolean }>();
 
-export function registerSession(handle: BrowserSessionHandle) {
+export function registerSession(handle: BrowserSessionHandle): void {
   sessionRegistry.set(handle.sessionId, { ...handle, closed: false });
 }
-
 export function getRegisteredSession(sessionId: string): BrowserSessionHandle | null {
-  const s = sessionRegistry.get(sessionId);
-  if (!s || s.closed) return null;
-  return s;
+  const session = sessionRegistry.get(sessionId);
+  return !session || session.closed ? null : session;
 }
-
-export function markSessionClosed(sessionId: string) {
-  const s = sessionRegistry.get(sessionId);
-  if (s) s.closed = true;
+export function markSessionClosed(sessionId: string): void {
+  const session = sessionRegistry.get(sessionId);
+  if (session) session.closed = true;
 }
-
 export function listRegisteredSessionsForUser(userId: string): BrowserSessionHandle[] {
-  return [...sessionRegistry.values()].filter((s) => s.userId === userId && !s.closed);
+  return [...sessionRegistry.values()].filter((session) => session.userId === userId && !session.closed);
 }
-
 export function getRuntimeProviderName(): BrowserProvider {
-  const p = (process.env.BROWSER_RUNTIME || "browserbase").toLowerCase();
-  return p === "local" ? "local" : "browserbase";
+  return (process.env.BROWSER_RUNTIME || "browserbase").toLowerCase() === "local" ? "local" : "browserbase";
 }

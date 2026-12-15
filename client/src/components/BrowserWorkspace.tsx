@@ -8,13 +8,14 @@ type Props = {
   open: boolean;
   onClose: () => void;
   initialLiveViewUrl?: string | null;
+  readOnly?: boolean;
 };
 
 /**
- * LENORY Browser Workspace — embeds Browserbase Live View for a task session.
+ * LENORY Browser Workspace — shows the live LENORY browser preview for a task session.
  * Does not replace chat; used as a panel/sheet.
  */
-export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl }: Props) {
+export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false }: Props) {
   const { toast } = useToast();
   const [liveViewUrl, setLiveViewUrl] = useState<string | null>(initialLiveViewUrl || null);
   const [status, setStatus] = useState<string>("idle");
@@ -25,6 +26,10 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   useEffect(() => {
     if (initialLiveViewUrl) setLiveViewUrl(initialLiveViewUrl);
   }, [initialLiveViewUrl]);
+
+  useEffect(() => {
+    setInteractive(!readOnly);
+  }, [readOnly]);
 
   useEffect(() => {
     if (!open || !taskId) return;
@@ -126,23 +131,31 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
         <button type="button" className="p-1.5 rounded hover:bg-muted" title="Refresh Live View" onClick={refreshLiveView}>
           <RefreshCw className="w-4 h-4" />
         </button>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" title="Your turn" onClick={handoff}>
-          <Hand className="w-4 h-4" />
-        </button>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" title="Resume AI" onClick={resume}>
-          <Play className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          className="p-1.5 rounded hover:bg-muted"
-          title={interactive ? "View-only (pointer off)" : "Interactive"}
-          onClick={() => setInteractive((v) => !v)}
-        >
-          <Camera className="w-4 h-4" />
-        </button>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" title="Close browser session" onClick={closeBrowser}>
-          <Square className="w-4 h-4" />
-        </button>
+        {!readOnly && (
+          <>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Your turn" onClick={handoff}>
+              <Hand className="w-4 h-4" />
+            </button>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Resume AI" onClick={resume}>
+              <Play className="w-4 h-4" />
+            </button>
+          </>
+        )}
+        {!readOnly && (
+          <button
+            type="button"
+            className="p-1.5 rounded hover:bg-muted"
+            title={interactive ? "View-only (pointer off)" : "Interactive"}
+            onClick={() => setInteractive((v) => !v)}
+          >
+            <Camera className="w-4 h-4" />
+          </button>
+        )}
+        {!readOnly && (
+          <button type="button" className="p-1.5 rounded hover:bg-muted" title="Close browser session" onClick={closeBrowser}>
+            <Square className="w-4 h-4" />
+          </button>
+        )}
         <button type="button" className="p-1.5 rounded hover:bg-muted" onClick={() => setFullscreen((f) => !f)}>
           {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
@@ -155,7 +168,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground p-4 text-center">
             {loading
               ? "Connecting to Live View…"
-              : "No Live View yet. Ask LENORY to open a browser session, or check Browserbase configuration."}
+              : "No live preview yet. Ask LENORY to start a browser workflow or check the secure automation configuration."}
           </div>
         )}
         {liveViewUrl && (

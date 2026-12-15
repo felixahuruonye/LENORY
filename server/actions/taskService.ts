@@ -74,13 +74,15 @@ export async function createActionTask(input: {
   description: string;
   tool: string;
   payload: any;
+  initialStatus?: ActionTaskStatus;
 }): Promise<ActionTask> {
+  const initialStatus = input.initialStatus || "queued";
   const task: ActionTask = {
     id: randomUUID(),
     userId: input.userId,
     sessionId: input.sessionId || null,
     description: input.description.slice(0, 2000),
-    status: "queued",
+    status: initialStatus,
     tool: input.tool,
     payload: input.payload || {},
     result: null,
@@ -88,7 +90,7 @@ export async function createActionTask(input: {
     leaseOwner: null,
     leaseUntil: null,
     createdAt: nowIso(),
-    startedAt: null,
+    startedAt: initialStatus === "running" || initialStatus === "starting" ? nowIso() : null,
     completedAt: null,
     browserProvider: null,
     browserSessionId: null,
@@ -103,6 +105,7 @@ export async function createActionTask(input: {
         session_id: task.sessionId,
         description: task.description,
         status: task.status,
+        started_at: task.startedAt,
         tool: task.tool,
         payload: task.payload,
         result: null,
@@ -110,7 +113,7 @@ export async function createActionTask(input: {
         created_at: task.createdAt,
       });
       if (error) throw error;
-      await appendEvent(task.id, task.userId, "queued", "Task created");
+      await appendEvent(task.id, task.userId, task.status, "Task created");
       return task;
     } catch (e: any) {
       console.warn("[actions] Supabase create failed, using memory:", e?.message);
@@ -120,7 +123,7 @@ export async function createActionTask(input: {
   memTasks.set(task.id, task);
   memEvents.set(task.id, []);
   memArtifacts.set(task.id, []);
-  await appendEvent(task.id, task.userId, "queued", "Task created (memory)");
+  await appendEvent(task.id, task.userId, task.status, "Task created (memory)");
   return task;
 }
 

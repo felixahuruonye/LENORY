@@ -29,7 +29,7 @@ export async function runIdleSessionCleanup(): Promise<{ closed: number; errors:
       .from("action_tasks")
       .select("id, user_id, browser_session_id, workflow_state, status, updated_at, created_at")
       .not("browser_session_id", "is", null)
-      .in("status", ["running", "awaiting_human", "awaiting_approval", "starting"]);
+      .in("status", ["running", "awaiting_human", "awaiting_approval", "starting", "completed", "failed", "cancelled", "timed_out"]);
 
     if (error) {
       errors.push(error.message);
@@ -39,19 +39,26 @@ export async function runIdleSessionCleanup(): Promise<{ closed: number; errors:
     for (const row of data || []) {
       try {
         const ws = row.workflow_state || {};
+        if (ws.closedAt) continue;
+        const terminal = ["completed", "failed", "cancelled", "timed_out"].includes(row.status);
         const openedAt = Date.parse(ws.openedAt || row.created_at || now);
         const lastAct = Date.parse(ws.lastActivityAt || row.updated_at || ws.openedAt || row.created_at || now);
+        const closingAt = Date.parse(ws.closingAt || "");
         const ageSec = (now - openedAt) / 1000;
         const idleSec = (now - lastAct) / 1000;
-        const expired =
-          ageSec >= limits.maxSessionDurationSec || idleSec >= limits.idleTimeoutSec;
+        const closeAttemptFresh = Number.isFinite(closingAt) && now - closingAt < 15000;
+        const retryPending = ws.cleanupPending === true && !closeAttemptFresh;
+        const expired = retryPending || (!terminal &&
+          (ageSec >= limits.maxSessionDurationSec || idleSec >= limits.idleTimeoutSec));
         if (!expired) continue;
 
         await closeBrowserSessionForTask(row.id, row.user_id);
-        await updateTaskStatus(row.id, row.user_id, "timed_out", {
-          error: ageSec >= limits.maxSessionDurationSec ? "max_session_duration" : "idle_timeout",
-        });
-        await appendEvent(row.id, row.user_id, "timeout", "Session closed by idle/max cleanup");
+        if (!terminal) {
+          await updateTaskStatus(row.id, row.user_id, "timed_out", {
+            error: ageSec >= limits.maxSessionDurationSec ? "max_session_duration" : "idle_timeout",
+          });
+          await appendEvent(row.id, row.user_id, "timeout", "Session closed by idle/max cleanup");
+        }
         closed++;
       } catch (e: any) {
         errors.push(`${row.id}: ${e?.message || e}`);
