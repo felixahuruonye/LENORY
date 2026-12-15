@@ -58,6 +58,7 @@ export async function runPageActions(input: {
   }
 
   let browser: any = null;
+  const screenshots: Array<{ base64: string; mimeType: string; step: number; action: string }> = [];
   try {
     const runtime = await getActiveRuntime();
     const connectUrl = await runtime.getConnectUrl(task.browserSessionId);
@@ -69,7 +70,6 @@ export async function runPageActions(input: {
 
     let lastText = "";
     let screenshotBase64: string | undefined;
-    const screenshots: Array<{ base64: string; mimeType: string; step: number; action: string }> = [];
     const notes: string[] = [];
     const capture = async (step: number, actionName: string) => {
       if (screenshots.length >= 12) return;
@@ -142,9 +142,11 @@ export async function runPageActions(input: {
           fullPage: !!action.fullPage,
           timeout: 30000,
         });
-        screenshotBase64 = Buffer.from(buf).toString("base64");
         if (buf.length <= 2_500_000 && screenshots.length < 12) {
+          screenshotBase64 = Buffer.from(buf).toString("base64");
           screenshots.push({ base64: screenshotBase64, mimeType: "image/png", step: actionIndex + 1, action: "screenshot" });
+        } else {
+          screenshotBase64 = undefined;
         }
         notes.push("screenshot");
         await appendEvent(input.taskId, input.userId, "screenshot", "Screenshot captured");
