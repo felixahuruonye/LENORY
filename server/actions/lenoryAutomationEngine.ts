@@ -142,7 +142,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
 
   input.onProgress?.({ taskId: task.id, status: "starting", detail: "Preparing secure browser session." });
   try {
-    const opened = await openBrowserSessionForTask({ userId: input.userId, taskId: task.id, viewport: { width: 1440, height: 900 } });
+    const opened = await openBrowserSessionForTask({ userId: input.userId, taskId: task.id, viewport: { width: 1440, height: 900 }, keepAlive: false });
     if (!opened.ok) throw new Error(opened.reason);
     sessionOpened = true;
     cancellationMonitor = setInterval(() => {
