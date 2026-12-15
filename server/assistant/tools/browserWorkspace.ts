@@ -94,7 +94,7 @@ export async function toolBrowserOpenSession(
     // Do not close browser — session stays alive for human/AI
     await browser.close(); // Disconnects the control client; the user-owned preview remains available.
     browser = null;
-    await updateTaskStatus(task.id, ctx.userId, "running");
+    await updateTaskStatus(task.id, ctx.userId, "awaiting_human");
     await appendEvent(task.id, ctx.userId, "navigated", title || safeUrl);
 
     let liveViewUrl: string | undefined;
