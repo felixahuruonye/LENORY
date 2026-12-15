@@ -223,7 +223,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   // Fast path: short plain questions do not need the full tool catalog (cuts first-message latency).
   // Never treat browser/actions requests as "simple chat" — otherwise tools are stripped and the model
   // incorrectly says browsing is switched off.
-  const BROWSER_INTENT = /\b(browser|browse|website|web\s*page|open\s+https?|navigate|screenshot|live\s*view|click|fill\s+the\s+form|session)\b|https?:\/\/|www\./i;
+  const BROWSER_INTENT = /\b(browser|browse|website|web\s*page|open\s+https?|navigate|screenshot|live\s*view|click|fill\s+the\s+form|session|log ?in|sign ?in|account|portal|dashboard|registration|register|checkout|payment)\b|https?:\/\/|www\./i;
   const HEAVY_INTENT = /\b(pdf|docx|pptx|xlsx|file|download|generate|create|search|research|image|picture|diagram|code|run|execute|folder|notes?|knowledge base|browse|http|www\.)\b/i;
   const SIMPLE_CHAT = lastUser.length < 280 && !HEAVY_INTENT.test(lastUser) && !BROWSER_INTENT.test(lastUser);
   if (SIMPLE_CHAT && caps.toolAccess !== "always") defs = [];
