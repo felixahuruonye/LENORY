@@ -120,8 +120,8 @@ export function capabilityAvailability() {
     /** True when a browser runtime is configured (Browserbase key or local Playwright flag) */
     browserAutomation:
       process.env.ACTIONS_BROWSER_ENABLED === "1" ||
-      process.env.PLAYWRIGHT_AVAILABLE === "1" ||
-      !!(process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_API_KEY.length > 8),
+      !!(process.env.BROWSERBASE_API_KEY && process.env.BROWSERBASE_API_KEY.length > 8 &&
+        process.env.BROWSERBASE_PROJECT_ID),
     actionsWorker: process.env.ACTIONS_WORKER === "1" || process.env.ACTIONS_WORKER_URL ? true : false,
   };
 }
