@@ -8,13 +8,14 @@ type Props = {
   open: boolean;
   onClose: () => void;
   initialLiveViewUrl?: string | null;
+  readOnly?: boolean;
 };
 
 /**
- * LENORY Browser Workspace — embeds Browserbase Live View for a task session.
+ * LENORY Browser Workspace — shows the live LENORY browser preview for a task session.
  * Does not replace chat; used as a panel/sheet.
  */
-export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl }: Props) {
+export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false }: Props) {
   const { toast } = useToast();
   const [liveViewUrl, setLiveViewUrl] = useState<string | null>(initialLiveViewUrl || null);
   const [status, setStatus] = useState<string>("idle");
@@ -25,6 +26,10 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   useEffect(() => {
     if (initialLiveViewUrl) setLiveViewUrl(initialLiveViewUrl);
   }, [initialLiveViewUrl]);
+
+  useEffect(() => {
+    if (readOnly) setInteractive(false);
+  }, [readOnly]);
 
   useEffect(() => {
     if (!open || !taskId) return;
@@ -126,12 +131,16 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
         <button type="button" className="p-1.5 rounded hover:bg-muted" title="Refresh Live View" onClick={refreshLiveView}>
           <RefreshCw className="w-4 h-4" />
         </button>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" title="Your turn" onClick={handoff}>
-          <Hand className="w-4 h-4" />
-        </button>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" title="Resume AI" onClick={resume}>
-          <Play className="w-4 h-4" />
-        </button>
+        {!readOnly && (
+          <>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Your turn" onClick={handoff}>
+              <Hand className="w-4 h-4" />
+            </button>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Resume AI" onClick={resume}>
+              <Play className="w-4 h-4" />
+            </button>
+          </>
+        )}
         <button
           type="button"
           className="p-1.5 rounded hover:bg-muted"
