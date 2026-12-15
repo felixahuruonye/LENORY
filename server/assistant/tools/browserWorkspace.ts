@@ -69,11 +69,14 @@ export async function toolBrowserOpenSession(
   const opened = await openBrowserSessionForTask({ userId: ctx.userId, taskId: task.id });
   if (!opened.ok) {
     await updateTaskStatus(task.id, ctx.userId, "failed", { error: opened.reason });
-    return { tool: "browser_open_session", success: false, summary: opened.reason, error: opened.reason, data: { taskId: task.id } };
+    ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
+      taskId: task.id, status: "failed", detail: opened.reason
+    })}`);
+    return { tool: "browser_open_session", success: false, summary: opened.reason, error: opened.reason };
   }
 
-  // Navigate with the cloud session. This interactive session remains open
-  // only for the explicit human-handoff workflow and is covered by the lease watchdog.
+  // Navigate once, then keep this same remote session attached for the user
+  // and AI until the task is explicitly closed or its lease expires.
   let browser: any = null;
   try {
     const runtime = await getActiveRuntime();
