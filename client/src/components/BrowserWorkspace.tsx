@@ -28,7 +28,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   }, [initialLiveViewUrl]);
 
   useEffect(() => {
-    if (readOnly) setInteractive(false);
+    setInteractive(!readOnly);
   }, [readOnly]);
 
   useEffect(() => {
@@ -141,17 +141,21 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
             </button>
           </>
         )}
-        <button
-          type="button"
-          className="p-1.5 rounded hover:bg-muted"
-          title={interactive ? "View-only (pointer off)" : "Interactive"}
-          onClick={() => setInteractive((v) => !v)}
-        >
-          <Camera className="w-4 h-4" />
-        </button>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" title="Close browser session" onClick={closeBrowser}>
-          <Square className="w-4 h-4" />
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            className="p-1.5 rounded hover:bg-muted"
+            title={interactive ? "View-only (pointer off)" : "Interactive"}
+            onClick={() => setInteractive((v) => !v)}
+          >
+            <Camera className="w-4 h-4" />
+          </button>
+        )}
+        {!readOnly && (
+          <button type="button" className="p-1.5 rounded hover:bg-muted" title="Close browser session" onClick={closeBrowser}>
+            <Square className="w-4 h-4" />
+          </button>
+        )}
         <button type="button" className="p-1.5 rounded hover:bg-muted" onClick={() => setFullscreen((f) => !f)}>
           {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
