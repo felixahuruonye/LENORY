@@ -13,9 +13,9 @@ import { Link, useLocation } from "wouter";
 // capabilities entry
 import { useToast } from "@/hooks/use-toast";
 import {
-  ArrowLeft, Settings, Bell, Lock, Keyboard, Volume2, User, Coins, 
+  ArrowLeft, Settings, Bell, Lock, Keyboard, Volume2, User, Coins,
   Camera, CheckCircle2, Shield, Crown, Zap, Sparkles,
-, Smartphone, Download, RefreshCw } from "lucide-react";
+} from "lucide-react";
 import { useVoice, AVAILABLE_VOICES } from "@/lib/useVoice";
 import { apiRequest } from "@/lib/queryClient";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
