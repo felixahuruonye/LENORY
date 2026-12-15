@@ -127,12 +127,19 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
   let url: string | undefined;
   let extractedText: string | undefined;
   let failure: string | undefined;
+  let cancellationMonitor: ReturnType<typeof setInterval> | undefined;
 
   input.onProgress?.({ taskId: task.id, status: "starting", detail: "Preparing secure browser session." });
   try {
     const opened = await openBrowserSessionForTask({ userId: input.userId, taskId: task.id, viewport: { width: 1440, height: 900 } });
     if (!opened.ok) throw new Error(opened.reason);
     sessionOpened = true;
+    cancellationMonitor = setInterval(() => {
+      if (input.isCancelled?.()) {
+        if (cancellationMonitor) clearInterval(cancellationMonitor);
+        void closeBrowserSessionForTask(task.id, input.userId).catch(() => {});
+      }
+    }, 500);
 
     let liveViewUrl: string | undefined;
     try {
@@ -197,6 +204,10 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
       } else {
         throw new Error(result.error || result.summary || "Browser action failed.");
       }
+    } else if (input.isCancelled?.()) {
+      finalStatus = "cancelled";
+      failure = "Automation cancelled by user.";
+      await updateTaskStatus(task.id, input.userId, "cancelled", { error: failure });
     } else {
       finalStatus = "completed";
       await updateTaskStatus(task.id, input.userId, "completed", {
@@ -210,6 +221,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
     await appendEvent(task.id, input.userId, finalStatus, failure);
     await updateTaskStatus(task.id, input.userId, finalStatus, { error: failure });
   } finally {
+    if (cancellationMonitor) clearInterval(cancellationMonitor);
     // Mandatory cloud-session release on success, failure and cancellation.
     if (sessionOpened) {
       try {
