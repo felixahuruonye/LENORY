@@ -392,6 +392,7 @@ export default function Chat() {
   // UI state
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [browserWorkspaceOpen, setBrowserWorkspaceOpen] = useState(false);
+  const [browserWorkspaceReadOnly, setBrowserWorkspaceReadOnly] = useState(false);
   const [browserTaskId, setBrowserTaskId] = useState<string | null>(null);
   const [browserLiveViewUrl, setBrowserLiveViewUrl] = useState<string | null>(null);
   const [browserBtnLabel, setBrowserBtnLabel] = useState("Browser");
@@ -1295,6 +1296,7 @@ export default function Chat() {
                   const d = tr?.data || tr;
                   if (d?.taskId && (d?.liveViewUrl || d?.browserSessionId)) {
                     setBrowserTaskId(d.taskId);
+                    setBrowserWorkspaceReadOnly(false);
                     if (d.liveViewUrl) setBrowserLiveViewUrl(d.liveViewUrl);
                     setBrowserWorkspaceOpen(true);
                     break;
@@ -2242,6 +2244,7 @@ export default function Chat() {
         open={browserWorkspaceOpen}
         taskId={browserTaskId}
         initialLiveViewUrl={browserLiveViewUrl}
+        readOnly={browserWorkspaceReadOnly}
         onClose={() => setBrowserWorkspaceOpen(false)}
       />
 
