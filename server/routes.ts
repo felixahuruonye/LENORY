@@ -598,7 +598,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { listUserTasks } = await import("./actions/taskService");
       const tasks = await listUserTasks(req.userId, 40);
-      res.json({ success: true, tasks });
+      res.json({ success: true, tasks: tasks.map(({ browserProvider, ...task }) => task) });
     } catch (e: any) {
       res.status(500).json({ success: false, message: e?.message || "Failed to list tasks" });
     }
@@ -610,7 +610,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!task) return res.status(404).json({ message: "Task not found" });
       const events = await listEvents(task.id, req.userId);
       const artifacts = await listArtifacts(task.id, req.userId);
-      res.json({ success: true, task, events, artifacts });
+      const { browserProvider, ...safeTask } = task;
+      res.json({ success: true, task: safeTask, events, artifacts });
     } catch (e: any) {
       res.status(500).json({ success: false, message: e?.message });
     }
@@ -629,7 +630,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { resumeFromHuman } = await import("./actions/sessionManager");
       const task = await resumeFromHuman(req.params.id, req.userId);
-      res.json({ success: true, task });
+      const { browserProvider, ...safeTask } = task;
+      res.json({ success: true, task: safeTask });
     } catch (e: any) {
       res.status(400).json({ success: false, message: e?.message });
     }
@@ -715,7 +717,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const task = await getActionTask(req.params.id, req.userId);
       if (!task) return res.status(404).json({ message: "Task not found" });
       if (["completed", "failed", "cancelled", "timed_out"].includes(task.status)) {
-        return res.json({ success: true, task });
+        const { browserProvider, ...safeTask } = task;
+        return res.json({ success: true, task: safeTask });
       }
       await updateTaskStatus(task.id, req.userId, "cancelled", { error: "Cancelled by user" });
       try {
