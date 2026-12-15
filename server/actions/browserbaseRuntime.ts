@@ -1,143 +1,129 @@
 /**
- * Browserbase-backed BrowserRuntime.
- * Uses official REST API (no hard dependency on @browserbasehq/sdk at runtime).
- * Docs: https://api.browserbase.com/v1/sessions  (header: X-BB-API-Key)
+ * Cloud browser adapter for LENORY AI Secure Automation Engine.
+ * Provider credentials and remote debugging URLs stay server-side.
  */
-import type { BrowserRuntime, BrowserSessionInfo, LiveViewInfo } from "./browserRuntime";
+import type { BrowserRuntime, BrowserSessionHandle, CreateSessionOptions, LiveViewInfo } from "./browserRuntime";
+import { registerSession, markSessionClosed } from "./browserRuntime";
 
-function requireApiKey(): string {
-  const k = process.env.BROWSERBASE_API_KEY || "";
-  if (k.length < 8) throw new Error("BROWSERBASE_API_KEY is not configured");
-  return k;
+const API_BASE = "https://api.browserbase.com/v1";
+const registry = new Map<string, { connectUrl?: string; createdAt: number }>();
+
+function apiKey(): string {
+  const value = process.env.BROWSERBASE_API_KEY || "";
+  if (value.length < 8) throw new Error("Secure browser service is not configured.");
+  return value;
 }
-
 function projectId(): string | undefined {
-  const p = process.env.BROWSERBASE_PROJECT_ID || "";
-  return p || undefined;
+  return process.env.BROWSERBASE_PROJECT_ID || undefined;
 }
-
-const BB_API = "https://api.browserbase.com/v1";
-
-const registry = new Map<string, { connectUrl?: string; liveViewUrl?: string; createdAt: number }>();
-
-async function bbFetch(path: string, init: RequestInit = {}) {
-  const apiKey = requireApiKey();
-  const res = await fetch(`${BB_API}${path}`, {
+function safeProviderError(status: number): Error {
+  return new Error(status === 429
+    ? "LENORY browser capacity is temporarily busy. Please retry shortly."
+    : status >= 500
+      ? "LENORY browser service is temporarily unavailable."
+      : "LENORY could not establish the requested browser session.");
+}
+async function cloudRequest(path: string, init: RequestInit = {}): Promise<any> {
+  const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      "X-BB-API-Key": apiKey,
+      "X-BB-API-Key": apiKey(),
       ...(init.headers || {}),
     },
+    signal: init.signal,
   });
-  const text = await res.text();
+  const raw = await response.text();
   let body: any = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = { raw: text };
-  }
-  if (!res.ok) {
-    const msg = body?.message || body?.error || text || res.statusText;
-    throw new Error(`Browserbase API ${res.status}: ${msg}`);
-  }
+  try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
+  if (!response.ok) throw safeProviderError(response.status);
   return body;
 }
 
 export class BrowserbaseRuntime implements BrowserRuntime {
-  name = "browserbase" as const;
+  readonly provider = "browserbase" as const;
 
   async isAvailable(): Promise<boolean> {
-    return (process.env.BROWSERBASE_API_KEY || "").length > 8;
+    return (process.env.BROWSERBASE_API_KEY || "").length > 8 && !!projectId();
   }
 
-  async createSession(opts?: { keepAlive?: boolean; contextId?: string }): Promise<BrowserSessionInfo> {
-    const body: Record<string, unknown> = {
-      keepAlive: opts?.keepAlive !== false,
+  async createSession(opts: CreateSessionOptions): Promise<BrowserSessionHandle> {
+    const requestBody: Record<string, unknown> = {
+      projectId: projectId(),
+      keepAlive: opts.keepAlive === true,
+      browserSettings: {
+        viewport: opts.viewport || { width: 1440, height: 900 },
+      },
     };
-    const pid = projectId();
-    if (pid) body.projectId = pid;
-    if (opts?.contextId) {
-      body.browserSettings = { context: { id: opts.contextId, persist: true } };
-    }
-
-    const session = await bbFetch("/sessions", {
+    const session = await cloudRequest("/sessions", {
       method: "POST",
-      body: JSON.stringify(body),
+      body: JSON.stringify(requestBody),
     });
-
-    const id = session.id;
-    if (!id) throw new Error("Browserbase did not return a session id");
-    const connectUrl: string =
+    const sessionId = String(session?.id || "");
+    if (!sessionId) throw new Error("LENORY could not create a browser session.");
+    const connectUrl = String(
       session.connectUrl ||
       session.connect_url ||
-      `wss://connect.browserbase.com?apiKey=${encodeURIComponent(requireApiKey())}&sessionId=${id}`;
-
-    registry.set(id, { connectUrl, createdAt: Date.now() });
-
-    return {
-      sessionId: id,
+      `wss://connect.browserbase.com?apiKey=${encodeURIComponent(apiKey())}&sessionId=${encodeURIComponent(sessionId)}`
+    );
+    const handle: BrowserSessionHandle = {
+      provider: this.provider,
+      sessionId,
       connectUrl,
-      provider: "browserbase",
       createdAt: session.createdAt || new Date().toISOString(),
+      userId: opts.userId,
+      taskId: opts.taskId,
     };
+    registry.set(sessionId, { connectUrl, createdAt: Date.now() });
+    registerSession(handle);
+    return handle;
   }
 
   async getConnectUrl(sessionId: string): Promise<string> {
-    const reg = registry.get(sessionId);
-    if (reg?.connectUrl) return reg.connectUrl;
-    try {
-      const detail = await bbFetch(`/sessions/${sessionId}`);
-      const url =
-        detail.connectUrl ||
-        detail.connect_url ||
-        `wss://connect.browserbase.com?apiKey=${encodeURIComponent(requireApiKey())}&sessionId=${sessionId}`;
-      registry.set(sessionId, { ...(reg || { createdAt: Date.now() }), connectUrl: url });
-      return url;
-    } catch {
-      return `wss://connect.browserbase.com?apiKey=${encodeURIComponent(requireApiKey())}&sessionId=${sessionId}`;
-    }
+    const cached = registry.get(sessionId)?.connectUrl;
+    if (cached) return cached;
+    const detail = await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`);
+    const url = String(detail?.connectUrl || detail?.connect_url || "");
+    if (!url) throw new Error("LENORY could not reconnect to the active browser session.");
+    registry.set(sessionId, { connectUrl: url, createdAt: Date.now() });
+    return url;
   }
 
-  async getLiveView(sessionId: string): Promise<LiveViewInfo> {
-    let liveViewUrl = "";
-    try {
-      const debug = await bbFetch(`/sessions/${sessionId}/debug`);
-      liveViewUrl =
-        debug.debuggerFullscreenUrl ||
-        debug.debuggerUrl ||
-        (Array.isArray(debug.pages) && debug.pages[0]?.debuggerFullscreenUrl) ||
-        (Array.isArray(debug.pages) && debug.pages[0]?.debuggerUrl) ||
-        "";
-    } catch (e: any) {
-      console.warn("[browserbase] debug/live view:", e?.message || e);
+  async getLiveView(sessionId: string, _userId: string): Promise<LiveViewInfo> {
+    const debug = await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}/debug`);
+    const liveViewUrl = String(
+      debug?.debuggerFullscreenUrl ||
+      debug?.debuggerUrl ||
+      debug?.pages?.[0]?.debuggerFullscreenUrl ||
+      debug?.pages?.[0]?.debuggerUrl ||
+      ""
+    );
+    if (!liveViewUrl || !/^https:\/\//i.test(liveViewUrl)) {
+      throw new Error("LENORY browser preview is not available for this session.");
     }
-
-    if (!liveViewUrl) {
-      liveViewUrl = `https://www.browserbase.com/sessions/${sessionId}`;
-    }
-
-    const reg = registry.get(sessionId) || { createdAt: Date.now() };
-    registry.set(sessionId, { ...reg, liveViewUrl });
-
-    return { sessionId, liveViewUrl };
+    return { sessionId, liveViewUrl, debuggerUrl: liveViewUrl, pages: debug?.pages || [] };
   }
 
-  async closeSession(sessionId: string): Promise<void> {
-    // Prefer request release if supported; ignore errors
+  async closeSession(sessionId: string, _userId: string): Promise<void> {
+    let closed = false;
     try {
-      await bbFetch(`/sessions/${sessionId}`, {
+      await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`, {
         method: "POST",
         body: JSON.stringify({ projectId: projectId(), status: "REQUEST_RELEASE" }),
       });
+      closed = true;
     } catch {
       try {
-        await bbFetch(`/sessions/${sessionId}`, { method: "DELETE" });
-      } catch (e: any) {
-        console.warn("[browserbase] closeSession:", e?.message || e);
+        await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+        closed = true;
+      } catch {
+        // Do not leak infrastructure details to callers; the lease watchdog retries cleanup.
       }
+    } finally {
+      registry.delete(sessionId);
+      markSessionClosed(sessionId);
     }
-    registry.delete(sessionId);
+    if (!closed) throw new Error("LENORY could not confirm browser session termination. Cleanup will retry automatically.");
   }
 }
 
