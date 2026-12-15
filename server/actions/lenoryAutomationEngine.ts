@@ -5,11 +5,10 @@
  * Every session is closed in finally; task leases and the cleanup watchdog cover
  * process interruption. Secrets and remote debugging endpoints never leave server code.
  */
-import { randomUUID } from "node:crypto";
 import { createActionTask, updateTaskStatus, appendEvent, listEvents, addArtifact } from "./taskService";
 import { openBrowserSessionForTask, liveViewForTask, closeBrowserSessionForTask } from "./sessionManager";
 import { runPageActions, type PageAction } from "./pageActions";
-import { assertPublicHttpUrl, BROWSER_LIMITS } from "./security";
+import { assertPublicHttpUrl } from "./security";
 import { uploadEvidence } from "./evidenceService";
 
 export type AutomationAction =
@@ -101,7 +100,6 @@ function normalizeActions(input: AutomationAction[]): PageAction[] {
 }
 
 export async function executeLenoryAutomation(input: AutomationEngineInput): Promise<AutomationEngineResult> {
-  const taskId = randomUUID();
   const actions = normalizeActions(input.actions);
   const task = await createActionTask({
     userId: input.userId,
