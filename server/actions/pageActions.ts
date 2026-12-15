@@ -4,7 +4,7 @@
  */
 import { getActiveRuntime } from "./sessionManager";
 import { getActionTask, appendEvent, setWorkflowState } from "./taskService";
-import { assertPublicHttpUrl, assertPublicHttpUrlResolved } from "./security";
+import { assertPublicHttpUrl, assertPublicHttpUrlResolved, browserRequestDecision } from "./security";
 
 export type PageAction =
   | { op: "navigate"; url: string }
@@ -128,6 +128,17 @@ async function resolveSafeFillTarget(page: any, selector: string, timeoutMs: num
     if (matches.length === 1) return matches[0].locator;
     if (emailHint && matches.length > 1) {
       throw new Error("LENORY found multiple possible email/username fields and did not guess. Identify the field by its visible placeholder, name, or label.");
+    }
+    // Login widgets are often inside an iframe. Search those frames the same way.
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame()) continue;
+      try {
+        const frameEmail = frame.locator('input[type="email"]:visible, input[autocomplete="email"]:visible, input[name*="email" i]:visible, input[id*="email" i]:visible, input[placeholder*="email" i]:visible').first();
+        if (await frameEmail.count().catch(() => 0)) {
+          const visible = await frameEmail.isVisible().catch(() => false);
+          if (visible && (emailHint || matches.length === 0)) return frameEmail;
+        }
+      } catch { /* frame may be detached */ }
     }
     throw new Error(
       'Could not find one unambiguous editable field for selector "' + selector.slice(0, 100) +
@@ -258,8 +269,8 @@ export async function runPageActions(input: {
     const page = context.pages()[0] || (await context.newPage());
     page.setDefaultTimeout(25000);
     await page.route("**/*", async (route: any) => {
-      const blocked = await assertPublicHttpUrlResolved(route.request().url());
-      if (blocked) {
+      const decision = await browserRequestDecision(route.request().url(), String(route.request().resourceType?.() || route.request().resourceType || ""));
+      if (decision === "block") {
         await route.abort("blockedbyclient").catch(() => {});
         return;
       }
@@ -294,6 +305,11 @@ export async function runPageActions(input: {
         if (redirectedBlock) throw new Error("Navigation stopped because the destination is not permitted.");
         notes.push("navigated");
         await appendEvent(input.taskId, input.userId, "navigate", "Page navigation completed");
+        const landed = safePageUrl(page.url());
+        if (landed) {
+          const current = await getActionTask(input.taskId, input.userId);
+          await setWorkflowState(input.taskId, input.userId, { ...(current?.workflowState || {}), pageUrl: landed, lastActivityAt: new Date().toISOString() });
+        }
       } else if (op === "click") {
         await page.locator(action.selector).first().click({ timeout: action.timeoutMs || 20000 });
         notes.push("clicked");

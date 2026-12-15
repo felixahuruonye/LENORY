@@ -113,6 +113,9 @@ export async function createActionTask(input: {
         created_at: task.createdAt,
       });
       if (error) throw error;
+      memTasks.set(task.id, task);
+      memEvents.set(task.id, []);
+      memArtifacts.set(task.id, []);
       await appendEvent(task.id, task.userId, task.status, "Task created");
       return task;
     } catch (e: any) {
@@ -402,6 +405,15 @@ export async function attachBrowserSession(
   userId: string,
   info: { provider: string; browserSessionId: string; workflowState?: any }
 ): Promise<void> {
+  const applyMemory = () => {
+    const t = memTasks.get(taskId);
+    if (!t || t.userId !== userId) return false;
+    t.browserProvider = info.provider;
+    t.browserSessionId = info.browserSessionId;
+    if (info.workflowState !== undefined) t.workflowState = info.workflowState;
+    return true;
+  };
+
   if (supabaseDb) {
     try {
       const { data, error } = await supabaseDb
@@ -417,23 +429,30 @@ export async function attachBrowserSession(
         .select("id")
         .maybeSingle();
       if (error) throw error;
-      if (data?.id) return;
-    } catch (e: any) {
-      const memoryTask = memTasks.get(taskId);
-      if (!memoryTask || memoryTask.userId !== userId) {
-        throw new Error(`Could not attach the browser session to its task record: ${String(e?.message || e).slice(0, 180)}`);
+      if (data?.id) {
+        applyMemory();
+        return;
       }
-      console.warn("[actions] Supabase session attach failed; using the task's in-memory record:", e?.message);
+      if (applyMemory()) {
+        console.warn(`[actions] session attach updated no supabase row for task=${taskId}; kept the in-memory session`);
+        return;
+      }
+      throw new Error("No task row matched this user. Confirm action_tasks exists and the service role can update browser_session_id.");
+    } catch (e: any) {
+      if (applyMemory()) {
+        console.warn("[actions] Supabase session attach failed; using the task's in-memory record:", String(e?.message || "").slice(0, 180));
+        return;
+      }
+      const detail = String(e?.message || e)
+        .replace(/(api[_-]?key|token|secret|authorization)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+        .slice(0, 180);
+      throw new Error(`Could not attach the browser session to its task record: ${detail}`);
     }
   }
 
-  const t = memTasks.get(taskId);
-  if (!t || t.userId !== userId) {
+  if (!applyMemory()) {
     throw new Error("Could not attach the browser session because the task record was not found.");
   }
-  t.browserProvider = info.provider;
-  t.browserSessionId = info.browserSessionId;
-  if (info.workflowState !== undefined) t.workflowState = info.workflowState;
 }
 
 export async function setWorkflowState(taskId: string, userId: string, state: any): Promise<void> {

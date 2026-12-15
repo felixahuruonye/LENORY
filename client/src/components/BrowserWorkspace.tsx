@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { X, Maximize2, Minimize2, RefreshCw, Camera, Hand, Play, Square, AlertCircle } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
+import { shouldDropPreviewUrl } from "@/lib/chatSend";
 import { useToast } from "@/hooks/use-toast";
 
 type Props = {
@@ -37,6 +38,7 @@ function parseApiError(cause: any): { status: number | null; code?: string; mess
 export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false, conversationId, onTaskAttached, onPageChange }: Props) {
   const { toast } = useToast();
   const [liveViewUrl, setLiveViewUrl] = useState<string | null>(initialLiveViewUrl || null);
+  const [pageUrl, setPageUrl] = useState<string>("");
   const [status, setStatus] = useState<string>(initialLiveViewUrl ? "connecting" : "idle");
   const [error, setError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -72,9 +74,8 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
           onTaskAttachedRef.current?.(String(data.task.id));
           return; // parent re-renders with the task id, which triggers the real refresh
         }
-        setLiveViewUrl(null);
         setStatus("idle");
-        setError("No browser is running right now. Ask LENORY to open a website and the preview will attach automatically.");
+        setError("No browser task is running for this chat. Ask LENORY to open a website and this preview will attach to that task.");
       } catch (cause: any) {
         if (currentRequest !== requestId.current) return;
         setStatus("unavailable");
@@ -92,6 +93,8 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
       const res = await apiRequest("GET", `/api/actions/tasks/${encodeURIComponent(taskId)}/live-view`);
       const data = await res.json().catch(() => ({}));
       const nextUrl = typeof data?.liveViewUrl === "string" ? data.liveViewUrl.trim() : "";
+      if (typeof data?.pageUrl === "string" && data.pageUrl) setPageUrl(data.pageUrl);
+      if (typeof data?.taskStatus === "string" && data.taskStatus) setStatus(data.taskStatus);
       if (!nextUrl || !/^https:\/\//i.test(nextUrl)) {
         throw new Error("502: " + JSON.stringify({ code: "PROVIDER_ERROR", message: "The browser session has no live preview URL yet." }));
       }
@@ -102,19 +105,23 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
     } catch (cause: any) {
       if (currentRequest !== requestId.current) return;
       const info = parseApiError(cause);
-      // The session is definitively gone (task unknown / ended / never had a session):
-      // never present a dead iframe as live.
-      const definitive = info.status === 404 || info.status === 409 || info.code === "SESSION_ENDED";
-      // Transient failures (network, 5xx, provider hiccup) must not erase a valid URL.
+      // Only a missing task or a session that has actually ended may drop a URL
+      // we already have. NO_SESSION and provider errors are retried.
+      const dropUrl = shouldDropPreviewUrl(info.status, info.code);
       const fallbackUrl = (typeof initialLiveViewUrl === "string" ? initialLiveViewUrl.trim() : "") || liveViewUrlRef.current || "";
-      if (!definitive && /^https:\/\//i.test(fallbackUrl)) {
+      if (!dropUrl && /^https:\/\//i.test(fallbackUrl)) {
         setLiveViewUrl(fallbackUrl);
-        setStatus("live");
+        setStatus(info.code === "NO_SESSION" ? "starting" : "live");
         setError(null);
+      } else if (!dropUrl) {
+        setStatus(info.code === "NO_SESSION" ? "starting" : "unavailable");
+        setError(info.code === "NO_SESSION"
+          ? "Browser task is attached. Waiting for the session to come online."
+          : (info.message || "LENORY could not refresh the browser preview. The task is still attached."));
       } else {
         setLiveViewUrl(null);
-        setStatus(definitive ? (info.code === "NO_SESSION" ? "starting" : "ended") : "unavailable");
-        setError(info.message || "LENORY could not load the browser preview. Check your connection and retry.");
+        setStatus(info.code === "SESSION_ENDED" ? "ended" : "unavailable");
+        setError(info.message || "This browser session is no longer available.");
       }
     } finally {
       if (currentRequest === requestId.current) setLoading(false);
@@ -178,6 +185,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data?.success !== true || !data?.snapshot) return;
         const snapshot = data.snapshot;
+        if (snapshot.url) setPageUrl(String(snapshot.url));
         const fingerprint = String(snapshot.fingerprint || "");
         if (!fingerprint) return;
         if (baseline === null) {
@@ -273,8 +281,8 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   return (
     <div className={panelClass} role="region" aria-label="LENORY browser preview">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b bg-muted/40">
-        <span className="text-sm font-medium flex-1 min-w-0 truncate">Browser Preview</span>
-        <span className="text-xs text-muted-foreground" aria-live="polite">{loading ? "Refreshing…" : status.replace("_", " ")}</span>
+        <span className="text-sm font-medium shrink-0">Browser Preview</span>
+        <span className="text-xs text-muted-foreground flex-1 min-w-0 truncate" title={pageUrl || undefined}>{pageUrl || (loading ? "Connecting…" : status.replace(/_/g, " "))}</span>
         <button type="button" disabled={loading} className="p-1.5 rounded hover:bg-muted disabled:opacity-40" title="Reload preview" aria-label="Reload browser preview" onClick={() => void refreshLiveView()}>
           <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
         </button>

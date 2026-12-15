@@ -761,24 +761,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
 app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
     const wantsStream = req.body?.stream === true;
     let clientGone = false;
+    let streamOpen = false;
     res.on("close", () => { if (!res.writableEnded) clientGone = true; });
-    const sendStatus = (status: string, estimatedTimeRemaining?: number, detail?: string) => {
-      if (wantsStream && !clientGone) res.write(`data: ${JSON.stringify({ type: "status", status, detail, estimatedTimeRemaining })}\n\n`);
-    };
-    if (wantsStream) {
+    const openStream = () => {
+      if (!wantsStream || streamOpen) return;
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
       res.flushHeaders?.();
-    }
+      streamOpen = true;
+    };
+    const sendStatus = (status: string, estimatedTimeRemaining?: number, detail?: string) => {
+      if (wantsStream && streamOpen && !clientGone) res.write(`data: ${JSON.stringify({ type: "status", status, detail, estimatedTimeRemaining })}\n\n`);
+    };
     try {
       const userId = req.userId;
       let { content, sessionId, context: extraContext, isAdvanced, overrideResponse, isLongPaste } = req.body;
       if (!content?.trim()) {
-        if (wantsStream) { res.write(`data: ${JSON.stringify({ type: "error", message: "Message content is required" })}\n\n`); return res.end(); }
         return res.status(400).json({ message: "Message content is required" });
       }
-      sendStatus("thinking", 5);
 
       // ── HARD FILE PATH (before any chat model can deny capability) ──────────
       // If the user asked for a real downloadable file, generate it here and
@@ -992,6 +993,8 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       const laneInfo = getLaneStatuses().find((l) => l.lane === laneId)!;
       const resting = laneUnavailableMessage(laneId);
       // Provider limits apply to everyone, admins included. Nothing is charged while a mode rests.
+      // Answer with a real HTTP status before the stream opens, so the chat client can
+      // show the lane error instead of treating a half-open stream as a dead Send button.
       if (!laneInfo?.available) {
         return res.status(429).json({ success: false, code: "LANE_UNAVAILABLE", lane: laneId, label: laneInfo?.label || laneId, reason: laneInfo?.reason, resetsAt: laneInfo?.resetsAt, resetsInSeconds: laneInfo?.resetsInSeconds, message: resting });
       }
@@ -1008,11 +1011,12 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       if (user?.email !== REAL_ADMIN_EMAIL) {
         const credits = await getOrCreateCredits(userId, realUserTier);
         if (credits.balance < totalCost) {
-          if (wantsStream) { res.write(`data: ${JSON.stringify({ type: "error", message: "Insufficient credits", error: "INSUFFICIENT_CREDITS", balance: credits.balance })}\n\n`); return res.end(); }
           return res.status(402).json({ message: "Insufficient credits", error: "INSUFFICIENT_CREDITS", balance: credits.balance });
         }
         await deductCredits(userId, totalCost);
       }
+      openStream();
+      sendStatus("thinking", 5);
       systemMessage += `
 
 ## 🎭 PERSONALITY:
@@ -1182,11 +1186,11 @@ Please try again. Your selected mode is still available unless Admin → Provide
     } catch (error) {
       console.error("🔥 /api/chat/send crashed:", error);
       logAdminError("/api/chat/send", error);
-      if (wantsStream) {
+      if (wantsStream && streamOpen) {
         try { res.write(`data: ${JSON.stringify({ type: "error", message: "Failed to send message. Please try again." })}\n\n`); res.end(); } catch {}
         return;
       }
-      res.status(500).json({ message: "Failed to send message. Please try again." });
+      if (!res.headersSent) res.status(500).json({ message: "Failed to send message. Please try again." });
     }
   });
 

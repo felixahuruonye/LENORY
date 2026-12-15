@@ -93,6 +93,27 @@ export async function assertPublicHttpUrlResolved(raw: string): Promise<string |
   return blocked ? "The destination resolves to a private or unavailable network and is not permitted." : null;
 }
 
+/**
+ * Document navigations stay strict. Subresources are blocked only for private,
+ * local, or disallowed hosts — a DNS miss must not abort CDN/script requests,
+ * or login forms never render and email fields cannot be found.
+ */
+export async function browserRequestDecision(raw: string, resourceType: string): Promise<"allow" | "block"> {
+  const basic = assertPublicHttpUrl(raw);
+  if (basic) return "block";
+  const strict = resourceType === "document" || resourceType === "navigation";
+  let host = "";
+  try { host = new URL(raw).hostname.replace(/^\[|\]$/g, "").toLowerCase(); } catch { return "block"; }
+  if (isIP(host)) return "allow";
+  try {
+    const records = await lookup(host, { all: true, verbatim: true });
+    if (!records.length || records.some((record) => isPrivateAddress(record.address))) return "block";
+    return "allow";
+  } catch {
+    return strict ? "block" : "allow";
+  }
+}
+
 export function isUrlAllowed(raw: string): boolean {
   return assertPublicHttpUrl(raw) === null;
 }

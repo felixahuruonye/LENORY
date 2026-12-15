@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback, type UIEvent } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import BrowserWorkspace from "@/components/BrowserWorkspace";
 import { saveScreenshotFromBase64 } from "@/lib/actionsScreenshotStore";
+import { resolveOutgoingMessage } from "@/lib/chatSend";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -452,6 +453,7 @@ export default function Chat() {
   const [selectedChatImage, setSelectedChatImage] = useState<{ url: string; title: string } | null>(null);
   const [chatAction, setChatAction] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const sendLockRef = useRef(false);
   const [streamImages, setStreamImages] = useState<{ url: string; title: string; id?: string }[]>([]);
   const [workStartedAt, setWorkStartedAt] = useState<number | null>(null);
   const [chatSteps, setChatSteps] = useState<{ status: string; detail?: string }[]>([]);
@@ -1106,11 +1108,12 @@ export default function Chat() {
 
   const folderActionPending = folderQuizMutation.isPending || folderFlashcardsMutation.isPending || folderSummaryMutation.isPending;
 
-  const handleSendMessage = async (overrideContent?: string) => {
-    const promptText = overrideContent ?? message;
+  const handleSendMessage = async (overrideContent?: unknown) => {
+    const promptText = resolveOutgoingMessage(overrideContent, message);
     // Do not block or hide Send based on a possibly stale client-side lane status.
     // The API is authoritative and returns an actionable error if a lane is unavailable.
-    if ((!promptText.trim() && !pastedFile && pendingFiles.length === 0) || isLoading) return;
+    if ((!promptText.trim() && !pastedFile && pendingFiles.length === 0) || isLoading || sendLockRef.current) return;
+    sendLockRef.current = true;
 
     // Image Gen mode — toggled from the + menu. Reuses the same
     // /api/generate-image endpoint and credit gate as the standalone
@@ -1120,8 +1123,12 @@ export default function Chat() {
     // Files attached — send them with whatever prompt (or default) is typed
     if (pendingFiles.length > 0) {
       const userPrompt = promptText.trim();
-      await sendPendingFilesWithPrompt(userPrompt);
-      if (!overrideContent) resetInput();
+      try {
+        await sendPendingFilesWithPrompt(userPrompt);
+        if (typeof overrideContent !== "string") resetInput();
+      } finally {
+        sendLockRef.current = false;
+      }
       return;
     }
 
@@ -1132,7 +1139,7 @@ export default function Chat() {
       const prompt = promptText.trim();
       const userName = (user as any)?.firstName || "there";
       setIsLoading(true);
-      if (!overrideContent) resetInput();
+      if (typeof overrideContent !== "string") resetInput();
       try {
         const res = await apiRequest("POST", "/api/video/generate", { prompt });
         const data = await res.json();
@@ -1169,6 +1176,7 @@ export default function Chat() {
         toast({ title: "Video error", description: "Failed to generate video.", variant: "destructive" });
       } finally {
         setIsLoading(false);
+        sendLockRef.current = false;
       }
       return;
     }
@@ -1200,6 +1208,7 @@ export default function Chat() {
         setChatAction(null);
         setChatSteps([]);
         toast({ title: "Error", description: "Failed to create chat session", variant: "destructive" });
+        sendLockRef.current = false;
         return;
       }
     }
@@ -1293,13 +1302,10 @@ export default function Chat() {
                   displayDetail = progress?.detail || "LENORY browser workflow is running.";
                   if (progress?.taskId) {
                     setBrowserTaskId(progress.taskId);
-                    setBrowserWorkspaceReadOnly(progress.status !== "awaiting_human");
+                    const terminal = ["completed", "failed", "cancelled"].includes(progress.status);
+                    setBrowserWorkspaceReadOnly(terminal || progress.status !== "awaiting_human");
                     if (progress.liveViewUrl) setBrowserLiveViewUrl(progress.liveViewUrl);
-                    if (["completed", "failed", "cancelled"].includes(progress.status)) {
-                      setBrowserWorkspaceOpen(false);
-                    } else {
-                      setBrowserWorkspaceOpen(true);
-                    }
+                    setBrowserWorkspaceOpen(true);
                   }
                 } catch { displayDetail = "LENORY browser workflow is running."; }
               }
@@ -1345,7 +1351,7 @@ export default function Chat() {
       setChatAction(null);
       if (streamErrored) { setIsLoading(false); return; }
 
-      if (!overrideContent) resetInput();
+      if (!overrideContent || typeof overrideContent !== "string") resetInput();
       setLatestSources(finalSources);
       // Show finished answer immediately (don't wait only on refetch)
       try {
@@ -1363,6 +1369,7 @@ export default function Chat() {
       else toast({ title: "Error", description: "Failed to send message", variant: "destructive" });
     } finally {
       abortRef.current = null;
+      sendLockRef.current = false;
       setIsLoading(false);
       setChatAction(null);
     }
@@ -2239,8 +2246,9 @@ export default function Chat() {
 
                   {/* Send */}
                   <button
-                    onClick={isLoading ? () => abortRef.current?.abort() : handleSendMessage}
-                    disabled={isLoading ? false : (!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching}
+                    type="button"
+                    onClick={() => { if (isLoading) abortRef.current?.abort(); else void handleSendMessage(); }}
+                    disabled={!isLoading && ((!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching)}
                     className={`p-2 rounded-xl transition-all ${
                       isLoading ? "bg-destructive text-destructive-foreground" : (!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching
                         ? "text-muted-foreground/30 cursor-not-allowed"

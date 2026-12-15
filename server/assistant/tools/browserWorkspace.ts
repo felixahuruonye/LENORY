@@ -4,8 +4,8 @@
  */
 import type { ToolContext, ToolResult } from "../types";
 import { loadUserCapabilities } from "../capabilities";
-import { createActionTask, getActionTask, updateTaskStatus, appendEvent } from "../../actions/taskService";
-import { assertPublicHttpUrlResolved } from "../../actions/security";
+import { createActionTask, getActionTask, updateTaskStatus, appendEvent, setWorkflowState } from "../../actions/taskService";
+import { assertPublicHttpUrlResolved, browserRequestDecision } from "../../actions/security";
 import {
   openBrowserSessionForTask,
   liveViewForTask,
@@ -86,14 +86,16 @@ export async function toolBrowserOpenSession(
     const context = browser.contexts()[0] || (await browser.newContext());
     const page = context.pages()[0] || (await context.newPage());
     await page.route("**/*", async (route: any) => {
-      const blocked = await assertPublicHttpUrlResolved(route.request().url());
-      if (blocked) await route.abort("blockedbyclient").catch(() => {});
+      const decision = await browserRequestDecision(route.request().url(), String(route.request().resourceType?.() || ""));
+      if (decision === "block") await route.abort("blockedbyclient").catch(() => {});
       else await route.continue().catch(() => {});
     });
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
     const redirectBlock = await assertPublicHttpUrlResolved(page.url());
     if (redirectBlock) throw new Error("Destination is not permitted.");
     const title = await page.title();
+    const landed = safeUrlLabel(page.url());
+    await setWorkflowState(task.id, ctx.userId, { pageUrl: landed, lastActivityAt: new Date().toISOString() }).catch(() => {});
     // Do not close browser — session stays alive for human/AI
     await browser.close(); // Disconnects the control client; the user-owned preview remains available.
     browser = null;

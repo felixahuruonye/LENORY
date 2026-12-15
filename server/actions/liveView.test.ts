@@ -23,8 +23,8 @@ async function code(fn: () => Promise<unknown>) {
 
   const t = await createActionTask({ userId: user, sessionId: convo, description: "t", tool: "browser_open_session", payload: {}, initialStatus: "running" });
   const noSession = await code(() => liveViewForTask(t.id, user));
+  check("a starting browser task is attachable before its session exists", (await findActiveBrowserTask(user, convo))?.id === t.id);
   check("task without session -> 409 NO_SESSION (not a generic 400)", noSession.status === 409 && noSession.code === "NO_SESSION", JSON.stringify(noSession));
-  check("no active browser task until a session is attached", (await findActiveBrowserTask(user, convo)) === null);
 
   await attachBrowserSession(t.id, user, { provider: "browserbase", browserSessionId: "sess-1", workflowState: {} });
   const active = await findActiveBrowserTask(user, convo);

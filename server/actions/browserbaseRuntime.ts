@@ -4,6 +4,7 @@
  */
 import type { BrowserRuntime, BrowserSessionHandle, CreateSessionOptions, LiveViewInfo } from "./browserRuntime";
 import { registerSession, markSessionClosed } from "./browserRuntime";
+import { buildBrowserSessionBody } from "./browserSessionRequest";
 
 const API_BASE = "https://api.browserbase.com/v1";
 const registry = new Map<string, { connectUrl?: string; createdAt: number }>();
@@ -66,18 +67,32 @@ export class BrowserbaseRuntime implements BrowserRuntime {
   }
 
   async createSession(opts: CreateSessionOptions): Promise<BrowserSessionHandle> {
-    const requestBody: Record<string, unknown> = {
-      projectId: projectId(),
-      browserSettings: {
-        viewport: opts.viewport || { width: 1440, height: 900 },
-      },
+    const project = projectId();
+    const attempt = async (keepAlive: boolean) => {
+      const session = await cloudRequest("/sessions", {
+        method: "POST",
+        body: JSON.stringify(buildBrowserSessionBody({
+          projectId: project,
+          viewport: opts.viewport,
+          keepAlive,
+        })),
+      });
+      return session;
     };
-    // Omit false rather than sending an unnecessary provider option.
-    if (opts.keepAlive === true) requestBody.keepAlive = true;
-    const session = await cloudRequest("/sessions", {
-      method: "POST",
-      body: JSON.stringify(requestBody),
-    });
+    let session: any;
+    try {
+      session = await attempt(opts.keepAlive === true);
+    } catch (error: any) {
+      // Persistent sessions are a project setting. A 400 with keepAlive on is
+      // retried once without it so a missing entitlement does not kill browsing.
+      if (opts.keepAlive === true && error?.statusCode === 400) {
+        console.warn(`[browser] session create HTTP 400 with keepAlive for task=${opts.taskId || "none"}; retrying without keepAlive`);
+        session = await attempt(false);
+      } else {
+        console.warn(`[browser] session create failed status=${error?.statusCode || "?"} task=${opts.taskId || "none"}: ${String(error?.message || "").slice(0, 180)}`);
+        throw error;
+      }
+    }
     const sessionId = String(session?.id || "");
     if (!sessionId) throw new Error("LENORY could not create a browser session.");
     const connectUrl = String(

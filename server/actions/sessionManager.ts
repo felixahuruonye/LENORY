@@ -120,7 +120,7 @@ export async function liveViewForTask(taskId: string, userId: string) {
   }
   try {
     const view = await runtime.getLiveView(task.browserSessionId, userId);
-    return { ...view, taskStatus: task.status };
+    return { ...view, taskStatus: task.status, pageUrl: task.workflowState?.pageUrl || null };
   } catch (error: any) {
     // Provider 404 means the remote session is gone; anything else is treated as transient.
     const gone = error?.statusCode === 404;
@@ -134,14 +134,16 @@ export async function liveViewForTask(taskId: string, userId: string) {
 }
 
 /** Newest non-terminal browser task for this user (optionally for one conversation). */
+const ACTIVE_BROWSER_STATUSES = ["queued", "starting", "running", "awaiting_human", "awaiting_approval"] as const;
+
 export async function findActiveBrowserTask(userId: string, conversationId?: string | null) {
   const { listUserTasks } = await import("./taskService");
   const tasks = await listUserTasks(userId, 40);
   return tasks.find((t) =>
-    !!t.browserSessionId &&
+    (ACTIVE_BROWSER_STATUSES as readonly string[]).includes(t.status) &&
     !t.workflowState?.closedAt &&
-    !(TERMINAL_TASK_STATUSES as readonly string[]).includes(t.status) &&
-    (!conversationId || t.sessionId === conversationId),
+    (!conversationId || t.sessionId === conversationId) &&
+    (!!t.browserSessionId || /browser/i.test(String(t.tool || "")))
   ) || null;
 }
 
