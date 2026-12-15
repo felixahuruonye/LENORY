@@ -9,13 +9,14 @@ type Props = {
   onClose: () => void;
   initialLiveViewUrl?: string | null;
   readOnly?: boolean;
+  onPageChange?: (snapshot: { taskId: string; url: string; title: string; text: string; fields: Array<{ type: string; name: string; id: string; placeholder: string; label: string; sensitive: boolean; value?: string }> }) => void;
 };
 
 /**
  * LENORY Browser Workspace — obtains a fresh signed live-view URL whenever
  * opened or refreshed. A stale iframe is never presented as a working preview.
  */
-export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false }: Props) {
+export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false, onPageChange }: Props) {
   const { toast } = useToast();
   const [liveViewUrl, setLiveViewUrl] = useState<string | null>(initialLiveViewUrl || null);
   const [status, setStatus] = useState<string>(initialLiveViewUrl ? "connecting" : "idle");
@@ -88,6 +89,68 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
   }, [toast]);
+
+  // Observe the same remote tab that is rendered in the preview. A changed
+  // page is debounced before notifying Chat so typing does not trigger a
+  // model turn for every keystroke.
+  useEffect(() => {
+    if (!open || !taskId || !liveViewUrl) return;
+    let active = true;
+    let inFlight = false;
+    let baseline: string | null = null;
+    let candidate: string | null = null;
+    let stablePolls = 0;
+    let notified = "";
+    const poll = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await apiRequest("GET", `/api/actions/tasks/${encodeURIComponent(taskId)}/observe`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.success !== true || !data?.snapshot) return;
+        const snapshot = data.snapshot;
+        const fingerprint = String(snapshot.fingerprint || "");
+        if (!fingerprint) return;
+        if (baseline === null) {
+          baseline = fingerprint;
+          return;
+        }
+        if (fingerprint === baseline) {
+          candidate = null;
+          stablePolls = 0;
+          return;
+        }
+        if (candidate === fingerprint) stablePolls += 1;
+        else {
+          candidate = fingerprint;
+          stablePolls = 0;
+        }
+        if (stablePolls >= 2 && notified !== fingerprint) {
+          notified = fingerprint;
+          baseline = fingerprint;
+          candidate = null;
+          stablePolls = 0;
+          if (active) onPageChange?.({
+            taskId,
+            url: String(snapshot.url || ""),
+            title: String(snapshot.title || ""),
+            text: String(snapshot.text || ""),
+            fields: Array.isArray(snapshot.fields) ? snapshot.fields : [],
+          });
+        }
+      } catch {
+        // A short-lived observation failure must not interrupt the live preview.
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => { void poll(); }, 2200);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [open, taskId, liveViewUrl, onPageChange]);
 
   if (!open) return null;
 
