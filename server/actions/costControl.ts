@@ -178,7 +178,7 @@ async function releaseDbConcurrentSlot(userId: string, sessionId?: string, taskI
   try {
     const { data } = await supabaseDb
       .from("action_browser_slots")
-      .select("id,session_hint")
+      .select("id,session_hint,session_id")
       .eq("user_id", userId)
       .eq("open", true)
       .order("created_at", { ascending: true })
@@ -325,26 +325,33 @@ export async function settleBrowserUsage(input: {
   const limits = loadCostLimits();
   const durationSec = Math.max(0, Math.min(input.durationSec, limits.maxSessionDurationSec));
   const estimatedCostUsd = (durationSec / 3600) * limits.estimatedUsdPerHour;
-  monthlySpendEstimateUsd += estimatedCostUsd;
+  const usageId = `usage_${input.taskId || input.sessionId}`;
 
-  if (input.reservationId) reservations.delete(input.reservationId);
-  trackSessionClose(input.userId, input.sessionId, input.taskId);
-
-  if (!supabaseDb) return;
-  try {
-    await supabaseDb.from("action_usage").insert({
-      id: `usage_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+  if (supabaseDb) {
+    const { error } = await supabaseDb.from("action_usage").upsert({
+      id: usageId,
       user_id: input.userId,
       task_id: input.taskId || null,
       session_id: input.sessionId,
-      provider: input.provider,
+      provider: "cloud",
       duration_sec: durationSec,
-      estimated_cost_usd: estimatedCostUsd, // accounting estimate only — not provider invoice
+      estimated_cost_usd: estimatedCostUsd,
       created_at: new Date().toISOString(),
-    });
-  } catch (e: any) {
-    console.warn("[costControl] settle failed:", e?.message);
+    }, { onConflict: "id" });
+    if (error) {
+      console.warn("[costControl] usage settlement pending; capacity reservation retained.");
+      throw new Error("LENORY could not finalize browser usage accounting. Cleanup will retry automatically.");
+    }
+    // Record settled usage before releasing the reserved minutes/cost.
+    await releaseDbConcurrentSlot(input.userId, input.sessionId, input.taskId);
+  } else if (requireUsageDb()) {
+    throw new Error("LENORY usage database is unavailable; capacity reservation retained.");
   }
+
+  monthlySpendEstimateUsd += estimatedCostUsd;
+  if (input.reservationId) reservations.delete(input.reservationId);
+  activeByUser.get(input.userId)?.delete(input.sessionId);
+  activeGlobal.delete(input.sessionId);
 }
 
 export function getActiveSessionCounts() {
