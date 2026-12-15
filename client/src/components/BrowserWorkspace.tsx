@@ -155,7 +155,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground p-4 text-center">
             {loading
               ? "Connecting to Live View…"
-              : "No Live View yet. Ask LENORY to open a browser session, or check Browserbase configuration."}
+              : "No live preview yet. Ask LENORY to start a browser workflow or check the secure automation configuration."}
           </div>
         )}
         {liveViewUrl && (
