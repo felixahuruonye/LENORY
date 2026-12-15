@@ -1317,6 +1317,7 @@ export default function Chat() {
                   ...(Array.isArray(evt.toolResults) ? evt.toolResults : []),
                 ];
                 for (const tr of tools) {
+                  if (tr?.success === false || tr?.result?.success === false) continue;
                   const candidates = [tr?.data, tr?.result?.data, tr?.result, tr];
                   const d = candidates.find((candidate) => candidate?.taskId);
                   if (d?.taskId) {
