@@ -111,7 +111,7 @@ export default function Capabilities() {
                   <span className="text-xs text-muted-foreground">{!isOnline ? "Unavailable offline" : caps.lenoryActions ? (caps.browserAutomation ? "Browser on" : "Enabled · browser off") : "Disabled"}</span>
                 </div>
               </div>
-              <Switch checked={!!caps.lenoryActions} disabled={!isOnline} onCheckedChange={() => { const next = { ...caps, lenoryActions: !caps.lenoryActions } as Caps; if (!next.lenoryActions) next.browserAutomation = false; save(next); }} />
+              <Switch checked={!!caps.lenoryActions} disabled={!isOnline} onCheckedChange={() => { const next = { ...caps, lenoryActions: !caps.lenoryActions } as Caps; if (!next.lenoryActions) next.browserAutomation = false; else next.browserAutomation = true; save(next); }} />
             </div>
           </CardContent></Card>
         </section>
