@@ -690,13 +690,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         success: true,
         browserAvailable: available,
-        runtime: process.env.BROWSER_RUNTIME || "browserbase",
+        runtime: "LENORY AI Secure Automation Engine",
         message: available
-          ? "Browser sessions available"
-          : "Browser sessions unavailable until BROWSERBASE_API_KEY is configured",
+          ? "LENORY secure browser service is available."
+          : "LENORY secure browser service is not configured yet. Please contact the platform administrator.",
       });
-    } catch (e: any) {
-      res.json({ success: true, browserAvailable: false, message: e?.message });
+    } catch {
+      res.json({ success: true, browserAvailable: false, runtime: "LENORY AI Secure Automation Engine", message: "LENORY secure browser service is temporarily unavailable." });
     }
   });
 
