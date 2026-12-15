@@ -166,14 +166,18 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
             title="LENORY Browser Live View"
             src={liveViewUrl}
             className="w-full h-full border-0"
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads"
-            allow="clipboard-read; clipboard-write"
+            allow="clipboard-read; clipboard-write; fullscreen; autoplay"
+            allowFullScreen
             referrerPolicy="no-referrer"
+            onLoad={() => {
+              setStatus("live");
+              setError(null);
+            }}
             onError={() => {
               setStatus("unavailable");
               setError("The browser preview could not be displayed. Reload to request a fresh preview URL.");
             }}
-            style={{ pointerEvents: interactive ? "auto" : "none" }}
+            style={{ pointerEvents: interactive ? "auto" : "none", touchAction: "auto" }}
           />
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-muted-foreground p-5 text-center gap-3">
@@ -192,7 +196,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
         )}
       </div>
       <p className="text-[11px] text-muted-foreground px-3 py-1.5 border-t">
-        Live session is remote. CAPTCHA and identity checks stay human-controlled. Usage is metered.
+        Live session is remote. Passwords, payment details, CAPTCHA and identity checks stay under your control. Usage is metered.
       </p>
     </div>
   );
