@@ -461,6 +461,7 @@ export async function toolBrowserExecuteWorkflow(
     sessionId: ctx.sessionId,
     description: args.description || "Browser workflow requested in chat",
     actions: args.actions,
+    isCancelled: ctx.isCancelled,
     onProgress: (progress) => {
       // Chat consumes this marker to open the live preview while the task is running.
       ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify(progress)}`);
