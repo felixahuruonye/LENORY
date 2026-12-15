@@ -20,6 +20,7 @@ const BLOCKED_HOST_PATTERNS = [
   /^metadata\.google\.internal$/i,
 ];
 
+const RESTRICTED_DESTINATION = /(?:^|[./-])(casino|gambling|betting|sportsbook|poker|wager|porn|explicit-content|adult-content|vape|nicotine|tobacco|alcohol-delivery|liquor-store|firearms?|weapon-store|ammunition)(?:[./-]|$)/i;
 const dnsCache = new Map<string, { at: number; blocked: boolean }>();
 const DNS_CACHE_MS = 30_000;
 
@@ -55,6 +56,9 @@ export function assertPublicHttpUrl(raw: string): string | null {
   if (scheme !== "http" && scheme !== "https") return "Only public HTTP and HTTPS destinations are permitted.";
   const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
   if (!host) return "A destination hostname is required.";
+  if (RESTRICTED_DESTINATION.test(`${host}${url.pathname}`)) {
+    return "LENORY cannot automate this category of age-restricted or potentially harmful service.";
+  }
   if (BLOCKED_HOST_PATTERNS.some((pattern) => pattern.test(host))) {
     return "Private or local network destinations are not permitted.";
   }
