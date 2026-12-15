@@ -10,6 +10,7 @@ import {
   putOfflineBlob,
   loadQueryRecords,
   enqueueOfflineOperation,
+  deleteOfflineBlob,
 } from "./offlineDatabase";
 
 const DB_NAME = "lenory-local-first";
@@ -118,4 +119,140 @@ test("stores a captured board photo Blob immediately and updates its page metada
   assert.ok(saved);
   assert.equal(saved.metadata.pageId, "page-saved-1");
   assert.equal(await saved.blob.text(), "board-photo-bytes");
+});
+
+test("persists final audio Blob with MIME, size, duration and session metadata", async () => {
+  const audio = new Blob([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])], { type: "audio/webm;codecs=opus" });
+  const sessionId = "rec_test_audio_1";
+  await putOfflineBlob("user-audio", "live-recording-" + sessionId, audio, {
+    userId: "user-audio",
+    notebookId: "nb-1",
+    topicId: "topic-1",
+    pageId: sessionId,
+    sessionId,
+    draftSessionId: sessionId,
+    role: "lecture_recording",
+    source: "live-session-recorder",
+    name: "Lecture recording",
+    mimeType: audio.type,
+    size: audio.size,
+    duration: 42,
+    durationSec: 42,
+    savedAt: Date.now(),
+  });
+
+  const saved = await getOfflineBlob("user-audio", "live-recording-" + sessionId);
+  assert.ok(saved);
+  assert.equal(saved.blob.type, "audio/webm;codecs=opus");
+  assert.equal(saved.blob.size, 8);
+  assert.equal(saved.metadata.duration, 42);
+  assert.equal(saved.metadata.role, "lecture_recording");
+  assert.equal(saved.metadata.sessionId, sessionId);
+
+  // Blob URL can be created for offline playback
+  const url = URL.createObjectURL(saved.blob);
+  assert.ok(url.startsWith("blob:"));
+  URL.revokeObjectURL(url);
+});
+
+test("second recording does not overwrite the first", async () => {
+  const a = new Blob(["audio-one"], { type: "audio/webm" });
+  const b = new Blob(["audio-two-longer"], { type: "audio/webm" });
+  await putOfflineBlob("user-multi", "live-recording-rec_1", a, {
+    sessionId: "rec_1", role: "lecture_recording", size: a.size, duration: 10,
+  });
+  await putOfflineBlob("user-multi", "live-recording-rec_2", b, {
+    sessionId: "rec_2", role: "lecture_recording", size: b.size, duration: 20,
+  });
+
+  const first = await getOfflineBlob("user-multi", "live-recording-rec_1");
+  const second = await getOfflineBlob("user-multi", "live-recording-rec_2");
+  assert.ok(first && second);
+  assert.equal(await first.blob.text(), "audio-one");
+  assert.equal(await second.blob.text(), "audio-two-longer");
+  assert.equal(first.metadata.duration, 10);
+  assert.equal(second.metadata.duration, 20);
+
+  const all = await getOfflineBlobs("user-multi");
+  const recordings = all.filter((x) => String(x.metadata.role).includes("recording"));
+  assert.equal(recordings.length, 2);
+});
+
+test("multiple board photos for one session remain independently available", async () => {
+  const session = "rec_photos_1";
+  for (let i = 1; i <= 5; i++) {
+    const photo = new Blob([`photo-bytes-${i}`], { type: "image/jpeg" });
+    await putOfflineBlob("user-photos", `live-photo-${session}-${i}`, photo, {
+      sessionId: session,
+      pageId: session,
+      draftSessionId: session,
+      role: "board_photo",
+      mimeType: "image/jpeg",
+      name: `board-photo-${i}.jpg`,
+      source: "live-session-camera",
+    });
+  }
+  // Starting another session must not delete previous photos
+  await putOfflineBlob("user-photos", "live-recording-rec_other", new Blob(["x"], { type: "audio/webm" }), {
+    sessionId: "rec_other", role: "lecture_recording",
+  });
+
+  const all = await getOfflineBlobs("user-photos");
+  const photos = all.filter((x) => x.metadata.role === "board_photo");
+  assert.equal(photos.length, 5);
+  for (let i = 1; i <= 5; i++) {
+    const row = await getOfflineBlob("user-photos", `live-photo-${session}-${i}`);
+    assert.ok(row);
+    assert.equal(await row.blob.text(), `photo-bytes-${i}`);
+    assert.equal(row.metadata.sessionId, session);
+  }
+});
+
+test("audio and photos with the same session ID can be grouped together", async () => {
+  const session = "rec_group_1";
+  await putOfflineBlob("user-group", "live-recording-" + session, new Blob(["a"], { type: "audio/webm" }), {
+    sessionId: session, pageId: session, role: "lecture_recording", duration: 15,
+  });
+  await putOfflineBlob("user-group", `live-photo-${session}-1`, new Blob(["p"], { type: "image/jpeg" }), {
+    sessionId: session, pageId: session, role: "board_photo",
+  });
+  await putOfflineBlob("user-group", `live-photo-${session}-2`, new Blob(["q"], { type: "image/jpeg" }), {
+    sessionId: session, pageId: session, role: "board_photo",
+  });
+
+  const all = await getOfflineBlobs("user-group");
+  const grouped = all.filter((x) => String(x.metadata.sessionId || x.metadata.pageId) === session);
+  assert.equal(grouped.length, 3);
+  assert.equal(grouped.filter((x) => x.metadata.role === "lecture_recording").length, 1);
+  assert.equal(grouped.filter((x) => x.metadata.role === "board_photo").length, 2);
+});
+
+test("legacy records without modern role fields still surface as media", async () => {
+  // Simulate older metadata shape that only had mimeType / name
+  await putOfflineBlob("user-legacy", "legacy-audio-1", new Blob(["legacy"], { type: "audio/webm" }), {
+    name: "Old lecture", mimeType: "audio/webm",
+  });
+  await putOfflineBlob("user-legacy", "legacy-photo-1", new Blob(["img"], { type: "image/jpeg" }), {
+    name: "Old board", mimeType: "image/jpeg",
+  });
+  const all = await getOfflineBlobs("user-legacy");
+  assert.equal(all.length, 2);
+  const byMimeAudio = all.find((x) => String(x.blob.type || x.metadata.mimeType).startsWith("audio/"));
+  const byMimeImage = all.find((x) => String(x.blob.type || x.metadata.mimeType).startsWith("image/"));
+  assert.ok(byMimeAudio);
+  assert.ok(byMimeImage);
+});
+
+test("deleting one media item does not remove others in the same session", async () => {
+  const session = "rec_del_1";
+  await putOfflineBlob("user-del", "live-recording-" + session, new Blob(["a"], { type: "audio/webm" }), {
+    sessionId: session, role: "lecture_recording",
+  });
+  await putOfflineBlob("user-del", `live-photo-${session}-1`, new Blob(["p"], { type: "image/jpeg" }), {
+    sessionId: session, role: "board_photo",
+  });
+  await deleteOfflineBlob("user-del", `live-photo-${session}-1`);
+  const remaining = await getOfflineBlobs("user-del");
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].id, "live-recording-" + session);
 });

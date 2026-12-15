@@ -25,6 +25,8 @@ export default function OfflineLibrary() {
   const [previewImage, setPreviewImage] = useState<{ url: string; name: string } | null>(null);
   const [currentAudioId, setCurrentAudioId] = useState<string | null>(null);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [audioProgress, setAudioProgress] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const refresh = useCallback(async () => {
@@ -98,21 +100,38 @@ export default function OfflineLibrary() {
 
     if (existing) {
       existing.pause();
+      existing.ontimeupdate = null;
+      existing.onloadedmetadata = null;
       URL.revokeObjectURL(existing.src);
     }
     const audioMime = item.blob.type || String(item.metadata.mimeType || "audio/webm");
     const playableBlob = item.blob.type ? item.blob : new Blob([item.blob], { type: audioMime });
     const audioUrl = URL.createObjectURL(playableBlob);
     const audio = new Audio(audioUrl);
+    audio.preload = "metadata";
     audioRef.current = audio;
     setCurrentAudioId(item.id);
     setIsAudioPlaying(false);
+    setAudioProgress(0);
+    const metaDuration = Number(item.metadata.duration || item.metadata.durationSec || 0);
+    setAudioDuration(Number.isFinite(metaDuration) && metaDuration > 0 ? metaDuration : 0);
     audio.onplay = () => setIsAudioPlaying(true);
     audio.onpause = () => setIsAudioPlaying(false);
-    audio.onended = () => { setIsAudioPlaying(false); setCurrentAudioId(null); };
+    audio.onended = () => {
+      setIsAudioPlaying(false);
+      setAudioProgress(audio.duration || metaDuration || 0);
+    };
     audio.onerror = () => {
       setIsAudioPlaying(false);
       console.error("Could not play this saved offline recording.");
+    };
+    audio.onloadedmetadata = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setAudioDuration(audio.duration);
+      }
+    };
+    audio.ontimeupdate = () => {
+      if (Number.isFinite(audio.currentTime)) setAudioProgress(audio.currentTime);
     };
     try {
       await audio.play();
@@ -120,6 +139,24 @@ export default function OfflineLibrary() {
       console.error("Could not play offline recording:", error);
       setIsAudioPlaying(false);
     }
+  };
+
+  const seekAudio = (seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(seconds)) return;
+    try {
+      audio.currentTime = Math.max(0, Math.min(seconds, audio.duration || seconds));
+      setAudioProgress(audio.currentTime);
+    } catch (error) {
+      console.warn("Seek not supported for this offline recording:", error);
+    }
+  };
+
+  const formatTime = (seconds: number) => {
+    if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+    const m = Math.floor(seconds / 60);
+    const s = Math.floor(seconds % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
   };
   useEffect(() => {
     const online = () => setIsOnline(true), offline = () => setIsOnline(false);
@@ -192,7 +229,7 @@ export default function OfflineLibrary() {
         </div>
         <section className="space-y-3 min-w-0">
           <div className="flex items-center justify-between gap-2"><h2 className="font-semibold flex items-center gap-2 min-w-0"><HardDrive className="w-4 h-4 shrink-0"/><span className="truncate">Saved recordings and board images</span></h2><Badge variant="secondary" className="shrink-0">{lectureFolders.length} folders</Badge></div>
-          {!lectureFolders.length && !busy && <Card><CardContent className="p-5 text-center text-sm text-muted-foreground">No local lecture media saved yet. Stop a recording and choose Save Recording Offline to create its folder.</CardContent></Card>}
+          {!lectureFolders.length && !busy && <Card><CardContent className="p-5 text-center text-sm text-muted-foreground">No local lecture media saved yet. Start a live recording, capture board photos, then stop the recording — media is stored on this device automatically.</CardContent></Card>}
           <div className="space-y-3">
             {lectureFolders.map(folder => {
               const opened = expanded.includes(folder.id);
@@ -207,26 +244,63 @@ export default function OfflineLibrary() {
                 </button>
                 {opened && <div className="border-t p-3 sm:p-4 space-y-3"><div className="space-y-2">
                   {folder.items.map(item => {
-                    const type=mediaType(item), name=String(item.metadata.name || (type==="audio" ? "Lecture recording" : "Board image"));
-                    return <div key={item.id} className="flex min-w-0 items-center gap-2 rounded-lg border p-2">
-                      {type==="image" && imageUrls[item.id] ? (
-                        <button type="button" onClick={()=>setPreviewImage({url:imageUrls[item.id],name})} className="w-12 h-12 rounded-md border bg-muted shrink-0 overflow-hidden" aria-label={`Open full image: ${name}`}>
-                          <img src={imageUrls[item.id]} alt={name} className="w-full h-full object-cover"/>
-                        </button>
-                      ) : (
-                        <div className="w-10 h-10 rounded-md bg-primary/10 flex items-center justify-center shrink-0">{type==="audio"?<Music className="w-5 h-5"/>:<ImageIcon className="w-5 h-5"/>}</div>
-                      )}
-                      <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{name}</p><p className="text-[11px] text-muted-foreground truncate">{item.blob.type || item.metadata.mimeType || "Local file"} · {Math.max(1,Math.round(item.blob.size/1024))} KB</p></div>
-                      {type==="audio" && <div className="flex shrink-0 items-center gap-1">
-                        {currentAudioId === item.id && <span className="text-[10px] sm:text-[11px] font-semibold text-primary whitespace-nowrap">{isAudioPlaying ? "Playing" : "Paused"}</span>}
-                        <Button size="icon" variant={currentAudioId === item.id && isAudioPlaying ? "secondary" : "ghost"} className="shrink-0" onClick={()=>void toggleAudio(item)} title={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"} aria-label={currentAudioId === item.id && isAudioPlaying ? "Pause recording" : "Play recording"}>
-                          {currentAudioId === item.id && isAudioPlaying ? <Pause className="w-4 h-4"/> : <Play className="w-4 h-4"/>}
-                        </Button>
-                      </div>}
-                      {type==="image" && imageUrls[item.id] && <span className="text-[10px] text-muted-foreground shrink-0">Tap image</span>}
-                      <Button size="icon" variant="ghost" className="shrink-0" onClick={()=>downloadBlob(item)} title="Download"><Download className="w-4 h-4"/></Button>
-                      <Button size="icon" variant="ghost" className="shrink-0" onClick={async()=>{if(confirm("Delete this local file from this device?")){await deleteOfflineBlob(user!.id,item.id);await refresh();}}} title="Delete local copy"><Trash2 className="w-4 h-4"/></Button>
-                    </div>;
+                    const type = mediaType(item);
+                    const name = String(item.metadata.name || (type === "audio" ? "Lecture recording" : "Board image"));
+                    const metaDuration = Number(item.metadata.duration || item.metadata.durationSec || 0);
+                    const savedAt = Number(item.metadata.savedAt || item.updatedAt || 0);
+                    const when = savedAt ? new Date(savedAt).toLocaleString() : "";
+                    const isActive = currentAudioId === item.id;
+                    const displayDuration = isActive && audioDuration > 0 ? audioDuration : metaDuration;
+                    return (
+                      <div key={item.id} className="rounded-lg border p-2 sm:p-3 space-y-2 min-w-0">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {type === "image" && imageUrls[item.id] ? (
+                            <button type="button" onClick={() => setPreviewImage({ url: imageUrls[item.id], name })} className="w-12 h-12 rounded-md border bg-muted shrink-0 overflow-hidden" aria-label={`Open full image: ${name}`}>
+                              <img src={imageUrls[item.id]} alt={name} className="w-full h-full object-cover" />
+                            </button>
+                          ) : (
+                            <div className="w-10 h-10 rounded-md bg-primary/10 flex items-center justify-center shrink-0">{type === "audio" ? <Music className="w-5 h-5" /> : <ImageIcon className="w-5 h-5" />}</div>
+                          )}
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium truncate">{name}</p>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {item.blob.type || String(item.metadata.mimeType || "Local file")} · {Math.max(1, Math.round(item.blob.size / 1024))} KB
+                              {displayDuration > 0 ? ` · ${formatTime(displayDuration)}` : ""}
+                              {when ? ` · ${when}` : ""}
+                            </p>
+                          </div>
+                          {type === "audio" && (
+                            <div className="flex shrink-0 items-center gap-1">
+                              {isActive && <span className="text-[10px] sm:text-[11px] font-semibold text-primary whitespace-nowrap">{isAudioPlaying ? "Playing" : "Paused"}</span>}
+                              <Button size="icon" variant={isActive && isAudioPlaying ? "secondary" : "ghost"} className="shrink-0" onClick={() => void toggleAudio(item)} title={isActive && isAudioPlaying ? "Pause recording" : "Play recording"} aria-label={isActive && isAudioPlaying ? "Pause recording" : "Play recording"}>
+                                {isActive && isAudioPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                              </Button>
+                            </div>
+                          )}
+                          {type === "image" && imageUrls[item.id] && <span className="text-[10px] text-muted-foreground shrink-0 hidden sm:inline">Tap image</span>}
+                          <Button size="icon" variant="ghost" className="shrink-0" onClick={() => downloadBlob(item)} title="Download"><Download className="w-4 h-4" /></Button>
+                          <Button size="icon" variant="ghost" className="shrink-0" onClick={async () => { if (confirm("Delete this local file from this device?")) { await deleteOfflineBlob(user!.id, item.id); await refresh(); } }} title="Delete local copy"><Trash2 className="w-4 h-4" /></Button>
+                        </div>
+                        {type === "audio" && isActive && (
+                          <div className="pl-0 sm:pl-12 space-y-1">
+                            <input
+                              type="range"
+                              min={0}
+                              max={Math.max(1, displayDuration || 1)}
+                              step={0.1}
+                              value={Math.min(audioProgress, displayDuration || audioProgress)}
+                              onChange={(e) => seekAudio(Number(e.target.value))}
+                              className="w-full accent-primary"
+                              aria-label="Seek recording"
+                            />
+                            <div className="flex justify-between text-[10px] text-muted-foreground tabular-nums">
+                              <span>{formatTime(audioProgress)}</span>
+                              <span>{formatTime(displayDuration)}</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
                   })}
                 </div><div className="flex flex-col sm:flex-row gap-2">
                   <Button className="w-full sm:w-auto gap-2" disabled={!isOnline || !folder.notebookId || !folder.topicId || !folder.items.some(x=>mediaType(x)==="audio")} onClick={()=>generateNote(folder)}><Sparkles className="w-4 h-4"/>Generate My Note</Button>

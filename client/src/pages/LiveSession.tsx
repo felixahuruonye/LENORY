@@ -286,6 +286,9 @@ export default function LiveSession() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const sessionIdRef = useRef(`rec_${Date.now()}`);
+  // Keep a live duration counter that is safe to read from MediaRecorder callbacks.
+  // React state alone is a stale-closure trap inside startRecording/onstop.
+  const durationRef = useRef(0);
   // Blob IDs captured during the current recording; persisted immediately, not only on Save.
   const photoBlobIdsRef = useRef<string[]>([]);
   const offlineGalleryOpenKeyRef = useRef<string | null>(null);
@@ -397,7 +400,10 @@ export default function LiveSession() {
 
   useEffect(() => {
     if (isRecording && !isPaused) {
-      timerRef.current = setInterval(() => setRecordingDuration((d) => d + 1), 1000);
+      timerRef.current = setInterval(() => {
+        durationRef.current += 1;
+        setRecordingDuration(durationRef.current);
+      }, 1000);
     } else if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [isRecording, isPaused]);
@@ -410,6 +416,7 @@ export default function LiveSession() {
       streamRef.current = stream; chunksRef.current = [];
       setAudioBlobs([]); setAudioUrl(null); setTranscript(""); setSegments([]); setFormattedNotes("");
       setPhotos([]); photoBlobIdsRef.current = [];
+      durationRef.current = 0;
       setRecordingDuration(0); sessionIdRef.current = `rec_${Date.now()}`;
       const recordingId = sessionIdRef.current;
       const recordingStartedAt = Date.now();
@@ -437,15 +444,39 @@ export default function LiveSession() {
         void persistQueue.catch((error) => console.error("Could not save recording chunk locally:", error));
       };
       recorder.onstop = async () => {
+        // MediaRecorder guarantees the final dataavailable has already been delivered
+        // before onstop. Still drain the serialized persist queue so a slow intermediate
+        // write cannot race the final commit.
+        const finalDuration = durationRef.current;
         const finalBlob = new Blob(chunksRef.current, { type: mimeType });
         try {
           await persistQueue.catch((error) => console.warn("An intermediate audio chunk failed; committing the complete final recording:", error));
           if (!user?.id) throw new Error("Sign in is required to save this recording on this device.");
-          await putOfflineBlob(user.id, "live-recording-" + recordingId, finalBlob, {
-            ...recordingMetadata, mimeType: finalBlob.type || mimeType, size: finalBlob.size,
-            duration: recordingDuration, savedAt: Date.now(),
-          });
+          const finalMeta = {
+            ...recordingMetadata,
+            mimeType: finalBlob.type || mimeType,
+            size: finalBlob.size,
+            duration: finalDuration,
+            durationSec: finalDuration,
+            savedAt: Date.now(),
+            role: "lecture_recording",
+            source: "live-session-recorder",
+            recordingId,
+            sessionId: recordingId,
+            draftSessionId: recordingId,
+            pageId: recordingId,
+          };
+          await putOfflineBlob(user.id, "live-recording-" + recordingId, finalBlob, finalMeta);
+          // Verify the blob actually landed before declaring success.
+          const verified = await getOfflineBlob(user.id, "live-recording-" + recordingId);
+          if (!verified || !(verified.blob instanceof Blob) || verified.blob.size === 0) {
+            throw new Error("Local storage verification failed after writing the recording.");
+          }
           setAudioBlobs([finalBlob]); setAudioUrl(URL.createObjectURL(finalBlob));
+          toast({
+            title: "Recording saved on this device",
+            description: `Audio is available offline (${Math.max(1, Math.round(finalBlob.size / 1024))} KB · ${finalDuration}s).`,
+          });
         } catch (error) {
           console.error("Final recording save failed:", error);
           toast({ title: "Recording needs attention", description: "The final audio could not be confirmed in local storage. Keep this screen open and try again.", variant: "destructive" });
@@ -509,7 +540,7 @@ export default function LiveSession() {
     } catch (err: any) {
       toast({ title: "Microphone error", description: err?.message || "Could not access microphone", variant: "destructive" });
     }
-  }, [toast, selectedTopic, selectedNotebook, autoPauseOnSilence]);
+  }, [toast, selectedTopic, selectedNotebook, autoPauseOnSilence, user?.id]);
 
   const pauseResumeRecording = useCallback(() => {
     const recorder = mediaRecorderRef.current; if (!recorder) return;
@@ -616,10 +647,17 @@ export default function LiveSession() {
         role: "board_photo",
         name: file.name || `board-photo-${photoBlobIdsRef.current.length + 1}.jpg`,
         mimeType: file.type || "image/jpeg",
+        size: file.size,
+        savedAt: Date.now(),
         source: "live-session-camera",
       });
+      const verified = await getOfflineBlob(user.id, blobId);
+      if (!verified || !(verified.blob instanceof Blob) || verified.blob.size === 0) {
+        throw new Error("Local storage verification failed after writing the board photo.");
+      }
       photoBlobIdsRef.current = [...photoBlobIdsRef.current, blobId];
-      setPhotos((previous) => [...previous, URL.createObjectURL(file)]);
+      // Preview must come from the persisted Blob so the gallery and this screen share one source of truth.
+      setPhotos((previous) => [...previous, URL.createObjectURL(verified.blob)]);
       toast({
         title: "Board photo saved offline",
         description: "The original image is safely stored on this device now.",
