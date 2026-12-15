@@ -27,6 +27,7 @@ export interface PageActionResult {
   text?: string;
   /** PNG base64 without data: prefix — client stores in IndexedDB */
   screenshotBase64?: string;
+  screenshots?: Array<{ base64: string; mimeType: string; step: number; action: string }>;
   mimeType?: string;
 }
 
@@ -40,6 +41,8 @@ export async function runPageActions(input: {
   userId: string;
   taskId: string;
   actions: PageAction[];
+  captureEveryStep?: boolean;
+  isCancelled?: () => boolean;
 }): Promise<PageActionResult> {
   const task = await getActionTask(input.taskId, input.userId);
   if (!task) return { success: false, summary: "Task not found", error: "not_found" };
@@ -66,31 +69,45 @@ export async function runPageActions(input: {
 
     let lastText = "";
     let screenshotBase64: string | undefined;
+    const screenshots: Array<{ base64: string; mimeType: string; step: number; action: string }> = [];
     const notes: string[] = [];
+    const capture = async (step: number, actionName: string) => {
+      if (screenshots.length >= 12) return;
+      const buf = await page.screenshot({ type: "png", fullPage: false, timeout: 15000 }).catch(() => null);
+      if (!buf || buf.length > 2_500_000) return;
+      const base64 = Buffer.from(buf).toString("base64");
+      screenshotBase64 = base64;
+      screenshots.push({ base64, mimeType: "image/png", step, action: actionName });
+      await appendEvent(input.taskId, input.userId, "screenshot", `Step ${step} evidence captured`);
+    };
 
-    for (const action of input.actions) {
+    for (let actionIndex = 0; actionIndex < input.actions.length; actionIndex++) {
+      if (input.isCancelled?.()) throw new Error("Automation cancelled by user.");
+      const action = input.actions[actionIndex];
       const op = action.op;
       if (op === "navigate") {
         const block = assertPublicHttpUrl(action.url);
         if (block) return { success: false, summary: block, error: block };
         await page.goto(action.url, { waitUntil: "domcontentloaded", timeout: 45000 });
-        notes.push(`navigated:${action.url}`);
-        await appendEvent(input.taskId, input.userId, "navigate", action.url);
+        const redirectedBlock = assertPublicHttpUrl(page.url());
+        if (redirectedBlock) throw new Error("Navigation stopped because the destination is not permitted.");
+        notes.push("navigated");
+        await appendEvent(input.taskId, input.userId, "navigate", "Page navigation completed");
       } else if (op === "click") {
         await page.locator(action.selector).first().click({ timeout: action.timeoutMs || 20000 });
-        notes.push(`clicked:${action.selector}`);
-        await appendEvent(input.taskId, input.userId, "click", action.selector);
+        notes.push("clicked");
+        await appendEvent(input.taskId, input.userId, "click", "Page element clicked");
       } else if (op === "fill") {
         const loc = page.locator(action.selector).first();
         await loc.fill(String(action.value ?? ""), { timeout: action.timeoutMs || 20000 });
-        notes.push(`filled:${action.selector}`);
-        await appendEvent(input.taskId, input.userId, "fill", action.selector);
+        notes.push("filled");
+        await appendEvent(input.taskId, input.userId, "fill", "Form field updated");
       } else if (op === "select") {
         await page.locator(action.selector).first().selectOption(String(action.value), {
           timeout: action.timeoutMs || 20000,
         });
-        notes.push(`selected:${action.selector}`);
-        await appendEvent(input.taskId, input.userId, "select", action.selector);
+        notes.push("selected");
+        await appendEvent(input.taskId, input.userId, "select", "Dropdown selection updated");
       } else if (op === "scroll") {
         const amount = action.amount || 600;
         const dy = (action.direction || "down") === "up" ? -amount : amount;
@@ -126,8 +143,14 @@ export async function runPageActions(input: {
           timeout: 30000,
         });
         screenshotBase64 = Buffer.from(buf).toString("base64");
+        if (buf.length <= 2_500_000 && screenshots.length < 12) {
+          screenshots.push({ base64: screenshotBase64, mimeType: "image/png", step: actionIndex + 1, action: "screenshot" });
+        }
         notes.push("screenshot");
-        await appendEvent(input.taskId, input.userId, "screenshot", action.fullPage ? "fullPage" : "viewport");
+        await appendEvent(input.taskId, input.userId, "screenshot", "Screenshot captured");
+      }
+      if (input.captureEveryStep && op !== "screenshot") {
+        await capture(actionIndex + 1, op);
       }
     }
 
@@ -146,14 +169,19 @@ export async function runPageActions(input: {
       url,
       text: lastText || undefined,
       screenshotBase64,
+      screenshots,
       mimeType: screenshotBase64 ? "image/png" : undefined,
     };
   } catch (e: any) {
     try {
       if (browser) await browser.close();
     } catch {}
-    const msg = e?.message || String(e);
-    await appendEvent(input.taskId, input.userId, "action_error", msg.slice(0, 300));
-    return { success: false, summary: msg, error: msg };
+    const rawMessage = String(e?.message || "Automation failed.");
+    const msg = rawMessage
+      .replace(/browserbase|playwright|chromium|cdp/gi, "LENORY browser service")
+      .replace(/(?:api[_-]?key|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+      .slice(0, 240);
+    await appendEvent(input.taskId, input.userId, "action_error", msg);
+    return { success: false, summary: msg, error: msg, screenshots };
   }
 }
