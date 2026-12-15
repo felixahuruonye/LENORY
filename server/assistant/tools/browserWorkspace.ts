@@ -16,6 +16,19 @@ import {
 } from "../../actions/sessionManager";
 import { runPageActions } from "../../actions/pageActions";
 
+function safeUrlLabel(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return "public website";
+  }
+}
+
 async function ensureActions(userId: string): Promise<string | null> {
   const caps = await loadUserCapabilities(userId);
   if (!caps.lenoryActions) {
@@ -35,6 +48,7 @@ export async function toolBrowserOpenSession(
   if (denied) return { tool: "browser_open_session", success: false, summary: denied, error: denied };
 
   const url = String(args.url || "").trim();
+  const safeUrl = safeUrlLabel(url);
   const block = await assertPublicHttpUrlResolved(url);
   if (block) return { tool: "browser_open_session", success: false, summary: block, error: block };
 
@@ -43,9 +57,9 @@ export async function toolBrowserOpenSession(
   const task = await createActionTask({
     userId: ctx.userId,
     sessionId: ctx.sessionId,
-    description: args.description || `Browser session: ${url}`,
+    description: args.description || `Browser session: ${safeUrl}`,
     tool: "browser_open_session",
-    payload: { url },
+    payload: { url: safeUrl },
   });
 
   const opened = await openBrowserSessionForTask({ userId: ctx.userId, taskId: task.id });
@@ -77,27 +91,27 @@ export async function toolBrowserOpenSession(
     await browser.close(); // Disconnects the control client; the user-owned preview remains available.
     browser = null;
     await updateTaskStatus(task.id, ctx.userId, "running");
-    await appendEvent(task.id, ctx.userId, "navigated", title || url);
+    await appendEvent(task.id, ctx.userId, "navigated", title || safeUrl);
 
     let liveViewUrl: string | undefined;
     try {
       const lv = await liveViewForTask(task.id, ctx.userId);
       liveViewUrl = lv.liveViewUrl;
     } catch (e: any) {
-      console.warn("[browser_open_session] live view:", e?.message);
+      console.warn("[browser_open_session] live preview unavailable.");
     }
 
     return {
       tool: "browser_open_session",
       success: true,
-      summary: `Browser session open on ${url}${title ? ` (title: ${title})` : ""}. Task ${task.id}.`,
+      summary: `Browser session open on ${safeUrl}${title ? ` (title: ${title})` : ""}. Task ${task.id}.`,
       data: {
         taskId: task.id,
         browserSessionId: opened.sessionId,
         liveViewUrl,
         title,
-        url,
-        note: "Use Browser Workspace to view/interact. Call browser_handoff_human when the user must act.",
+        url: safeUrl,
+        note: "Use LENORY Browser Workspace to view or interact. Call browser_handoff_human when the user must act.",
       },
     };
   } catch {
