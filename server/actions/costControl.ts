@@ -141,10 +141,10 @@ async function claimDbConcurrentSlot(input: {
   dailyLimit: number;
   monthlyLimit: number;
   globalSpendCeilingUsd: number;
-}): Promise<{ ok: true } | { ok: false; reason: string }> {
+}): Promise<{ ok: true; reservedMinutes: number; estimatedCostUsd: number } | { ok: false; reason: string }> {
   if (!supabaseDb) {
     if (requireUsageDb()) return { ok: false, reason: "Usage database unavailable; cannot claim browser capacity." };
-    return { ok: true };
+    return { ok: true, reservedMinutes: input.reservedMinutes, estimatedCostUsd: input.estimatedCostUsd };
   }
   const limits = loadCostLimits();
   try {
@@ -167,7 +167,11 @@ async function claimDbConcurrentSlot(input: {
     if (!data?.ok) {
       return { ok: false, reason: String(data?.reason || "Browser capacity or usage allowance reached.") };
     }
-    return { ok: true };
+    return {
+      ok: true,
+      reservedMinutes: Math.max(1, Number(data?.reserved_minutes) || input.reservedMinutes),
+      estimatedCostUsd: Math.max(0, Number(data?.estimated_cost_usd) || input.estimatedCostUsd),
+    };
   } catch {
     return { ok: false, reason: "LENORY could not verify browser capacity. Please retry shortly." };
   }
@@ -204,7 +208,7 @@ export async function reserveBrowserUsage(input: {
   const userId = input.userId;
   if (!userId) return { ok: false, reason: "Unauthenticated" };
 
-  // Concurrent per user
+  // Global capacity only; per-user session concurrency is intentionally unlimited.
   if (activeGlobal.size >= limits.maxConcurrentGlobal) {
     return { ok: false, reason: `Global concurrent browser limit reached (${limits.maxConcurrentGlobal})` };
   }
@@ -255,7 +259,7 @@ export async function reserveBrowserUsage(input: {
   }
 
   const estimatedCostUsd = (reservedMinutes / 60) * limits.estimatedUsdPerHour;
-  if (globalSpend + localGlobalReservedUsd + estimatedCostUsd > limits.globalMonthlySpendCeilingUsd) {
+  if (!supabaseDb && globalSpend + localGlobalReservedUsd + estimatedCostUsd > limits.globalMonthlySpendCeilingUsd) {
     return { ok: false, reason: "Would exceed global monthly spend ceiling." };
   }
 
@@ -275,8 +279,8 @@ export async function reserveBrowserUsage(input: {
     reservationId,
     userId,
     taskId: input.taskId,
-    reservedMinutes,
-    estimatedCostUsd,
+    reservedMinutes: slot.reservedMinutes,
+    estimatedCostUsd: slot.estimatedCostUsd,
     createdAt: new Date().toISOString(),
   };
   reservations.set(reservationId, reservation);
