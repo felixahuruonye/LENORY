@@ -556,6 +556,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ─── LENORY ACTIONS ───────────────────────────────────────────────────────
+  // Secure one-shot browser workflow API. Authentication and capability checks
+  // are enforced here; provider credentials never reach the client.
+  app.post("/api/actions/execute", supabaseAuth, async (req: any, res: Response) => {
+    let clientDisconnected = false;
+    res.on("close", () => { if (!res.writableEnded) clientDisconnected = true; });
+    try {
+      const caps = await loadUserCapabilities(req.userId);
+      if (!caps.lenoryActions || !caps.browserAutomation) {
+        return res.status(403).json({ success: false, message: "Enable LENORY ACTIONS and Browser Automation in Capabilities first." });
+      }
+      const actions = Array.isArray(req.body?.actions) ? req.body.actions : [];
+      if (!actions.length || actions.length > 20) {
+        return res.status(400).json({ success: false, message: "Provide between 1 and 20 browser actions." });
+      }
+      const { executeLenoryAutomation } = await import("./actions/lenoryAutomationEngine");
+      const result = await executeLenoryAutomation({
+        userId: req.userId,
+        sessionId: req.body?.sessionId || null,
+        description: String(req.body?.description || "Browser workflow requested in LENORY").slice(0, 1000),
+        actions,
+        isCancelled: () => clientDisconnected,
+      });
+      return res.status(result.success ? 200 : result.finalStatus === "cancelled" ? 499 : 502).json({
+        success: result.success,
+        taskId: result.taskId,
+        finalStatus: result.finalStatus,
+        stepLogs: result.stepLogs,
+        screenshotUrls: result.screenshotUrls,
+        title: result.title,
+        url: result.url,
+        extractedText: result.extractedText,
+        message: result.error,
+      });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, message: "LENORY Secure Automation Engine could not start this workflow." });
+    }
+  });
+
   app.get("/api/actions/tasks", supabaseAuth, async (req: any, res) => {
     try {
       const { listUserTasks } = await import("./actions/taskService");
@@ -680,6 +718,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json({ success: true, task });
       }
       await updateTaskStatus(task.id, req.userId, "cancelled", { error: "Cancelled by user" });
+      try {
+        const { closeBrowserSessionForTask } = await import("./actions/sessionManager");
+        await closeBrowserSessionForTask(task.id, req.userId);
+      } catch {
+        // The cleanup watchdog retries any session that could not be released here.
+      }
       res.json({ success: true });
     } catch (e: any) {
       res.status(500).json({ success: false, message: e?.message });
