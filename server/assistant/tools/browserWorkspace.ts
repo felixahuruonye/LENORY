@@ -62,6 +62,9 @@ export async function toolBrowserOpenSession(
     payload: { url: safeUrl },
     initialStatus: "running",
   });
+  ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
+    taskId: task.id, status: "starting", detail: "Creating your persistent browser session."
+  })}`);
 
   const opened = await openBrowserSessionForTask({ userId: ctx.userId, taskId: task.id });
   if (!opened.ok) {
@@ -102,6 +105,13 @@ export async function toolBrowserOpenSession(
       console.warn("[browser_open_session] live preview unavailable.");
     }
 
+    ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
+      taskId: task.id,
+      status: "awaiting_human",
+      detail: "Your browser is ready. LENORY will watch for page changes and continue when you finish a manual step.",
+      liveViewUrl,
+    })}`);
+
     return {
       tool: "browser_open_session",
       success: true,
@@ -115,9 +125,9 @@ export async function toolBrowserOpenSession(
         note: "Use LENORY Browser Workspace to view or interact. Call browser_handoff_human when the user must act.",
       },
     };
-  } catch {
+  } catch (error: any) {
     if (browser) await browser.close().catch(() => {});
-    const msg = "LENORY could not complete the browser session. Please retry or use the secure workflow action.";
+    const msg = String(error?.message || "LENORY could not complete the browser session. Please retry.").slice(0, 240);
     await updateTaskStatus(task.id, ctx.userId, "failed", { error: msg });
     await closeBrowserSessionForTask(task.id, ctx.userId).catch(() => {});
     return { tool: "browser_open_session", success: false, summary: msg, error: msg, data: { taskId: task.id } };
