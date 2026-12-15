@@ -101,7 +101,7 @@ export class BrowserbaseRuntime implements BrowserRuntime {
     if (!liveViewUrl || !/^https:\/\//i.test(liveViewUrl)) {
       throw new Error("LENORY browser preview is not available for this session.");
     }
-    return { sessionId, liveViewUrl, debuggerUrl: liveViewUrl, pages: debug?.pages || [] };
+    return { sessionId, liveViewUrl };
   }
 
   async closeSession(sessionId: string, _userId: string): Promise<void> {
