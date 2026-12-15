@@ -266,7 +266,8 @@ export function releaseReservation(reservationId: string | undefined | null): vo
 
 /** Force-close concurrent tracking for a session without settling (use settleBrowserUsage for real closes). */
 export function abandonSessionSlot(userId: string, sessionId: string, reservationId?: string) {
-  trackSessionClose(userId, sessionId);
+  const taskId = reservationId ? reservations.get(reservationId)?.taskId : undefined;
+  trackSessionClose(userId, sessionId, taskId);
   releaseReservation(reservationId);
 }
 
