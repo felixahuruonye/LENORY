@@ -1271,17 +1271,19 @@ export default function Chat() {
             }
             else if (evt.type === "status") {
               setChatAction(evt.status);
-              setChatSteps((prev) => (prev.length && prev[prev.length - 1].status === evt.status && prev[prev.length - 1].detail === evt.detail ? prev : [...prev, { status: evt.status, detail: evt.detail }].slice(-12)));
+              let displayDetail = evt.detail;
               if (typeof evt.detail === "string" && evt.detail.startsWith("LENORY_BROWSER_PROGRESS:")) {
                 try {
                   const progress = JSON.parse(evt.detail.slice("LENORY_BROWSER_PROGRESS:".length));
+                  displayDetail = progress?.detail || "LENORY browser workflow is running.";
                   if (progress?.taskId) {
                     setBrowserTaskId(progress.taskId);
                     if (progress.liveViewUrl) setBrowserLiveViewUrl(progress.liveViewUrl);
                     setBrowserWorkspaceOpen(true);
                   }
-                } catch {}
+                } catch { displayDetail = "LENORY browser workflow is running."; }
               }
+              setChatSteps((prev) => (prev.length && prev[prev.length - 1].status === evt.status && prev[prev.length - 1].detail === displayDetail ? prev : [...prev, { status: evt.status, detail: displayDetail }].slice(-12)));
             }
             else if (evt.type === "done") {
               finalSources = evt.sources || null;
