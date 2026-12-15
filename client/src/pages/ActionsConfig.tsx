@@ -100,12 +100,12 @@ export default function ActionsConfig() {
                 onToggle={() => {
                   const next = { ...caps, lenoryActions: !caps.lenoryActions };
                   if (!next.lenoryActions) next.browserAutomation = false;
+                  else next.browserAutomation = true;
                   save(next);
                 }}
               />
               <div className="px-4 py-3 text-sm text-muted-foreground leading-relaxed">
-                Ask in normal chat, for example: “Open example.com, summarize the page, and take a screenshot.”
-                LENORY creates a task, the worker runs a remote browser, and results appear in the same conversation.
+                Ask in normal chat to navigate a website, complete a permitted workflow, extract information or capture screenshots. LENORY runs the task in its secure cloud browser and returns the evidence in the same conversation.
               </div>
             </CardContent>
           </Card>
@@ -122,8 +122,8 @@ export default function ActionsConfig() {
                 title="Browser automation"
                 desc={
                   avail && avail.browserAutomation === false
-                    ? "Server has not detected Browserbase/Playwright yet. Set BROWSERBASE_API_KEY on Render, enable this toggle, then ask LENORY to open a public URL."
-                    : "Open public sites, click, fill forms, read pages, screenshots. Private/internal URLs are blocked."
+                    ? "LENORY secure browser service is not configured on the server yet. Configure its private credentials in Render, then retry."
+                    : "Run multi-step public website workflows with live preview, step screenshots and automatic session cleanup. Private/internal destinations are blocked."
                 }
                 on={caps.browserAutomation && caps.lenoryActions}
                 onToggle={() => {
@@ -135,7 +135,7 @@ export default function ActionsConfig() {
                 }}
               />
               <div className="px-4 py-3 text-sm text-muted-foreground space-y-1">
-                <p>Supported: open session, navigate, click, fill, select, extract, screenshot, human handoff.</p>
+                <p>Supported: multi-step workflows, navigation, clicks, form filling, extraction, screenshots and human handoff.</p>
                 <p>Blocked: localhost, private IPs, cloud metadata, non-http(s) schemes.</p>
                 <p>Your phone does not need to stay on — the browser runs on the server worker.</p>
               </div>
