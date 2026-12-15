@@ -17,11 +17,13 @@ function projectId(): string | undefined {
   return process.env.BROWSERBASE_PROJECT_ID || undefined;
 }
 function safeProviderError(status: number): Error {
-  return new Error(status === 429
+  const error: any = new Error(status === 429
     ? "LENORY browser capacity is temporarily busy. Please retry shortly."
     : status >= 500
       ? "LENORY browser service is temporarily unavailable."
       : "LENORY could not establish the requested browser session.");
+  error.statusCode = status;
+  return error;
 }
 async function cloudRequest(path: string, init: RequestInit = {}): Promise<any> {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -112,12 +114,17 @@ export class BrowserbaseRuntime implements BrowserRuntime {
         body: JSON.stringify({ projectId: projectId(), status: "REQUEST_RELEASE" }),
       });
       closed = true;
-    } catch {
-      try {
-        await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
-        closed = true;
-      } catch {
-        // Do not leak infrastructure details to callers; the lease watchdog retries cleanup.
+    } catch (releaseError: any) {
+      if (releaseError?.statusCode === 404) {
+        closed = true; // The remote session has already terminated.
+      } else {
+        try {
+          await cloudRequest(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+          closed = true;
+        } catch (deleteError: any) {
+          if (deleteError?.statusCode === 404) closed = true;
+          // The lease watchdog retries any termination that cannot be confirmed.
+        }
       }
     } finally {
       registry.delete(sessionId);
