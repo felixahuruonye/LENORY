@@ -186,8 +186,9 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
         mimeType: shot.mimeType,
         fileName: `step-${shot.step}-${Date.now()}.${shot.mimeType === "image/jpeg" ? "jpg" : "png"}`,
       });
-      if (uploaded?.url) {
-        screenshotUrls.push(uploaded.url);
+      const screenshotUrl = uploaded?.url || `data:${shot.mimeType};base64,${shot.base64}`;
+      screenshotUrls.push(screenshotUrl);
+      if (uploaded?.path) {
         await addArtifact({
           taskId: task.id,
           userId: input.userId,
@@ -198,7 +199,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
         });
       }
       screenshots.push({
-        url: uploaded?.url || `data:${shot.mimeType};base64,${shot.base64}`,
+        url: screenshotUrl,
         title: `LENORY step ${shot.step}: ${shot.action}`,
         id: `lenory_${task.id}_${shot.step}`,
         taskId: task.id,
