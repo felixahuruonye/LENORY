@@ -99,6 +99,9 @@ export async function pauseForHuman(taskId: string, userId: string, detail?: str
 export async function resumeFromHuman(taskId: string, userId: string) {
   const task = await getActionTask(taskId, userId);
   if (!task) throw new Error("Task not found");
+  // Automatic page-change continuation can arrive after a user has already
+  // resumed the task. Treat that as an idempotent success.
+  if (task.status === "running") return task;
   if (task.status !== "awaiting_human" && task.status !== "awaiting_approval") {
     throw new Error(`Task is not waiting for human (status=${task.status})`);
   }

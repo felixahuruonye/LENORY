@@ -404,7 +404,7 @@ export async function attachBrowserSession(
 ): Promise<void> {
   if (supabaseDb) {
     try {
-      await supabaseDb
+      const { data, error } = await supabaseDb
         .from("action_tasks")
         .update({
           browser_provider: info.provider,
@@ -413,17 +413,27 @@ export async function attachBrowserSession(
           updated_at: nowIso(),
         })
         .eq("id", taskId)
-        .eq("user_id", userId);
+        .eq("user_id", userId)
+        .select("id")
+        .maybeSingle();
+      if (error) throw error;
+      if (data?.id) return;
     } catch (e: any) {
-      console.warn("[actions] attachBrowserSession:", e?.message);
+      const memoryTask = memTasks.get(taskId);
+      if (!memoryTask || memoryTask.userId !== userId) {
+        throw new Error(`Could not attach the browser session to its task record: ${String(e?.message || e).slice(0, 180)}`);
+      }
+      console.warn("[actions] Supabase session attach failed; using the task's in-memory record:", e?.message);
     }
   }
+
   const t = memTasks.get(taskId);
-  if (t && t.userId === userId) {
-    t.browserProvider = info.provider;
-    t.browserSessionId = info.browserSessionId;
-    if (info.workflowState !== undefined) t.workflowState = info.workflowState;
+  if (!t || t.userId !== userId) {
+    throw new Error("Could not attach the browser session because the task record was not found.");
   }
+  t.browserProvider = info.provider;
+  t.browserSessionId = info.browserSessionId;
+  if (info.workflowState !== undefined) t.workflowState = info.workflowState;
 }
 
 export async function setWorkflowState(taskId: string, userId: string, state: any): Promise<void> {

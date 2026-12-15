@@ -1106,12 +1106,13 @@ export default function Chat() {
 
   const folderActionPending = folderQuizMutation.isPending || folderFlashcardsMutation.isPending || folderSummaryMutation.isPending;
 
-  const handleSendMessage = async () => {
+  const handleSendMessage = async (overrideContent?: string) => {
+    const promptText = overrideContent ?? message;
     if (laneBlocked && selectedLane) {
       toast({ title: `${selectedLane.label} is resting`, description: `Back in ${fmtCountdown(selectedLane.left)}. Pick another model or wait.` });
       return;
     }
-    if ((!message.trim() && !pastedFile && pendingFiles.length === 0) || isLoading) return;
+    if ((!promptText.trim() && !pastedFile && pendingFiles.length === 0) || isLoading) return;
 
     // Image Gen mode — toggled from the + menu. Reuses the same
     // /api/generate-image endpoint and credit gate as the standalone
@@ -1120,9 +1121,9 @@ export default function Chat() {
     // same overrideResponse pattern videoMode already uses below.
     // Files attached — send them with whatever prompt (or default) is typed
     if (pendingFiles.length > 0) {
-      const userPrompt = message.trim();
+      const userPrompt = promptText.trim();
       await sendPendingFilesWithPrompt(userPrompt);
-      resetInput();
+      if (!overrideContent) resetInput();
       return;
     }
 
@@ -1130,10 +1131,10 @@ export default function Chat() {
 
     // Video mode
     if (videoMode) {
-      const prompt = message.trim();
+      const prompt = promptText.trim();
       const userName = (user as any)?.firstName || "there";
       setIsLoading(true);
-      resetInput();
+      if (!overrideContent) resetInput();
       try {
         const res = await apiRequest("POST", "/api/video/generate", { prompt });
         const data = await res.json();
@@ -1191,7 +1192,7 @@ export default function Chat() {
     let sessionId = currentSessionId;
     if (!sessionId) {
       try {
-        const res = await apiRequest("POST", "/api/chat/sessions", { title: message.trim().slice(0, 60), mode: "chat" });
+        const res = await apiRequest("POST", "/api/chat/sessions", { title: promptText.trim().slice(0, 60), mode: "chat" });
         const session = await res.json();
         sessionId = session.id;
         switchToSession(session.id);
@@ -1207,8 +1208,8 @@ export default function Chat() {
 
     try {
       const combinedContent = pastedFile
-        ? `${message.trim() ? message.trim() + "\n\n" : ""}[Attached file: ${pastedFile.name}]\n\n${pastedFile.content}`
-        : message.trim();
+        ? `${promptText.trim() ? promptText.trim() + "\n\n" : ""}[Attached file: ${pastedFile.name}]\n\n${pastedFile.content}`
+        : promptText.trim();
 
       const authHeaders = await getAuthHeaders();
       abortRef.current = new AbortController();
@@ -1294,7 +1295,7 @@ export default function Chat() {
                   displayDetail = progress?.detail || "LENORY browser workflow is running.";
                   if (progress?.taskId) {
                     setBrowserTaskId(progress.taskId);
-                    setBrowserWorkspaceReadOnly(true);
+                    setBrowserWorkspaceReadOnly(progress.status !== "awaiting_human");
                     if (progress.liveViewUrl) setBrowserLiveViewUrl(progress.liveViewUrl);
                     if (["completed", "failed", "cancelled"].includes(progress.status)) {
                       setBrowserWorkspaceOpen(false);
@@ -1311,11 +1312,16 @@ export default function Chat() {
               if (evt.artifacts?.length) { setLatestArtifacts(evt.artifacts); (window as any).__lenoryPendingArtifacts = evt.artifacts; }
               (window as any).__lenoryLastStreamDone = evt;
               try {
-                const tools = evt.toolsUsed || evt.toolResults || [];
+                const tools = [
+                  ...(Array.isArray(evt.toolsUsed) ? evt.toolsUsed : []),
+                  ...(Array.isArray(evt.toolResults) ? evt.toolResults : []),
+                ];
                 for (const tr of tools) {
-                  const d = tr?.data || tr;
-                  if (d?.taskId && (d?.liveViewUrl || d?.browserSessionId)) {
-                    setBrowserTaskId(d.taskId);
+                  if (tr?.success === false || tr?.result?.success === false) continue;
+                  const candidates = [tr?.data, tr?.result?.data, tr?.result, tr];
+                  const d = candidates.find((candidate) => candidate?.taskId);
+                  if (d?.taskId) {
+                    setBrowserTaskId(String(d.taskId));
                     setBrowserWorkspaceReadOnly(false);
                     if (d.liveViewUrl) setBrowserLiveViewUrl(d.liveViewUrl);
                     setBrowserWorkspaceOpen(true);
@@ -1335,7 +1341,7 @@ export default function Chat() {
       setChatAction(null);
       if (streamErrored) { setIsLoading(false); return; }
 
-      resetInput();
+      if (!overrideContent) resetInput();
       setLatestSources(finalSources);
       // Show finished answer immediately (don't wait only on refetch)
       try {
@@ -1360,6 +1366,30 @@ export default function Chat() {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendMessage(); }
+  };
+
+  const handleBrowserPageChange = async (snapshot: {
+    taskId: string; url: string; title: string; text: string;
+    fields: Array<{ type: string; name: string; id: string; placeholder: string; label: string; sensitive: boolean; value?: string }>;
+  }) => {
+    if (isLoading || !snapshot.taskId || snapshot.taskId !== browserTaskId) return;
+    const visibleFields = snapshot.fields.slice(0, 20).map((field) => ({
+      type: field.type, name: field.name, id: field.id,
+      placeholder: field.placeholder, label: field.label,
+      sensitive: field.sensitive,
+      ...(field.sensitive ? {} : { value: field.value || "" }),
+    }));
+    const continuation = [
+      "LENORY_BROWSER_AUTO_CONTINUE",
+      "The user changed the page in the live Browser Workspace. Continue the existing user-authorized task automatically; do not ask the user to repeat the request.",
+      `Existing browser task ID: ${snapshot.taskId}`,
+      `Current page URL: ${snapshot.url}`,
+      `Page title: ${snapshot.title}`,
+      `Visible page text: ${snapshot.text.slice(0, 3500)}`,
+      `Visible form fields (sensitive values are deliberately omitted): ${JSON.stringify(visibleFields)}`,
+      "Use the existing browser task/session only. Do not create a second browser session. First call browser_resume with this taskId to resume the user handoff, then continue safe navigation and fill ordinary fields only when the user's requested values are known. Never fill or read passwords, OTPs, payment/card data, PINs, or security answers. Do not click a final purchase, payment, transfer, delete, or irreversible confirmation; leave those to the user.",
+    ].join("\n\n");
+    await handleSendMessage(continuation);
   };
 
   const downloadAssistantArtifact = async (art: {
@@ -2271,6 +2301,7 @@ export default function Chat() {
         taskId={browserTaskId}
         initialLiveViewUrl={browserLiveViewUrl}
         readOnly={browserWorkspaceReadOnly}
+        onPageChange={handleBrowserPageChange}
         onClose={() => setBrowserWorkspaceOpen(false)}
       />
 

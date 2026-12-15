@@ -136,6 +136,97 @@ async function resolveSafeFillTarget(page: any, selector: string, timeoutMs: num
   }
 }
 
+
+/**
+ * Read the currently visible page from the user's persistent remote session.
+ * Passwords, OTPs, payment values and security answers are never returned.
+ */
+const observationActivity = new Map<string, number>();
+
+export async function observeBrowserPage(taskId: string, userId: string) {
+  const task = await getActionTask(taskId, userId);
+  if (!task) throw new Error("Browser task not found.");
+  if (!task.browserSessionId) throw new Error("This task has no active browser session.");
+  if (["failed", "cancelled", "timed_out", "completed"].includes(task.status)) {
+    throw new Error("This browser session is no longer active.");
+  }
+
+  let browser: any = null;
+  try {
+    const runtime = await getActiveRuntime();
+    const connectUrl = await runtime.getConnectUrl(task.browserSessionId);
+    const { chromium } = await import("playwright-core");
+    browser = await chromium.connectOverCDP(connectUrl);
+    const context = browser.contexts()[0] || (await browser.newContext());
+    const pages = context.pages();
+    const page = pages.find((candidate: any) => candidate.url() && candidate.url() !== "about:blank") || pages[0] || await context.newPage();
+    const snapshot = await page.evaluate(() => {
+      const isVisible = (el: Element) => {
+        const node = el as HTMLElement;
+        const style = window.getComputedStyle(node);
+        const rect = node.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" &&
+          rect.width > 0 && rect.height > 0;
+      };
+      const sensitivePattern = /password|one-time-code|\botp\b|verification|security.?code|cvv|cvc|card.?number|credit.?card|payment|secret|token|pin|routing.?number|bank.?account/i;
+      const fields = Array.from(document.querySelectorAll("input,textarea,select,[contenteditable='true']"))
+        .filter(isVisible)
+        .slice(0, 40)
+        .map((el) => {
+          const input = el as HTMLInputElement;
+          const meta = [
+            input.type, input.name, input.id, input.autocomplete,
+            input.placeholder, input.getAttribute("aria-label") || "",
+            input.getAttribute("data-testid") || "",
+          ].join(" ").toLowerCase();
+          const sensitive = sensitivePattern.test(meta);
+          return {
+            type: input.type || el.tagName.toLowerCase(),
+            name: input.name || "",
+            id: input.id || "",
+            placeholder: input.placeholder || "",
+            label: input.getAttribute("aria-label") || "",
+            sensitive,
+            // Never expose the value of password, OTP, payment or security fields.
+            value: sensitive ? undefined : String(input.value ?? input.textContent ?? "").slice(0, 500),
+          };
+        });
+      return {
+        url: location.href,
+        title: document.title || "",
+        text: (document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 5000),
+        fields,
+        pageCount: window.frames.length,
+      };
+    });
+    const safeUrl = safePageUrl(snapshot.url);
+    const activityKey = `${userId}:${taskId}`;
+    const now = Date.now();
+    if (now - (observationActivity.get(activityKey) || 0) >= 30_000) {
+      observationActivity.set(activityKey, now);
+      await touchActivity(taskId, userId);
+    }
+    const signature = JSON.stringify({
+      url: safeUrl,
+      title: snapshot.title,
+      text: snapshot.text,
+      fields: snapshot.fields,
+    });
+    return {
+      taskId,
+      url: safeUrl,
+      title: snapshot.title,
+      text: snapshot.text,
+      fields: snapshot.fields,
+      fingerprint: signature.slice(0, 16000),
+      observedAt: new Date().toISOString(),
+    };
+  } finally {
+    // Disconnect this CDP client only. Do not close the user's Browserbase session.
+    try { await browser?.close(); } catch {}
+  }
+}
+
 export async function runPageActions(input: {
   userId: string;
   taskId: string;

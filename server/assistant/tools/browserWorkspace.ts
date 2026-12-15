@@ -62,15 +62,21 @@ export async function toolBrowserOpenSession(
     payload: { url: safeUrl },
     initialStatus: "running",
   });
+  ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
+    taskId: task.id, status: "starting", detail: "Creating your persistent browser session."
+  })}`);
 
   const opened = await openBrowserSessionForTask({ userId: ctx.userId, taskId: task.id });
   if (!opened.ok) {
     await updateTaskStatus(task.id, ctx.userId, "failed", { error: opened.reason });
-    return { tool: "browser_open_session", success: false, summary: opened.reason, error: opened.reason, data: { taskId: task.id } };
+    ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
+      taskId: task.id, status: "failed", detail: opened.reason
+    })}`);
+    return { tool: "browser_open_session", success: false, summary: opened.reason, error: opened.reason };
   }
 
-  // Navigate with the cloud session. This interactive session remains open
-  // only for the explicit human-handoff workflow and is covered by the lease watchdog.
+  // Navigate once, then keep this same remote session attached for the user
+  // and AI until the task is explicitly closed or its lease expires.
   let browser: any = null;
   try {
     const runtime = await getActiveRuntime();
@@ -91,7 +97,7 @@ export async function toolBrowserOpenSession(
     // Do not close browser — session stays alive for human/AI
     await browser.close(); // Disconnects the control client; the user-owned preview remains available.
     browser = null;
-    await updateTaskStatus(task.id, ctx.userId, "running");
+    await updateTaskStatus(task.id, ctx.userId, "awaiting_human");
     await appendEvent(task.id, ctx.userId, "navigated", title || safeUrl);
 
     let liveViewUrl: string | undefined;
@@ -101,6 +107,13 @@ export async function toolBrowserOpenSession(
     } catch (e: any) {
       console.warn("[browser_open_session] live preview unavailable.");
     }
+
+    ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
+      taskId: task.id,
+      status: "awaiting_human",
+      detail: "Your browser is ready. LENORY will watch for page changes and continue when you finish a manual step.",
+      liveViewUrl,
+    })}`);
 
     return {
       tool: "browser_open_session",
@@ -115,9 +128,9 @@ export async function toolBrowserOpenSession(
         note: "Use LENORY Browser Workspace to view or interact. Call browser_handoff_human when the user must act.",
       },
     };
-  } catch {
+  } catch (error: any) {
     if (browser) await browser.close().catch(() => {});
-    const msg = "LENORY could not complete the browser session. Please retry or use the secure workflow action.";
+    const msg = String(error?.message || "LENORY could not complete the browser session. Please retry.").slice(0, 240);
     await updateTaskStatus(task.id, ctx.userId, "failed", { error: msg });
     await closeBrowserSessionForTask(task.id, ctx.userId).catch(() => {});
     return { tool: "browser_open_session", success: false, summary: msg, error: msg, data: { taskId: task.id } };
