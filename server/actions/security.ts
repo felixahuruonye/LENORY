@@ -1,60 +1,92 @@
 /**
  * LENORY ACTIONS security helpers.
- * - SSRF protection for browser navigation
- * - URL allow/block checks after redirects
- * - Never expand permissions based on page content
+ * Public URL validation includes direct host checks and DNS resolution to prevent
+ * common private-network / metadata SSRF paths. Page request interception rechecks
+ * every browser request, including redirects and subresources.
  */
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 
 const BLOCKED_HOST_PATTERNS = [
   /^localhost$/i,
+  /\.localhost$/i,
+  /\.internal$/i,
   /^127\./,
   /^10\./,
   /^172\.(1[6-9]|2\d|3[0-1])\./,
   /^192\.168\./,
   /^0\.0\.0\.0$/,
-  /^\[::1\]$/,
-  /^::1$/,
+  /^169\.254\./,
   /^metadata\.google\.internal$/i,
-  /^169\.254\./, // link-local / cloud metadata
 ];
 
-const BLOCKED_SCHEMES = new Set(["file", "ftp", "javascript", "data", "blob", "about"]);
+const dnsCache = new Map<string, { at: number; blocked: boolean }>();
+const DNS_CACHE_MS = 30_000;
 
-/** Returns null if OK, or a human-readable reason if blocked. */
+function isPrivateAddress(address: string): boolean {
+  const ipVersion = isIP(address);
+  if (ipVersion === 4) {
+    const p = address.split(".").map(Number);
+    const [a, b] = p;
+    return a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 0 || b === 168)) ||
+      (a === 198 && (b === 18 || b === 19));
+  }
+  if (ipVersion === 6) {
+    const value = address.toLowerCase().split("%")[0];
+    if (value === "::" || value === "::1" || value.startsWith("fc") ||
+        value.startsWith("fd") || /^fe[89ab]/.test(value) ||
+        value.startsWith("ff") || value.startsWith("2001:db8:")) return true;
+    const mapped = value.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return isPrivateAddress(mapped[1]);
+  }
+  return false;
+}
+
+/** Returns null if OK, or a user-safe reason if blocked. */
 export function assertPublicHttpUrl(raw: string): string | null {
   let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return "Invalid URL";
-  }
-  if (url.username || url.password) {
-    return "URLs containing embedded credentials are not permitted.";
-  }
+  try { url = new URL(raw); } catch { return "Invalid URL"; }
+  if (url.username || url.password) return "URLs containing embedded credentials are not permitted.";
   const scheme = url.protocol.replace(":", "").toLowerCase();
-  if (scheme !== "http" && scheme !== "https") {
-    return `Scheme "${scheme}" is not allowed (only http/https)`;
+  if (scheme !== "http" && scheme !== "https") return "Only public HTTP and HTTPS destinations are permitted.";
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (!host) return "A destination hostname is required.";
+  if (BLOCKED_HOST_PATTERNS.some((pattern) => pattern.test(host))) {
+    return "Private or local network destinations are not permitted.";
   }
-  if (BLOCKED_SCHEMES.has(scheme)) {
-    return `Scheme "${scheme}" is blocked`;
-  }
-  const host = url.hostname.replace(/^\[|\]$/g, "");
-  for (const re of BLOCKED_HOST_PATTERNS) {
-    if (re.test(host)) {
-      return `Host "${host}" is blocked (private/internal network)`;
-    }
-  }
-  // Numeric IPv4 private ranges already covered; reject bare IPs that look internal
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const parts = host.split(".").map(Number);
-    if (parts[0] === 127 || parts[0] === 10 || parts[0] === 0) {
-      return `IP "${host}" is blocked`;
-    }
-    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return `IP "${host}" is blocked`;
-    if (parts[0] === 192 && parts[1] === 168) return `IP "${host}" is blocked`;
-    if (parts[0] === 169 && parts[1] === 254) return `IP "${host}" is blocked`;
+  if (isIP(host) && isPrivateAddress(host)) {
+    return "Private or local network destinations are not permitted.";
   }
   return null;
+}
+
+/** DNS-aware check used immediately before each browser request. */
+export async function assertPublicHttpUrlResolved(raw: string): Promise<string | null> {
+  const basic = assertPublicHttpUrl(raw);
+  if (basic) return basic;
+  let host: string;
+  try { host = new URL(raw).hostname.replace(/^\[|\]$/g, "").toLowerCase(); }
+  catch { return "Invalid URL"; }
+  if (isIP(host)) return null;
+
+  const cached = dnsCache.get(host);
+  let blocked: boolean;
+  if (cached && Date.now() - cached.at < DNS_CACHE_MS) {
+    blocked = cached.blocked;
+  } else {
+    try {
+      const records = await lookup(host, { all: true, verbatim: true });
+      blocked = !records.length || records.some((record) => isPrivateAddress(record.address));
+    } catch {
+      blocked = true;
+    }
+    dnsCache.set(host, { at: Date.now(), blocked });
+  }
+  return blocked ? "The destination resolves to a private or unavailable network and is not permitted." : null;
 }
 
 export function isUrlAllowed(raw: string): boolean {
