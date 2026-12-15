@@ -57,7 +57,7 @@ export async function toolBrowserOpenSession(
   const task = await createActionTask({
     userId: ctx.userId,
     sessionId: ctx.sessionId,
-    description: args.description || `Browser session: ${safeUrl}`,
+    description: "LENORY interactive browser session",
     tool: "browser_open_session",
     payload: { url: safeUrl },
   });
@@ -434,6 +434,7 @@ export async function toolBrowserRunSteps(
 
   ctx.onStatus?.("using_feature", `LENORY browser steps (${actions.length})`);
   let result: Awaited<ReturnType<typeof runPageActions>> | undefined;
+  let finalStatus: "completed" | "failed" | "cancelled" = "failed";
   let cleanupFailed = false;
   try {
     result = await runPageActions({
@@ -443,7 +444,7 @@ export async function toolBrowserRunSteps(
       captureEveryStep: true,
       isCancelled: ctx.isCancelled,
     });
-    const finalStatus = ctx.isCancelled?.() ? "cancelled" : result.success ? "completed" : "failed";
+    finalStatus = ctx.isCancelled?.() ? "cancelled" : result.success ? "completed" : "failed";
     await updateTaskStatus(taskId, ctx.userId, finalStatus, {
       error: finalStatus === "completed" ? undefined : result.error || (finalStatus === "cancelled" ? "Cancelled by user" : "Browser steps failed"),
       result: finalStatus === "completed" ? { title: result.title, url: result.url, screenshotCount: result.screenshots?.length || 0 } : undefined,
@@ -455,11 +456,12 @@ export async function toolBrowserRunSteps(
       await closeBrowserSessionForTask(taskId, ctx.userId);
     } catch {
       cleanupFailed = true;
+      finalStatus = "failed";
     }
     ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify({
       taskId,
-      status: cleanupFailed ? "failed" : "completed",
-      detail: cleanupFailed ? "LENORY could not confirm browser session termination; cleanup is being retried." : "Browser workflow completed and the session was closed.",
+      status: cleanupFailed ? "failed" : finalStatus,
+      detail: cleanupFailed ? "LENORY could not confirm browser session termination; cleanup is being retried." : finalStatus === "completed" ? "Browser workflow completed and the session was closed." : finalStatus === "cancelled" ? "Browser workflow cancelled and the session was closed." : "Browser workflow failed and the session was closed.",
     })}`);
   }
 
@@ -475,7 +477,7 @@ export async function toolBrowserRunSteps(
   }));
   return {
     tool: "browser_run_steps",
-    success: result.success && !cleanupFailed,
+    success: finalStatus === "completed" && !cleanupFailed,
     summary: cleanupFailed
       ? "LENORY could not confirm browser session termination. Cleanup is being retried."
       : result.success
@@ -488,7 +490,7 @@ export async function toolBrowserRunSteps(
       title: result.title,
       text: result.text,
       screenshots: images.map(({ url, title, id }) => ({ url, title, id })),
-      finalStatus: cleanupFailed ? "failed" : result.success ? "completed" : "failed",
+      finalStatus: cleanupFailed ? "failed" : finalStatus,
     },
     images,
   };
