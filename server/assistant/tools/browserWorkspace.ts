@@ -443,3 +443,53 @@ export async function toolBrowserRunSteps(
     images,
   };
 }
+
+
+/**
+ * One-shot, end-to-end workflow. Unlike the interactive workspace tools, this
+ * engine owns the session lifecycle and always releases the cloud session.
+ */
+export async function toolBrowserExecuteWorkflow(
+  ctx: ToolContext,
+  args: { description?: string; actions: import("../../actions/lenoryAutomationEngine").AutomationAction[] }
+): Promise<ToolResult> {
+  const denied = await ensureActions(ctx.userId);
+  if (denied) return { tool: "browser_execute_workflow", success: false, summary: denied, error: denied };
+  const { executeLenoryAutomation } = await import("../../actions/lenoryAutomationEngine");
+  const result = await executeLenoryAutomation({
+    userId: ctx.userId,
+    sessionId: ctx.sessionId,
+    description: args.description || "Browser workflow requested in chat",
+    actions: args.actions,
+    onProgress: (progress) => {
+      // Chat consumes this marker to open the live preview while the task is running.
+      ctx.onStatus?.("using_feature", `LENORY_BROWSER_PROGRESS:${JSON.stringify(progress)}`);
+    },
+  });
+  return {
+    tool: "browser_execute_workflow",
+    success: result.success,
+    summary: result.success
+      ? `Completed ${result.stepLogs.filter((event) => ["navigate", "click", "fill", "select", "extract", "screenshot", "press", "scroll", "wait"].includes(event.status)).length} browser steps. Captured ${result.screenshots.length} screenshots.`
+      : result.error || "LENORY could not complete this browser workflow.",
+    error: result.error,
+    data: {
+      taskId: result.taskId,
+      finalStatus: result.finalStatus,
+      stepLogs: result.stepLogs,
+      screenshotUrls: result.screenshotUrls,
+      title: result.title,
+      url: result.url,
+      extractedText: result.extractedText,
+    },
+    images: result.screenshots.map((shot) => ({
+      url: shot.url,
+      title: shot.title,
+      id: shot.id,
+      taskId: shot.taskId,
+      base64: shot.base64,
+      mimeType: shot.mimeType,
+      storeLocally: true,
+    })),
+  };
+}
