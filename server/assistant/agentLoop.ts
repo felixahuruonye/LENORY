@@ -197,7 +197,7 @@ export function toolsPolicyBlock(names: string[]): string {
   const hasBrowser = names.some((n) => n.startsWith("browser_"));
   return `## TOOLS (real, executed by the server)
 You can call: ${names.join(", ")}.
-${hasBrowser ? "- Browser tools ARE ENABLED for this student. Use browser_open_session for a public URL, then navigate/click/fill/extract/screenshot as needed. Never say browsing is switched off when these tools are listed.\n" : ""}
+${hasBrowser ? "- Browser tools ARE ENABLED for this student. For complete multi-step work, prefer browser_execute_workflow with the ordered action array; it opens a live preview, captures evidence after each step, and closes the cloud session automatically. Use browser_open_session only when the user needs an interactive session or human handoff. Never say browsing is switched off when these tools are listed.\n" : ""}
 - Simple questions: answer directly, no tools.
 - Files: write the COMPLETE real content first, then call generate_file once per file. Never tell the student to make the file themselves, never paste fake links. The download card appears automatically only after the server confirms the file.
 - Current facts, research, references, "latest", reports needing facts: call web_research (not your memory). Write only from the returned sources, cite them as [1], [2], and finish with a Sources list. If sources are missing, outdated or disagree, say so.
@@ -255,7 +255,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   const toolsUsed: string[] = [];
   const failedTools: { tool: string; error: string }[] = [];
   const folders: { id: string; name: string }[] = [];
-  const ctx: ToolContext = { userId: input.userId, sessionId: input.sessionId, onStatus: input.onStatus, lane: input.lane };
+  const ctx: ToolContext = { userId: input.userId, sessionId: input.sessionId, onStatus: input.onStatus, isCancelled: input.isCancelled, lane: input.lane };
   let modelUsed = "";
   let answer = "";
   let corrected = false;
