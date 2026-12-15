@@ -26,6 +26,8 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   const [interactive, setInteractive] = useState(!readOnly);
   const [iframeVersion, setIframeVersion] = useState(0);
   const requestId = useRef(0);
+  const onPageChangeRef = useRef(onPageChange);
+  useEffect(() => { onPageChangeRef.current = onPageChange; }, [onPageChange]);
 
   useEffect(() => {
     setInteractive(!readOnly);
@@ -130,7 +132,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
           baseline = fingerprint;
           candidate = null;
           stablePolls = 0;
-          if (active) onPageChange?.({
+          if (active) onPageChangeRef.current?.({
             taskId,
             url: String(snapshot.url || ""),
             title: String(snapshot.title || ""),
@@ -150,7 +152,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
       active = false;
       window.clearInterval(timer);
     };
-  }, [open, taskId, liveViewUrl, onPageChange]);
+  }, [open, taskId, liveViewUrl]);
 
   if (!open) return null;
 
