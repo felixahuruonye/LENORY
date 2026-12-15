@@ -28,6 +28,9 @@ export function assertPublicHttpUrl(raw: string): string | null {
   } catch {
     return "Invalid URL";
   }
+  if (url.username || url.password) {
+    return "URLs containing embedded credentials are not permitted.";
+  }
   const scheme = url.protocol.replace(":", "").toLowerCase();
   if (scheme !== "http" && scheme !== "https") {
     return `Scheme "${scheme}" is not allowed (only http/https)`;
