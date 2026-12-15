@@ -1108,10 +1108,8 @@ export default function Chat() {
 
   const handleSendMessage = async (overrideContent?: string) => {
     const promptText = overrideContent ?? message;
-    if (laneBlocked && selectedLane) {
-      toast({ title: `${selectedLane.label} is resting`, description: `Back in ${fmtCountdown(selectedLane.left)}. Pick another model or wait.` });
-      return;
-    }
+    // Do not block or hide Send based on a possibly stale client-side lane status.
+    // The API is authoritative and returns an actionable error if a lane is unavailable.
     if ((!promptText.trim() && !pastedFile && pendingFiles.length === 0) || isLoading) return;
 
     // Image Gen mode — toggled from the + menu. Reuses the same
@@ -2237,7 +2235,7 @@ export default function Chat() {
                   <button
                     onClick={isLoading ? () => abortRef.current?.abort() : handleSendMessage}
                     disabled={isLoading ? false : (!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching}
-                    className={`${laneBlocked && !isLoading ? "hidden " : ""}p-2 rounded-xl transition-all ${
+                    className={`p-2 rounded-xl transition-all ${
                       isLoading ? "bg-destructive text-destructive-foreground" : (!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching
                         ? "text-muted-foreground/30 cursor-not-allowed"
                         : videoMode

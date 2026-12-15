@@ -60,13 +60,23 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
       setStatus("live");
     } catch (cause: any) {
       if (currentRequest !== requestId.current) return;
-      setLiveViewUrl(null);
-      setStatus("unavailable");
-      setError(cause?.message || "LENORY could not load the browser preview. Check your connection and retry.");
+      // The browser tool may already have returned a signed live-view URL
+      // before the task lookup endpoint is ready. Keep that URL as a fallback
+      // instead of blanking a working preview on a transient lookup failure.
+      const fallbackUrl = typeof initialLiveViewUrl === "string" ? initialLiveViewUrl.trim() : "";
+      if (/^https:\/\//i.test(fallbackUrl)) {
+        setLiveViewUrl(fallbackUrl);
+        setStatus("live");
+        setError(null);
+      } else {
+        setLiveViewUrl(null);
+        setStatus("unavailable");
+        setError(cause?.message || "LENORY could not load the browser preview. Check your connection and retry.");
+      }
     } finally {
       if (currentRequest === requestId.current) setLoading(false);
     }
-  }, [taskId]);
+  }, [taskId, initialLiveViewUrl]);
 
   useEffect(() => {
     previewRetryCount.current = 0;
