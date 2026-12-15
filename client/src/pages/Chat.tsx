@@ -1279,8 +1279,13 @@ export default function Chat() {
                   displayDetail = progress?.detail || "LENORY browser workflow is running.";
                   if (progress?.taskId) {
                     setBrowserTaskId(progress.taskId);
+                    setBrowserWorkspaceReadOnly(true);
                     if (progress.liveViewUrl) setBrowserLiveViewUrl(progress.liveViewUrl);
-                    setBrowserWorkspaceOpen(true);
+                    if (["completed", "failed", "cancelled"].includes(progress.status)) {
+                      setBrowserWorkspaceOpen(false);
+                    } else {
+                      setBrowserWorkspaceOpen(true);
+                    }
                   }
                 } catch { displayDetail = "LENORY browser workflow is running."; }
               }
