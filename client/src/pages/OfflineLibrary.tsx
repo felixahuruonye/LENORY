@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { getLocalRecords, getOfflineBlobs, deleteOfflineBlob } from "@/lib/offlineDatabase";
+import { checkLenoryAppUpdate } from "@/components/UpdateAvailableBanner";
+import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +15,8 @@ type LectureFolder = { id: string; notebookId: string; topicId: string; pageId: 
 
 export default function OfflineLibrary() {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [, setLocation] = useLocation();
   const [blobs, setBlobs] = useState<LocalBlob[]>([]);
   const [kbFolders, setKbFolders] = useState<any[]>([]);
@@ -217,6 +221,16 @@ export default function OfflineLibrary() {
           <Link href="/dashboard"><Button variant="ghost" size="icon" className="shrink-0"><ArrowLeft className="w-5 h-5"/></Button></Link>
           <div className="flex-1 min-w-0"><h1 className="font-bold text-lg">Offline Library</h1><p className="text-xs text-muted-foreground">Files saved on this device</p></div>
           <Badge variant={isOnline ? "outline" : "secondary"} className="shrink-0">{isOnline ? "Online" : "Offline"}</Badge>
+          <Button size="sm" variant="outline" className="shrink-0 px-2 sm:px-3" disabled={checkingUpdate} onClick={async () => {
+            setCheckingUpdate(true);
+            try {
+              const status = await checkLenoryAppUpdate();
+              if (status === "updated") toast({ title: "Update ready", description: "Tap Refresh on the purple banner to load the new version." });
+              else if (status === "current") toast({ title: "You are up to date", description: "No newer app version is waiting." });
+              else if (status === "offline") toast({ title: "Go online to check for updates", variant: "destructive" });
+              else toast({ title: "Could not check for updates" });
+            } finally { setCheckingUpdate(false); }
+          }}><RefreshCw className={`w-4 h-4 sm:mr-2 ${checkingUpdate ? "animate-spin" : ""}`}/><span className="hidden sm:inline">{checkingUpdate ? "Checking…" : "App update"}</span></Button>
           <Button size="sm" variant="outline" className="shrink-0 px-2 sm:px-3" onClick={() => void refresh()} disabled={busy}><RefreshCw className={`w-4 h-4 sm:mr-2 ${busy ? "animate-spin" : ""}`}/><span className="hidden sm:inline">Refresh</span></Button>
         </div>
       </header>

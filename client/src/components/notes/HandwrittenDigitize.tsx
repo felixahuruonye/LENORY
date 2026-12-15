@@ -76,6 +76,74 @@ async function compressImageFile(file: File, maxEdge = 2048, quality = 0.85): Pr
   }
 }
 
+
+async function digitizePageWithRetry(
+  form: FormData,
+  headers: Record<string, string>,
+  attempts = 3
+): Promise<{ pageText: string; confidence: string; warnings: string[]; isBlank: boolean }> {
+  let lastError = "OCR failed";
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 90_000);
+      const res = await fetch("/api/notes/digitize", {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: form,
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      const data = await res.json().catch(() => ({} as any));
+      if (!res.ok) {
+        lastError = String(data.message || data.modelError || data.error || `OCR failed (${res.status})`);
+        // Retry on server overload / timeout styles
+        if (res.status >= 500 || res.status === 429) {
+          await new Promise((r) => setTimeout(r, 800 * attempt));
+          continue;
+        }
+        throw new Error(lastError);
+      }
+      const pr = (data.pages && data.pages[0]) || null;
+      if (pr) {
+        const pageText = pr.text || "";
+        const isBlank = !!pr.isBlank || !String(pageText).trim();
+        return {
+          pageText,
+          confidence: pr.confidence || (isBlank ? "none" : "medium"),
+          warnings: Array.isArray(pr.warnings) ? pr.warnings : [],
+          isBlank,
+        };
+      }
+      if (data.document) {
+        const pageText = String(data.document).replace(/^--- Page \d+[^\n]*---\n*/m, "").trim();
+        return {
+          pageText,
+          confidence: pageText ? "medium" : "none",
+          warnings: data.message ? [String(data.message)] : [],
+          isBlank: !pageText,
+        };
+      }
+      lastError = String(data.message || data.modelError || "No OCR payload returned");
+      await new Promise((r) => setTimeout(r, 600 * attempt));
+    } catch (e: any) {
+      const msg = String(e?.message || e || "OCR failed");
+      if (e?.name === "AbortError") lastError = "OCR timed out — try a clearer photo or Retry convert";
+      else if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+        lastError = "Network error reaching OCR. Check internet, wait a few seconds, then Retry convert.";
+      } else {
+        lastError = msg;
+      }
+      if (attempt < attempts) {
+        await new Promise((r) => setTimeout(r, 900 * attempt));
+        continue;
+      }
+    }
+  }
+  return { pageText: "", confidence: "none", warnings: [lastError], isBlank: true };
+}
+
 function formatHMS(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
   const h = Math.floor(s / 3600);
@@ -228,34 +296,20 @@ export default function HandwrittenDigitize({ open, onClose, onComplete }: Props
         form.append("pages", fileToSend, fileToSend.name || `page_${i + 1}`);
         form.append("order", "0");
 
+        // Rebuild FormData each attempt (body can only be read once).
         let pageText = "";
         let confidence = "none";
         let warnings: string[] = [];
         let isBlank = true;
-
-        try {
-          const res = await fetch("/api/notes/digitize", {
-            method: "POST",
-            headers: h,
-            credentials: "include",
-            body: form,
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.message || data.modelError || "OCR failed");
-          const pr = (data.pages && data.pages[0]) || null;
-          if (pr) {
-            pageText = pr.text || "";
-            confidence = pr.confidence || "none";
-            warnings = pr.warnings || [];
-            isBlank = !!pr.isBlank || !pageText.trim();
-          } else if (data.document) {
-            pageText = String(data.document).replace(/^--- Page \d+[^\n]*---\n*/m, "").trim();
-            isBlank = !pageText;
-            confidence = isBlank ? "none" : "medium";
-          }
-        } catch (e: any) {
-          warnings = [e?.message || "OCR failed for this page"];
-          isBlank = true;
+        {
+          const formRetry = new FormData();
+          formRetry.append("pages", fileToSend, fileToSend.name || `page_${i + 1}`);
+          formRetry.append("order", "0");
+          const out = await digitizePageWithRetry(formRetry, h, 3);
+          pageText = out.pageText;
+          confidence = out.confidence;
+          warnings = out.warnings;
+          isBlank = out.isBlank;
         }
 
         pageResults.push({
@@ -282,9 +336,10 @@ export default function HandwrittenDigitize({ open, onClose, onComplete }: Props
       const blank = pageResults.filter((x) => x.isBlank).length;
       const total = pageResults.length;
       if (blank === total) {
+        const reason = pageResults.find((p) => p.warnings?.length)?.warnings?.[0] || "No text extracted.";
         toast({
-          title: "OCR busy — try again",
-          description: "No text extracted. Wait a few seconds and tap Convert again.",
+          title: "OCR could not read this page",
+          description: `${reason} Wait a few seconds and tap Retry convert.`,
           variant: "destructive",
         });
       } else if (blank > 0) {
