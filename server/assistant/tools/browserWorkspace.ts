@@ -5,7 +5,7 @@
 import type { ToolContext, ToolResult } from "../types";
 import { loadUserCapabilities } from "../capabilities";
 import { createActionTask, getActionTask, updateTaskStatus, appendEvent } from "../../actions/taskService";
-import { assertPublicHttpUrl } from "../../actions/security";
+import { assertPublicHttpUrlResolved } from "../../actions/security";
 import {
   openBrowserSessionForTask,
   liveViewForTask,
@@ -35,7 +35,7 @@ export async function toolBrowserOpenSession(
   if (denied) return { tool: "browser_open_session", success: false, summary: denied, error: denied };
 
   const url = String(args.url || "").trim();
-  const block = assertPublicHttpUrl(url);
+  const block = await assertPublicHttpUrlResolved(url);
   if (block) return { tool: "browser_open_session", success: false, summary: block, error: block };
 
   ctx.onStatus?.("using_feature", "Opening browser session");
@@ -54,18 +54,28 @@ export async function toolBrowserOpenSession(
     return { tool: "browser_open_session", success: false, summary: opened.reason, error: opened.reason, data: { taskId: task.id } };
   }
 
-  // Navigate with Playwright CDP
+  // Navigate with the cloud session. This interactive session remains open
+  // only for the explicit human-handoff workflow and is covered by the lease watchdog.
+  let browser: any = null;
   try {
     const runtime = await getActiveRuntime();
     const connectUrl = await runtime.getConnectUrl(opened.sessionId);
     const { chromium } = await import("playwright-core");
-    const browser = await chromium.connectOverCDP(connectUrl);
+    browser = await chromium.connectOverCDP(connectUrl);
     const context = browser.contexts()[0] || (await browser.newContext());
     const page = context.pages()[0] || (await context.newPage());
+    await page.route("**/*", async (route: any) => {
+      const blocked = await assertPublicHttpUrlResolved(route.request().url());
+      if (blocked) await route.abort("blockedbyclient").catch(() => {});
+      else await route.continue().catch(() => {});
+    });
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+    const redirectBlock = await assertPublicHttpUrlResolved(page.url());
+    if (redirectBlock) throw new Error("Destination is not permitted.");
     const title = await page.title();
     // Do not close browser — session stays alive for human/AI
-    await browser.close(); // disconnects CDP client only; Browserbase keepAlive retains remote session
+    await browser.close(); // Disconnects the control client; the user-owned preview remains available.
+    browser = null;
     await updateTaskStatus(task.id, ctx.userId, "running");
     await appendEvent(task.id, ctx.userId, "navigated", title || url);
 
@@ -90,8 +100,9 @@ export async function toolBrowserOpenSession(
         note: "Use Browser Workspace to view/interact. Call browser_handoff_human when the user must act.",
       },
     };
-  } catch (e: any) {
-    const msg = e?.message || String(e);
+  } catch {
+    if (browser) await browser.close().catch(() => {});
+    const msg = "LENORY could not complete the browser session. Please retry or use the secure workflow action.";
     await updateTaskStatus(task.id, ctx.userId, "failed", { error: msg });
     await closeBrowserSessionForTask(task.id, ctx.userId).catch(() => {});
     return { tool: "browser_open_session", success: false, summary: msg, error: msg, data: { taskId: task.id } };
