@@ -201,9 +201,6 @@ export async function reserveBrowserUsage(input: {
     return { ok: false, reason: `Global concurrent browser limit reached (${limits.maxConcurrentGlobal})` };
   }
 
-  const slot = await claimDbConcurrentSlot(userId, input.sessionIdHint || input.taskId || "");
-  if (!slot.ok) return { ok: false, reason: slot.reason };
-
   // Circuit breaker (fail closed if usage DB check fails)
   const globalSpendRes = await sumGlobalSpendThisMonth();
   if (!globalSpendRes.ok) return { ok: false, reason: globalSpendRes.reason };
@@ -243,6 +240,9 @@ export async function reserveBrowserUsage(input: {
   if (globalSpend + estimatedCostUsd > limits.globalMonthlySpendCeilingUsd) {
     return { ok: false, reason: "Would exceed global monthly spend ceiling." };
   }
+
+  const slot = await claimDbConcurrentSlot(userId, input.sessionIdHint || input.taskId || "");
+  if (!slot.ok) return { ok: false, reason: slot.reason };
 
   const reservationId = `rsv_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
   const reservation: UsageReservation = {
