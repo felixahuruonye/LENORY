@@ -95,7 +95,8 @@ export async function runPageActions(input: {
     const notes: string[] = [];
     const capture = async (step: number, actionName: string) => {
       if (screenshots.length >= 12) return;
-      const buf = await page.screenshot({ type: "jpeg", quality: 68, fullPage: false, timeout: 15000 }).catch(() => null);
+      const sensitiveFields = page.locator('input[type="password"], input[autocomplete*="one-time-code" i], input[autocomplete*="cc-" i], input[name*="secret" i], input[name*="token" i]');
+      const buf = await page.screenshot({ type: "jpeg", quality: 68, fullPage: false, timeout: 15000, mask: [sensitiveFields] }).catch(() => null);
       if (!buf || buf.length > 750_000) return;
       const base64 = Buffer.from(buf).toString("base64");
       screenshotBase64 = base64;
@@ -168,6 +169,7 @@ export async function runPageActions(input: {
           quality: 75,
           fullPage: !!action.fullPage,
           timeout: 30000,
+          mask: [page.locator('input[type="password"], input[autocomplete*="one-time-code" i], input[autocomplete*="cc-" i], input[name*="secret" i], input[name*="token" i]')],
         });
         if (buf.length <= 2_500_000 && screenshots.length < 12) {
           screenshotBase64 = Buffer.from(buf).toString("base64");
