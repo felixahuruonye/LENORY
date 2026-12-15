@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { X, Maximize2, Minimize2, RefreshCw, Camera, Hand, Play, Square } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { X, Maximize2, Minimize2, RefreshCw, Camera, Hand, Play, Square, AlertCircle } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
@@ -12,54 +12,76 @@ type Props = {
 };
 
 /**
- * LENORY Browser Workspace — shows the live LENORY browser preview for a task session.
- * Does not replace chat; used as a panel/sheet.
+ * LENORY Browser Workspace — obtains a fresh signed live-view URL whenever
+ * opened or refreshed. A stale iframe is never presented as a working preview.
  */
 export default function BrowserWorkspace({ taskId, open, onClose, initialLiveViewUrl, readOnly = false }: Props) {
   const { toast } = useToast();
   const [liveViewUrl, setLiveViewUrl] = useState<string | null>(initialLiveViewUrl || null);
-  const [status, setStatus] = useState<string>("idle");
+  const [status, setStatus] = useState<string>(initialLiveViewUrl ? "connecting" : "idle");
+  const [error, setError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [interactive, setInteractive] = useState(true);
-
-  useEffect(() => {
-    if (initialLiveViewUrl) setLiveViewUrl(initialLiveViewUrl);
-  }, [initialLiveViewUrl]);
+  const [interactive, setInteractive] = useState(!readOnly);
+  const [iframeVersion, setIframeVersion] = useState(0);
+  const requestId = useRef(0);
 
   useEffect(() => {
     setInteractive(!readOnly);
   }, [readOnly]);
 
-  useEffect(() => {
-    if (!open || !taskId) return;
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      try {
-        const res = await apiRequest("GET", `/api/actions/tasks/${taskId}/live-view`);
-        const data = await res.json();
-        if (!cancelled && data?.liveViewUrl) {
-          setLiveViewUrl(data.liveViewUrl);
-          setStatus("live");
-        } else if (!cancelled) {
-          setStatus("unavailable");
-        }
-      } catch {
-        if (!cancelled) setStatus("unavailable");
-      } finally {
-        if (!cancelled) setLoading(false);
+  const refreshLiveView = useCallback(async () => {
+    if (!taskId) {
+      setStatus("unavailable");
+      setError("There is no browser task attached to this preview.");
+      return;
+    }
+    const currentRequest = ++requestId.current;
+    setLoading(true);
+    setError(null);
+    setStatus("connecting");
+    try {
+      const res = await apiRequest("GET", `/api/actions/tasks/${encodeURIComponent(taskId)}/live-view`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || `Preview request failed (HTTP ${res.status}).`);
       }
-    })();
+      const nextUrl = typeof data?.liveViewUrl === "string" ? data.liveViewUrl.trim() : "";
+      if (!nextUrl || !/^https:\/\//i.test(nextUrl)) {
+        throw new Error("The browser session has no active live preview URL. It may have ended; start a new browser task and try again.");
+      }
+      if (currentRequest !== requestId.current) return;
+      setLiveViewUrl(nextUrl);
+      setIframeVersion((version) => version + 1);
+      setStatus("live");
+    } catch (cause: any) {
+      if (currentRequest !== requestId.current) return;
+      setLiveViewUrl(null);
+      setStatus("unavailable");
+      setError(cause?.message || "LENORY could not load the browser preview. Check your connection and retry.");
+    } finally {
+      if (currentRequest === requestId.current) setLoading(false);
+    }
+  }, [taskId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (initialLiveViewUrl) {
+      setLiveViewUrl(initialLiveViewUrl);
+      setStatus("connecting");
+      setError(null);
+    }
+    void refreshLiveView();
     return () => {
-      cancelled = true;
+      requestId.current += 1;
     };
-  }, [open, taskId]);
+  }, [open, taskId, initialLiveViewUrl, refreshLiveView]);
 
   useEffect(() => {
     const onMsg = (event: MessageEvent) => {
       if (event.data === "browserbase-disconnected") {
         setStatus("disconnected");
+        setError("The remote browser disconnected. Refresh to request a new preview, or start a new browser task if the session has ended.");
         toast({ title: "Browser session disconnected" });
       }
     };
@@ -72,114 +94,101 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   const handoff = async () => {
     if (!taskId) return;
     try {
-      await apiRequest("POST", `/api/actions/tasks/${taskId}/handoff`, { reason: "User opened workspace" });
+      const res = await apiRequest("POST", `/api/actions/tasks/${taskId}/handoff`, { reason: "User opened workspace" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || "Handoff failed");
       setStatus("awaiting_human");
+      if (data?.liveViewUrl) {
+        setLiveViewUrl(data.liveViewUrl);
+        setIframeVersion((version) => version + 1);
+      }
       toast({ title: "Your turn", description: "Interact in the browser. Press Resume when done." });
-    } catch {
-      toast({ title: "Handoff failed", variant: "destructive" });
+    } catch (cause: any) {
+      toast({ title: "Handoff failed", description: cause?.message || "Please retry.", variant: "destructive" });
     }
   };
 
   const resume = async () => {
     if (!taskId) return;
     try {
-      await apiRequest("POST", `/api/actions/tasks/${taskId}/resume`, {});
+      const res = await apiRequest("POST", `/api/actions/tasks/${taskId}/resume`, {});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || "Resume failed");
       setStatus("running");
       toast({ title: "LENORY resumed control" });
-    } catch {
-      toast({ title: "Resume failed", variant: "destructive" });
+    } catch (cause: any) {
+      toast({ title: "Resume failed", description: cause?.message || "Please retry.", variant: "destructive" });
     }
   };
 
   const closeBrowser = async () => {
     if (!taskId) return;
     try {
-      await apiRequest("POST", `/api/actions/tasks/${taskId}/close-browser`, {});
+      const res = await apiRequest("POST", `/api/actions/tasks/${taskId}/close-browser`, {});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || "Close failed");
       toast({ title: "Browser closed" });
       onClose();
-    } catch {
-      toast({ title: "Close failed", variant: "destructive" });
-    }
-  };
-
-  const refreshLiveView = async () => {
-    if (!taskId) return;
-    setLoading(true);
-    try {
-      const res = await apiRequest("GET", `/api/actions/tasks/${taskId}/live-view`);
-      const data = await res.json();
-      if (data?.liveViewUrl) {
-        setLiveViewUrl(data.liveViewUrl + (data.liveViewUrl.includes("?") ? "&" : "?") + "t=" + Date.now());
-        setStatus("live");
-      }
-    } catch {
-      setStatus("unavailable");
-    } finally {
-      setLoading(false);
+    } catch (cause: any) {
+      toast({ title: "Close failed", description: cause?.message || "Please retry.", variant: "destructive" });
     }
   };
 
   const panelClass = fullscreen
-    ? "fixed inset-0 z-50 bg-background flex flex-col"
-    : "fixed inset-x-0 bottom-0 z-40 h-[55vh] md:inset-auto md:right-0 md:top-14 md:bottom-0 md:w-[min(520px,46vw)] border-t md:border-l bg-background flex flex-col shadow-xl";
+    ? "fixed inset-0 z-[70] bg-background flex flex-col"
+    : "fixed inset-x-0 bottom-0 z-40 h-[65dvh] md:inset-auto md:right-0 md:top-14 md:bottom-0 md:w-[min(560px,48vw)] border-t md:border-l bg-background flex flex-col shadow-xl";
 
   return (
-    <div className={panelClass}>
-      <div className="flex items-center gap-2 px-3 py-2 border-b bg-muted/40">
-        <span className="text-sm font-medium flex-1 truncate">Browser Workspace {taskId ? `· ${taskId.slice(0, 8)}` : ""}</span>
-        <span className="text-xs text-muted-foreground">{status}{loading ? "…" : ""}</span>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" title="Refresh Live View" onClick={refreshLiveView}>
-          <RefreshCw className="w-4 h-4" />
+    <div className={panelClass} role="region" aria-label="LENORY browser preview">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b bg-muted/40">
+        <span className="text-sm font-medium flex-1 min-w-0 truncate">Browser Preview</span>
+        <span className="text-xs text-muted-foreground" aria-live="polite">{loading ? "Refreshing…" : status.replace("_", " ")}</span>
+        <button type="button" disabled={loading || !taskId} className="p-1.5 rounded hover:bg-muted disabled:opacity-40" title="Reload preview" aria-label="Reload browser preview" onClick={() => void refreshLiveView()}>
+          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
         </button>
         {!readOnly && (
           <>
-            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Your turn" onClick={handoff}>
-              <Hand className="w-4 h-4" />
-            </button>
-            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Resume AI" onClick={resume}>
-              <Play className="w-4 h-4" />
-            </button>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Your turn" onClick={handoff}><Hand className="w-4 h-4" /></button>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Resume AI" onClick={resume}><Play className="w-4 h-4" /></button>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title={interactive ? "View-only (pointer off)" : "Interactive"} onClick={() => setInteractive((v) => !v)}><Camera className="w-4 h-4" /></button>
+            <button type="button" className="p-1.5 rounded hover:bg-muted" title="Close browser session" onClick={closeBrowser}><Square className="w-4 h-4" /></button>
           </>
         )}
-        {!readOnly && (
-          <button
-            type="button"
-            className="p-1.5 rounded hover:bg-muted"
-            title={interactive ? "View-only (pointer off)" : "Interactive"}
-            onClick={() => setInteractive((v) => !v)}
-          >
-            <Camera className="w-4 h-4" />
-          </button>
-        )}
-        {!readOnly && (
-          <button type="button" className="p-1.5 rounded hover:bg-muted" title="Close browser session" onClick={closeBrowser}>
-            <Square className="w-4 h-4" />
-          </button>
-        )}
-        <button type="button" className="p-1.5 rounded hover:bg-muted" onClick={() => setFullscreen((f) => !f)}>
+        <button type="button" className="p-1.5 rounded hover:bg-muted" title={fullscreen ? "Exit full screen" : "Full screen"} onClick={() => setFullscreen((v) => !v)}>
           {fullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
-        <button type="button" className="p-1.5 rounded hover:bg-muted" onClick={onClose} aria-label="Hide panel">
-          <X className="w-4 h-4" />
-        </button>
+        <button type="button" className="p-1.5 rounded hover:bg-muted" onClick={onClose} aria-label="Hide panel"><X className="w-4 h-4" /></button>
       </div>
       <div className="flex-1 min-h-0 bg-black/5 relative">
-        {!liveViewUrl && (
-          <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground p-4 text-center">
-            {loading
-              ? "Connecting to Live View…"
-              : "No live preview yet. Ask LENORY to start a browser workflow or check the secure automation configuration."}
-          </div>
-        )}
-        {liveViewUrl && (
+        {liveViewUrl ? (
           <iframe
+            key={iframeVersion}
             title="LENORY Browser Live View"
             src={liveViewUrl}
             className="w-full h-full border-0"
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
+            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads"
             allow="clipboard-read; clipboard-write"
+            referrerPolicy="no-referrer"
+            onError={() => {
+              setStatus("unavailable");
+              setError("The browser preview could not be displayed. Reload to request a fresh preview URL.");
+            }}
             style={{ pointerEvents: interactive ? "auto" : "none" }}
           />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-muted-foreground p-5 text-center gap-3">
+            {loading ? (
+              <RefreshCw className="w-6 h-6 animate-spin" />
+            ) : (
+              <AlertCircle className="w-6 h-6 text-amber-500" />
+            )}
+            <p>{loading ? "Connecting to the secure browser preview…" : error || "No active browser preview is available."}</p>
+            {!loading && taskId && (
+              <button type="button" onClick={() => void refreshLiveView()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+                <RefreshCw className="w-4 h-4" /> Try again
+              </button>
+            )}
+          </div>
         )}
       </div>
       <p className="text-[11px] text-muted-foreground px-3 py-1.5 border-t">

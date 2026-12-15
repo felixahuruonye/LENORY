@@ -232,7 +232,7 @@ function CodeBlock({ children, className }: { children: string; className?: stri
 }
 
 // ─── Markdown renderer ────────────────────────────────────────────────────────
-function LenoryMarkdown({ content }: { content: string }) {
+function LenoryMarkdown({ content, onImageClick }: { content: string; onImageClick?: (url: string, title?: string) => void }) {
   if (!content) return null;
   return (
     <div className="prose prose-sm dark:prose-invert max-w-none overflow-x-hidden
@@ -271,6 +271,20 @@ function LenoryMarkdown({ content }: { content: string }) {
               <div className="overflow-x-auto my-3 -mx-1 px-1">
                 <table>{children}</table>
               </div>
+            );
+          },
+          img({ src, alt }) {
+            if (!src) return null;
+            return (
+              <button
+                type="button"
+                onClick={() => onImageClick?.(String(src), String(alt || "Image"))}
+                className="block max-w-full cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                aria-label={`View ${alt || "image"} full screen`}
+                data-testid="button-open-markdown-image"
+              >
+                <img src={src} alt={alt || "Image"} loading="lazy" className="max-w-full h-auto rounded-lg" />
+              </button>
             );
           },
           a({ href, children }) {
@@ -435,6 +449,7 @@ export default function Chat() {
   const [latestSources, setLatestSources] = useState<{ title: string; link: string; snippet: string; rawContent?: string }[] | null>(null);
   const [latestArtifacts, setLatestArtifacts] = useState<any[] | null>(null);
   const [openSource, setOpenSource] = useState<{ title: string; link: string; snippet: string; rawContent?: string } | null>(null);
+  const [selectedChatImage, setSelectedChatImage] = useState<{ url: string; title: string } | null>(null);
   const [chatAction, setChatAction] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const [streamImages, setStreamImages] = useState<{ url: string; title: string; id?: string }[]>([]);
@@ -1761,7 +1776,9 @@ export default function Chat() {
                           {(msg.attachments?.confirmations || []).map((c: any) => <DeleteConfirmCard key={c.token} c={c} />)}
                           {(msg.attachments?.images || msg.images || []).map((img: any, idx: number) => (
                             <div key={idx} className="mb-3 rounded-lg overflow-hidden">
-                              <img src={img.url} alt={img.title || "Image"} className="w-full h-auto max-h-48 object-cover rounded-lg" loading="lazy" />
+                              <button type="button" onClick={() => setSelectedChatImage({ url: img.url, title: img.title || "Image" })} className="block w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-lg" aria-label={`View ${img.title || "image"} full screen`} data-testid="button-open-chat-image">
+                                <img src={img.url} alt={img.title || "Image"} className="w-full h-auto max-h-64 object-contain rounded-lg" loading="lazy" />
+                              </button>
                             </div>
                           ))}
                           <div className="whitespace-pre-wrap break-words">{msg.content}</div>
@@ -1794,10 +1811,12 @@ export default function Chat() {
                           )}
                           {(msg.attachments?.images || msg.images || []).map((img: any, idx: number) => (
                             <div key={idx} className="mb-3 rounded-lg overflow-hidden">
-                              <img src={img.url} alt={img.title || "Image"} className="w-full h-auto max-h-64 object-cover rounded-lg" loading="lazy" />
+                              <button type="button" onClick={() => setSelectedChatImage({ url: img.url, title: img.title || "Image" })} className="block w-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-lg" aria-label={`View ${img.title || "image"} full screen`} data-testid="button-open-chat-image">
+                                <img src={img.url} alt={img.title || "Image"} className="w-full h-auto max-h-80 object-contain rounded-lg" loading="lazy" />
+                              </button>
                             </div>
                           ))}
-                          <LenoryMarkdown content={msg.content || ""} />
+                          <LenoryMarkdown content={msg.content || ""} onImageClick={(url, title) => setSelectedChatImage({ url, title: title || "Image" })} />
                           {/* Message actions */}
                           <div className="flex items-center gap-2 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
                             <button
@@ -2215,9 +2234,11 @@ export default function Chat() {
               <div className="mt-2 grid grid-cols-2 gap-1.5" data-testid="stream-images">
                 {streamImages.map((img, i) => (
                   <div key={img.id || i} className="relative group rounded-xl overflow-hidden border border-border/40">
-                    <img src={img.url} alt={img.title} className="w-full aspect-square object-cover" loading="lazy" />
-                    <a href={img.url} download={`lenory-${img.id || i}.png`} className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                      <Download className="w-6 h-6 text-white" />
+                    <button type="button" onClick={() => setSelectedChatImage({ url: img.url, title: img.title || "Generated image" })} className="block w-full cursor-zoom-in" aria-label="View generated image full screen" data-testid="button-open-stream-image">
+                      <img src={img.url} alt={img.title} className="w-full aspect-square object-contain bg-black/5" loading="lazy" />
+                    </button>
+                    <a href={img.url} download={`lenory-${img.id || i}.png`} className="absolute bottom-2 right-2 rounded-full bg-black/60 p-2 text-white hover:bg-black/80" aria-label="Download image">
+                      <Download className="w-4 h-4" />
                     </a>
                   </div>
                 ))}
@@ -2252,6 +2273,28 @@ export default function Chat() {
         readOnly={browserWorkspaceReadOnly}
         onClose={() => setBrowserWorkspaceOpen(false)}
       />
+
+      <Dialog open={!!selectedChatImage} onOpenChange={(open) => !open && setSelectedChatImage(null)}>
+        <DialogContent className="w-[96vw] max-w-[96vw] h-[92dvh] max-h-[92dvh] p-3 sm:p-5 flex flex-col gap-3">
+          <DialogHeader className="shrink-0">
+            <DialogTitle className="text-sm truncate">{selectedChatImage?.title || "Image preview"}</DialogTitle>
+            <DialogDescription>Tap outside or press Escape to close. Pinch to zoom using your device controls if supported.</DialogDescription>
+          </DialogHeader>
+          {selectedChatImage && (
+            <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto rounded-lg bg-black/5 dark:bg-black/30">
+              <img src={selectedChatImage.url} alt={selectedChatImage.title} className="max-w-full max-h-full w-auto h-auto object-contain" />
+            </div>
+          )}
+          {selectedChatImage && (
+            <div className="flex items-center justify-end gap-2 shrink-0">
+              <a href={selectedChatImage.url} target="_blank" rel="noopener noreferrer" className="text-xs text-primary underline">Open original</a>
+              <a href={selectedChatImage.url} download className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground">
+                <Download className="w-3.5 h-3.5" /> Download
+              </a>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Source mini-page */}
       <Dialog open={!!openSource} onOpenChange={(open) => !open && setOpenSource(null)}>
