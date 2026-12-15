@@ -43,11 +43,13 @@ export async function runIdleSessionCleanup(): Promise<{ closed: number; errors:
         const terminal = ["completed", "failed", "cancelled", "timed_out"].includes(row.status);
         const openedAt = Date.parse(ws.openedAt || row.created_at || now);
         const lastAct = Date.parse(ws.lastActivityAt || row.updated_at || ws.openedAt || row.created_at || now);
+        const closingAt = Date.parse(ws.closingAt || "");
         const ageSec = (now - openedAt) / 1000;
         const idleSec = (now - lastAct) / 1000;
-        const expired = terminal
-          ? ws.cleanupPending === true
-          : ageSec >= limits.maxSessionDurationSec || idleSec >= limits.idleTimeoutSec;
+        const closeAttemptFresh = Number.isFinite(closingAt) && now - closingAt < 15000;
+        const retryPending = ws.cleanupPending === true && !closeAttemptFresh;
+        const expired = retryPending || (!terminal &&
+          (ageSec >= limits.maxSessionDurationSec || idleSec >= limits.idleTimeoutSec));
         if (!expired) continue;
 
         await closeBrowserSessionForTask(row.id, row.user_id);
