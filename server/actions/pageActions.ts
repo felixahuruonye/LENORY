@@ -141,6 +141,8 @@ async function resolveSafeFillTarget(page: any, selector: string, timeoutMs: num
  * Read the currently visible page from the user's persistent remote session.
  * Passwords, OTPs, payment values and security answers are never returned.
  */
+const observationActivity = new Map<string, number>();
+
 export async function observeBrowserPage(taskId: string, userId: string) {
   const task = await getActionTask(taskId, userId);
   if (!task) throw new Error("Browser task not found.");
@@ -198,6 +200,12 @@ export async function observeBrowserPage(taskId: string, userId: string) {
       };
     });
     const safeUrl = safePageUrl(snapshot.url);
+    const activityKey = `${userId}:${taskId}`;
+    const now = Date.now();
+    if (now - (observationActivity.get(activityKey) || 0) >= 30_000) {
+      observationActivity.set(activityKey, now);
+      await touchActivity(taskId, userId);
+    }
     const signature = JSON.stringify({
       url: safeUrl,
       title: snapshot.title,
