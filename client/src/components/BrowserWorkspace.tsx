@@ -26,6 +26,7 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
   const [interactive, setInteractive] = useState(!readOnly);
   const [iframeVersion, setIframeVersion] = useState(0);
   const requestId = useRef(0);
+  const previewRetryCount = useRef(0);
   const onPageChangeRef = useRef(onPageChange);
   useEffect(() => { onPageChangeRef.current = onPageChange; }, [onPageChange]);
 
@@ -66,6 +67,19 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
       if (currentRequest === requestId.current) setLoading(false);
     }
   }, [taskId]);
+
+  useEffect(() => {
+    previewRetryCount.current = 0;
+  }, [open, taskId]);
+
+  useEffect(() => {
+    if (!open || !taskId || liveViewUrl || loading || status !== "unavailable" || previewRetryCount.current >= 6) return;
+    const timer = window.setTimeout(() => {
+      previewRetryCount.current += 1;
+      void refreshLiveView();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [open, taskId, liveViewUrl, loading, status, refreshLiveView]);
 
   useEffect(() => {
     if (!open) return;
