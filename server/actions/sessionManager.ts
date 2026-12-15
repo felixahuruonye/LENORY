@@ -31,6 +31,7 @@ export async function openBrowserSessionForTask(input: {
   userId: string;
   taskId: string;
   viewport?: { width: number; height: number };
+  keepAlive?: boolean;
 }): Promise<
   | { ok: true; sessionId: string; provider: string; reservationId: string }
   | { ok: false; reason: string }
@@ -46,7 +47,7 @@ export async function openBrowserSessionForTask(input: {
       userId: input.userId,
       taskId: input.taskId,
       viewport: input.viewport,
-      keepAlive: true,
+      keepAlive: input.keepAlive !== false,
     });
     await attachBrowserSession(input.taskId, input.userId, {
       provider: handle.provider,
