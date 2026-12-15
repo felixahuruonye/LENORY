@@ -54,6 +54,7 @@ export async function openBrowserSessionForTask(input: {
       browserSessionId: handle.sessionId,
       workflowState: {
         reservationId: reserved.reservation.reservationId,
+        reservedMinutes: reserved.reservation.reservedMinutes,
         openedAt: handle.createdAt,
         cleanupPending: false,
       },
@@ -111,7 +112,11 @@ export async function closeBrowserSessionForTask(taskId: string, userId: string)
   const elapsed = Date.now() - openedAt;
   const durationSec = Math.max(1, Math.round((Number.isFinite(elapsed) ? elapsed : 0) / 1000));
   const limits = loadCostLimits();
-  const capped = Math.min(durationSec, limits.maxSessionDurationSec);
+  const reservedSeconds = Number(task.workflowState?.reservedMinutes || 0) * 60;
+  const sessionCap = reservedSeconds > 0
+    ? Math.min(limits.maxSessionDurationSec, reservedSeconds)
+    : limits.maxSessionDurationSec;
+  const capped = Math.min(durationSec, sessionCap);
   const closingState = {
     ...(task.workflowState || {}),
     cleanupPending: true,
