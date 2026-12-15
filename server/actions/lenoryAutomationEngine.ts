@@ -173,7 +173,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
         taskId: task.id,
         buffer: Buffer.from(shot.base64, "base64"),
         mimeType: shot.mimeType,
-        fileName: `step-${shot.step}-${Date.now()}.png`,
+        fileName: `step-${shot.step}-${Date.now()}.${shot.mimeType === "image/jpeg" ? "jpg" : "png"}`,
       });
       if (uploaded?.url) {
         screenshotUrls.push(uploaded.url);
@@ -187,7 +187,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
         });
       }
       screenshots.push({
-        url: uploaded?.url || `data:image/png;base64,${shot.base64}`,
+        url: uploaded?.url || `data:${shot.mimeType};base64,${shot.base64}`,
         title: `LENORY step ${shot.step}: ${shot.action}`,
         id: `lenory_${task.id}_${shot.step}`,
         taskId: task.id,
