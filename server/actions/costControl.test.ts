@@ -20,7 +20,7 @@ function assert(cond: any, msg: string) {
 
 async function run() {
   const limits = loadCostLimits();
-  assert(limits.maxConcurrentPerUser >= 1, "maxConcurrentPerUser configured");
+  assert(!("maxConcurrentPerUser" in limits), "per-user concurrent browser cap removed");
   assert(limits.estimatedUsdPerHour > 0, "estimate rate is positive accounting value only");
   assert(limits.globalMonthlySpendCeilingUsd > 0, "global ceiling configured");
 
@@ -39,9 +39,13 @@ async function run() {
     const counts = getActiveSessionCounts();
     assert(counts.global >= 1, "global concurrent tracked");
 
-    if (limits.maxConcurrentPerUser <= 1) {
-      const r2 = await reserveBrowserUsage({ userId: user, taskId: "t2" });
-      assert(!r2.ok, "second concurrent session blocked when max=1");
+    const r2 = await reserveBrowserUsage({ userId: user, taskId: "t2" });
+    if (r2.ok) {
+      assert(true, "second reservation is not rejected by a per-user concurrency cap");
+      releaseReservation(r2.reservation.reservationId);
+      abandonSessionSlot(user, "sess-2", r2.reservation.reservationId);
+    } else {
+      assert(!r2.reason.includes("Concurrent browser limit reached"), "per-user concurrency cap is not the reason for any rejection");
     }
 
     abandonSessionSlot(user, "sess-1", r1.reservation.reservationId);
