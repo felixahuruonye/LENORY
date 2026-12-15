@@ -436,6 +436,13 @@ export async function toolBrowserRunSteps(
   let result: Awaited<ReturnType<typeof runPageActions>> | undefined;
   let finalStatus: "completed" | "failed" | "cancelled" = "failed";
   let cleanupFailed = false;
+  let cancellationMonitor: ReturnType<typeof setInterval> | undefined;
+  cancellationMonitor = setInterval(() => {
+    if (ctx.isCancelled?.()) {
+      if (cancellationMonitor) clearInterval(cancellationMonitor);
+      void closeBrowserSessionForTask(taskId, ctx.userId).catch(() => {});
+    }
+  }, 500);
   try {
     result = await runPageActions({
       userId: ctx.userId,
@@ -451,6 +458,7 @@ export async function toolBrowserRunSteps(
     });
     await appendEvent(taskId, ctx.userId, finalStatus, finalStatus === "completed" ? "Browser workflow completed." : "Browser workflow ended.");
   } finally {
+    if (cancellationMonitor) clearInterval(cancellationMonitor);
     // The interactive handoff ends here; the remote session is always released.
     try {
       await closeBrowserSessionForTask(taskId, ctx.userId);
