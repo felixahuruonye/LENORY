@@ -21,7 +21,7 @@ import { toolRequestDelete } from "./tools/deleteFlow";
 import { toolGenerateDiagram } from "./tools/svgDiagram";
 import { toolGenerateImage, toolEditImage, toolUpscaleImage, toolControlImage, toolImageTo3D } from "./tools/images";
 import { sandboxConfigured, toolRunCode, toolListProjects, toolCreateProject, toolAddProjectFile, toolAddProjectTask } from "./tools/extra";
-import { toolBrowserOpenAndRead, toolBrowserScreenshot as toolBrowserScreenshotLegacy, toolBrowserGetTaskStatus } from "./tools/browser";
+import { toolBrowserGetTaskStatus } from "./tools/browser";
 import { toolBrowserOpenSession, toolBrowserHandoffHuman, toolBrowserResume, toolBrowserCloseSession, toolBrowserNavigate, toolBrowserClick, toolBrowserFill, toolBrowserSelect, toolBrowserExtract, toolBrowserScreenshot, toolBrowserScroll, toolBrowserWait, toolBrowserRunSteps, toolBrowserExecuteWorkflow } from "./tools/browserWorkspace";
 
 export interface AgentInput {
@@ -141,10 +141,10 @@ Content rules by format: pdf/docx/rtf/txt/md/html -> clean Markdown (# headings,
     run: (c, a) => toolBrowserExecuteWorkflow(c, a) },
     { cap: "browserAutomation", intent: /\b(open|visit|browse|browser|website|web page|screenshot|navigate|go to)\b/i,
     schema: fn("browser_open_and_read", "Open a public http(s) website with the remote LENORY browser, read the page text, and optionally capture a screenshot. Use when the student asks to open a site, read a page, or take a screenshot. Only public websites — never localhost or private IPs. Returns title, text, task id, screenshots.", { url: { type: "string", description: "Full public URL including https://" }, screenshot: { type: "boolean", description: "Capture screenshot (default true)" }, description: { type: "string", description: "Short task label" } }, ["url"]),
-    run: (c, a) => toolBrowserOpenAndRead(c, a) },
+    run: (c, a) => toolBrowserExecuteWorkflow(c, { description: a.description || "Open and read a public webpage", actions: [{ op: "navigate", url: a.url }, ...(a.screenshot === false ? [] : [{ op: "screenshot" } as const]), { op: "extract" }] }) },
   { cap: "browserAutomation", intent: /\b(screenshot|capture|snap)\b/i,
     schema: fn("browser_screenshot", "Open a public URL in the remote browser and capture a screenshot.", { url: { type: "string" } }, ["url"]),
-    run: (c, a) => toolBrowserScreenshotLegacy(c, a) },
+    run: (c, a) => toolBrowserExecuteWorkflow(c, { description: "Capture a webpage screenshot", actions: [{ op: "navigate", url: a.url }, { op: "screenshot" }] }) },
   { cap: "browserAutomation", intent: /\b(task status|browser task|action task)\b/i,
     schema: fn("browser_get_task_status", "Get status, events, and screenshots for a LENORY ACTIONS browser task by id.", { taskId: { type: "string" } }, ["taskId"]),
     run: (c, a) => toolBrowserGetTaskStatus(c, a) },
