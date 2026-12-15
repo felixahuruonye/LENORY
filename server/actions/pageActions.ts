@@ -91,14 +91,16 @@ export async function runPageActions(input: {
 
     let lastText = "";
     let screenshotBase64: string | undefined;
+    let screenshotMimeType: string | undefined;
     const notes: string[] = [];
     const capture = async (step: number, actionName: string) => {
       if (screenshots.length >= 12) return;
-      const buf = await page.screenshot({ type: "png", fullPage: false, timeout: 15000 }).catch(() => null);
-      if (!buf || buf.length > 2_500_000) return;
+      const buf = await page.screenshot({ type: "jpeg", quality: 68, fullPage: false, timeout: 15000 }).catch(() => null);
+      if (!buf || buf.length > 750_000) return;
       const base64 = Buffer.from(buf).toString("base64");
       screenshotBase64 = base64;
-      screenshots.push({ base64, mimeType: "image/png", step, action: actionName });
+      screenshotMimeType = "image/jpeg";
+      screenshots.push({ base64, mimeType: "image/jpeg", step, action: actionName });
       await appendEvent(input.taskId, input.userId, "screenshot", `Step ${step} evidence captured`);
     };
 
@@ -162,15 +164,18 @@ export async function runPageActions(input: {
         await appendEvent(input.taskId, input.userId, "extract", `${lastText.length} chars`);
       } else if (op === "screenshot") {
         const buf = await page.screenshot({
-          type: "png",
+          type: "jpeg",
+          quality: 75,
           fullPage: !!action.fullPage,
           timeout: 30000,
         });
         if (buf.length <= 2_500_000 && screenshots.length < 12) {
           screenshotBase64 = Buffer.from(buf).toString("base64");
-          screenshots.push({ base64: screenshotBase64, mimeType: "image/png", step: actionIndex + 1, action: "screenshot" });
+          screenshotMimeType = "image/jpeg";
+          screenshots.push({ base64: screenshotBase64, mimeType: "image/jpeg", step: actionIndex + 1, action: "screenshot" });
         } else {
           screenshotBase64 = undefined;
+          screenshotMimeType = undefined;
         }
         notes.push("screenshot");
         await appendEvent(input.taskId, input.userId, "screenshot", "Screenshot captured");
@@ -196,7 +201,7 @@ export async function runPageActions(input: {
       text: lastText || undefined,
       screenshotBase64,
       screenshots,
-      mimeType: screenshotBase64 ? "image/png" : undefined,
+      mimeType: screenshotMimeType,
     };
   } catch (e: any) {
     try {
