@@ -30,23 +30,30 @@
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ('serviceWorker' in navigator) {
-        // Remember whether this page was already controlled. The first-ever
-        // controller should not cause a reload, but an updated worker must.
+        // User-controlled updates: install the new worker in the background,
+        // show the in-app banner, and only activate + reload when the user
+        // taps Refresh (or after a long idle if they dismissed the banner).
         const hadControllerAtLoad = Boolean(navigator.serviceWorker.controller);
+
+        const notifyUpdateReady = (worker) => {
+          if (!worker) return;
+          window.__lenoryWaitingWorker = worker;
+          window.dispatchEvent(new CustomEvent('lenory:sw-update-available'));
+        };
+
+        const checkForUpdates = (registration) => {
+          if (!registration || !navigator.onLine) return Promise.resolve();
+          return registration.update().catch((error) => console.warn('SW update check failed:', error));
+        };
+
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(async (registration) => {
             console.log('SW registered:', registration.scope);
+            window.__lenorySwRegistration = registration;
 
-            const activateWaitingWorker = (worker) => {
-              if (!worker) return;
-              window.__lenoryWaitingWorker = worker;
-              // The worker's cache is installed before it reaches "installed".
-              // Activate it now rather than leaving this app on an old shell.
-              worker.postMessage({ type: 'SKIP_WAITING' });
-            };
-
+            // A worker already waiting from a previous visit — offer update, do NOT auto-activate.
             if (registration.waiting && navigator.serviceWorker.controller) {
-              activateWaitingWorker(registration.waiting);
+              notifyUpdateReady(registration.waiting);
             }
 
             registration.addEventListener('updatefound', () => {
@@ -54,20 +61,29 @@
               if (!newWorker) return;
               newWorker.addEventListener('statechange', () => {
                 if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                  activateWaitingWorker(newWorker);
-                  window.dispatchEvent(new CustomEvent('lenory:sw-update-available'));
+                  // New version cached. Wait for the user to confirm via the banner.
+                  notifyUpdateReady(newWorker);
                 }
               });
             });
 
-            // Force a fresh check on every app launch; do not reuse a cached
-            // service-worker script response.
-            await registration.update().catch((error) => console.warn('SW update check failed:', error));
+            await checkForUpdates(registration);
+
+            // Recheck when the app comes back to the foreground (PWA resume).
+            document.addEventListener('visibilitychange', () => {
+              if (document.visibilityState === 'visible') void checkForUpdates(registration);
+            });
+            window.addEventListener('focus', () => { void checkForUpdates(registration); });
+            window.addEventListener('online', () => { void checkForUpdates(registration); });
+            // Periodic check while the tab/PWA stays open (every 5 minutes).
+            setInterval(() => { void checkForUpdates(registration); }, 5 * 60 * 1000);
           }).catch((error) => console.log('SW registration failed:', error));
         });
 
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (hadControllerAtLoad && !window.__lenorySwReloadingForUpdate) {
+          // Only auto-reload when the user explicitly confirmed the update banner,
+          // or when there was already a controller and we forced skipWaiting.
+          if (hadControllerAtLoad && window.__lenoryUpdateConfirmed && !window.__lenorySwReloadingForUpdate) {
             window.__lenorySwReloadingForUpdate = true;
             window.location.reload();
           }

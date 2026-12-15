@@ -54,7 +54,7 @@ async function fileToDataUrl(file: File): Promise<string> {
 }
 
 /** Shrink large photos so uploads + OCR stay reliable on mobile. */
-async function compressImageFile(file: File, maxEdge = 1600, quality = 0.72): Promise<File> {
+async function compressImageFile(file: File, maxEdge = 2048, quality = 0.85): Promise<File> {
   if (!file.type.startsWith("image/") || file.type.includes("heic")) return file;
   try {
     const bitmap = await createImageBitmap(file);

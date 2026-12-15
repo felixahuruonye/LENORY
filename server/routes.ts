@@ -2481,15 +2481,17 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   app.post('/api/advanced/ocr', supabaseAuth, uploadMulter.single('image'), async (req: any, res: Response) => {
     if (!req.file) return res.status(400).json({ message: "No image provided" });
+    if (!req.file.buffer?.length) return res.status(400).json({ message: "Empty image file" });
     try {
       const { extractTextFromImage } = await import('./gemini');
       const base64 = req.file.buffer.toString('base64');
-      const text = await extractTextFromImage(base64, req.file.mimetype);
+      const text = await extractTextFromImage(base64, req.file.mimetype || "image/jpeg");
       if (!text) return res.json({ text: "", message: "No readable text was found in this image." });
       res.json({ text });
-    } catch (error) {
+    } catch (error: any) {
       console.error("OCR route error:", error);
-      res.status(500).json({ message: "OCR processing failed. Please try again." });
+      const msg = String(error?.message || "OCR processing failed. Please try again.").slice(0, 300);
+      res.status(500).json({ message: msg });
     }
   });
 
