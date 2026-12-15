@@ -152,6 +152,22 @@ async function resolveSafeFillTarget(page: any, selector: string, timeoutMs: num
  * Read the currently visible page from the user's persistent remote session.
  * Passwords, OTPs, payment values and security answers are never returned.
  */
+/** Serialize CDP clients per remote session — concurrent connectOverCDP
+ * calls steal Browserbase's live debugger WebSocket and white-out the preview. */
+const cdpTails = new Map<string, Promise<unknown>>();
+async function withCdpLock<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+  const prev = cdpTails.get(sessionId) || Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  cdpTails.set(sessionId, prev.then(() => gate, () => gate));
+  await prev.catch(() => {});
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
 const observationActivity = new Map<string, number>();
 
 export async function observeBrowserPage(taskId: string, userId: string) {
@@ -162,6 +178,7 @@ export async function observeBrowserPage(taskId: string, userId: string) {
     throw new Error("This browser session is no longer active.");
   }
 
+  return withCdpLock(task.browserSessionId, async () => {
   let browser: any = null;
   try {
     const runtime = await getActiveRuntime();
@@ -236,6 +253,7 @@ export async function observeBrowserPage(taskId: string, userId: string) {
     // Disconnect this CDP client only. Do not close the user's Browserbase session.
     try { await browser?.close(); } catch {}
   }
+  });
 }
 
 export async function runPageActions(input: {
@@ -258,6 +276,7 @@ export async function runPageActions(input: {
     return { success: false, summary: `Task status is ${task.status}`, error: "bad_status" };
   }
 
+  return withCdpLock(task.browserSessionId, async () => {
   let browser: any = null;
   const screenshots: Array<{ base64: string; mimeType: string; step: number; action: string }> = [];
   try {
@@ -420,4 +439,5 @@ export async function runPageActions(input: {
     await appendEvent(input.taskId, input.userId, "action_error", msg);
     return { success: false, summary: msg, error: msg, screenshots };
   }
+  });
 }

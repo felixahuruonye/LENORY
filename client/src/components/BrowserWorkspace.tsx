@@ -154,23 +154,37 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
     };
   }, [open, taskId, initialLiveViewUrl, refreshLiveView]);
 
+  // Browserbase live-view posts this when its debugger WebSocket drops.
+  // Do not leave the user on a white "WebSocket disconnected" card — fetch a
+  // fresh live-view URL and remount the iframe.
+  const reconnectAttempts = useRef(0);
   useEffect(() => {
     const onMsg = (event: MessageEvent) => {
-      if (event.data === "browserbase-disconnected") {
-        setStatus("disconnected");
-        setError("The remote browser disconnected. Refresh to request a new preview, or start a new browser task if the session has ended.");
-        toast({ title: "Browser session disconnected" });
+      if (event.data !== "browserbase-disconnected") return;
+      setStatus("disconnected");
+      if (reconnectAttempts.current >= 4) {
+        setError("The browser preview disconnected. Use Reload to reconnect without starting a new task.");
+        toast({ title: "Browser preview disconnected", description: "Tap Reload to reconnect to the same session." });
+        return;
       }
+      reconnectAttempts.current += 1;
+      setError("Preview disconnected — reconnecting to the same browser session…");
+      window.setTimeout(() => { void refreshLiveView(); }, 600);
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [toast]);
+  }, [toast, refreshLiveView]);
 
-  // Observe the same remote tab that is rendered in the preview. A changed
-  // page is debounced before notifying Chat so typing does not trigger a
-  // model turn for every keystroke.
   useEffect(() => {
-    if (!open || !taskId || !liveViewUrl) return;
+    if (status === "live") reconnectAttempts.current = 0;
+  }, [status]);
+
+  // CDP observation competes with the Browserbase live debugger WebSocket.
+  // While the user is interacting (interactive=true), never attach Playwright —
+  // that is what was closing the preview during login/form use.
+  // When AI is driving (read-only), poll slowly only to detect navigation.
+  useEffect(() => {
+    if (!open || !taskId || !liveViewUrl || interactive) return;
     let active = true;
     let inFlight = false;
     let baseline: string | null = null;
@@ -216,18 +230,18 @@ export default function BrowserWorkspace({ taskId, open, onClose, initialLiveVie
           });
         }
       } catch {
-        // A short-lived observation failure must not interrupt the live preview.
+        // Observation must never interrupt the live preview.
       } finally {
         inFlight = false;
       }
     };
-    void poll();
-    const timer = window.setInterval(() => { void poll(); }, 2200);
+    // Slow on purpose: each observe opens a CDP client on the same session.
+    const timer = window.setInterval(() => { void poll(); }, 12000);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [open, taskId, liveViewUrl]);
+  }, [open, taskId, liveViewUrl, interactive]);
 
   if (!open) return null;
 
