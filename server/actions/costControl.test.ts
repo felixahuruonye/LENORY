@@ -42,7 +42,6 @@ async function run() {
     const r2 = await reserveBrowserUsage({ userId: user, taskId: "t2" });
     if (r2.ok) {
       assert(true, "second reservation is not rejected by a per-user concurrency cap");
-      releaseReservation(r2.reservation.reservationId);
       abandonSessionSlot(user, "sess-2", r2.reservation.reservationId);
     } else {
       assert(!r2.reason.includes("Concurrent browser limit reached"), "per-user concurrency cap is not the reason for any rejection");
