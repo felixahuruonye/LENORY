@@ -31,6 +31,19 @@ export interface PageActionResult {
   mimeType?: string;
 }
 
+function safePageUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
 async function touchActivity(taskId: string, userId: string) {
   const task = await getActionTask(taskId, userId);
   const ws = { ...(task?.workflowState || {}), lastActivityAt: new Date().toISOString() };
@@ -67,6 +80,14 @@ export async function runPageActions(input: {
     const context = browser.contexts()[0] || (await browser.newContext());
     const page = context.pages()[0] || (await context.newPage());
     page.setDefaultTimeout(25000);
+    await page.route("**/*", async (route: any) => {
+      const blocked = assertPublicHttpUrl(route.request().url());
+      if (blocked) {
+        await route.abort("blockedbyclient").catch(() => {});
+        return;
+      }
+      await route.continue().catch(() => {});
+    });
 
     let lastText = "";
     let screenshotBase64: string | undefined;
@@ -157,7 +178,7 @@ export async function runPageActions(input: {
     }
 
     const title = await page.title().catch(() => "");
-    const url = page.url();
+    const url = safePageUrl(page.url());
     await touchActivity(input.taskId, input.userId);
 
     // Disconnect CDP client only — remote Browserbase session stays alive when keepAlive
