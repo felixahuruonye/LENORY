@@ -173,29 +173,26 @@ async function claimDbConcurrentSlot(input: {
   }
 }
 
-async function releaseDbConcurrentSlot(userId: string, sessionId?: string, taskId?: string) {
+async function releaseDbConcurrentSlot(userId: string, sessionId?: string, taskId?: string): Promise<void> {
   if (!supabaseDb) return;
-  try {
-    const { data } = await supabaseDb
-      .from("action_browser_slots")
-      .select("id,session_hint,session_id")
-      .eq("user_id", userId)
-      .eq("open", true)
-      .order("created_at", { ascending: true })
-      .limit(100);
-    const row = (data || []).find((item: any) =>
-      taskId
-        ? item.session_hint === taskId || String(item.session_hint || "").startsWith(`${taskId}::`)
-        : sessionId && item.session_id === sessionId
-    );
-    if (row?.id) {
-      await supabaseDb.from("action_browser_slots")
-        .update({ open: false, closed_at: new Date().toISOString(), session_id: sessionId || null })
-        .eq("id", row.id);
-    }
-  } catch {
-    console.warn("[costControl] browser capacity release will be retried.");
-  }
+  const { data, error } = await supabaseDb
+    .from("action_browser_slots")
+    .select("id,session_hint,session_id")
+    .eq("user_id", userId)
+    .eq("open", true)
+    .order("created_at", { ascending: true })
+    .limit(100);
+  if (error) throw new Error("Capacity reservation lookup failed.");
+  const row = (data || []).find((item: any) =>
+    taskId
+      ? item.session_hint === taskId || String(item.session_hint || "").startsWith(`${taskId}::`)
+      : sessionId && item.session_id === sessionId
+  );
+  if (!row?.id) return;
+  const { error: updateError } = await supabaseDb.from("action_browser_slots")
+    .update({ open: false, closed_at: new Date().toISOString(), session_id: sessionId || null })
+    .eq("id", row.id);
+  if (updateError) throw new Error("Capacity reservation release failed.");
 }
 
 export async function reserveBrowserUsage(input: {
@@ -311,7 +308,9 @@ export function trackSessionOpen(userId: string, sessionId: string) {
 export function trackSessionClose(userId: string, sessionId: string, taskId?: string) {
   activeByUser.get(userId)?.delete(sessionId);
   activeGlobal.delete(sessionId);
-  void releaseDbConcurrentSlot(userId, sessionId, taskId);
+  void releaseDbConcurrentSlot(userId, sessionId, taskId).catch(() => {
+    console.warn("[costControl] browser capacity release will be retried.");
+  });
 }
 
 export async function settleBrowserUsage(input: {
