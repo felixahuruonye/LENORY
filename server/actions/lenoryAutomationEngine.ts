@@ -71,13 +71,23 @@ function normalizeActions(input: AutomationAction[]): PageAction[] {
         return { op: "navigate", url };
       }
       case "click":
-      case "logout":
-        if (!String(action.selector || "").trim()) throw new Error("A selector is required for this action.");
-        return { op: "click", selector: String(action.selector).slice(0, 500) };
+      case "logout": {
+        const selector = String(action.selector || "").trim();
+        if (!selector) throw new Error("A selector is required for this action.");
+        if (action.op === "click" && /submit|purchase|checkout|delete|remove|pay|send|publish|confirm|transfer|place-order/i.test(selector)) {
+          throw new Error("This action needs your confirmation. Complete it yourself in the LENORY browser preview.");
+        }
+        return { op: "click", selector: selector.slice(0, 500) };
+      }
       case "type":
-      case "fill":
-        if (!String(action.selector || "").trim()) throw new Error("A selector is required for this action.");
-        return { op: "fill", selector: String(action.selector).slice(0, 500), value: String(action.value ?? "").slice(0, 4000) };
+      case "fill": {
+        const selector = String(action.selector || "").trim();
+        if (!selector) throw new Error("A selector is required for this action.");
+        if (/password|passcode|otp|one.?time|verification|2fa|security.?code|secret|cvv|card.?number|pin/i.test(selector)) {
+          throw new Error("For your security, enter passwords, verification codes and payment details yourself in the LENORY browser preview.");
+        }
+        return { op: "fill", selector: selector.slice(0, 500), value: String(action.value ?? "").slice(0, 4000) };
+      }
       case "select":
         return { op: "select", selector: String(action.selector || "").slice(0, 500), value: String(action.value ?? "").slice(0, 1000) };
       case "wait":
@@ -147,6 +157,38 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
       captureEveryStep: true,
       isCancelled: input.isCancelled,
     });
+    title = result.title;
+    url = result.url;
+    extractedText = result.text;
+    for (const shot of result.screenshots || []) {
+      const uploaded = await uploadEvidence({
+        userId: input.userId,
+        taskId: task.id,
+        buffer: Buffer.from(shot.base64, "base64"),
+        mimeType: shot.mimeType,
+        fileName: `step-${shot.step}-${Date.now()}.png`,
+      });
+      if (uploaded?.url) {
+        screenshotUrls.push(uploaded.url);
+        await addArtifact({
+          taskId: task.id,
+          userId: input.userId,
+          kind: "screenshot",
+          path: uploaded.path,
+          publicUrl: uploaded.url,
+          mimeType: shot.mimeType,
+        });
+      }
+      screenshots.push({
+        url: uploaded?.url || `data:image/png;base64,${shot.base64}`,
+        title: `LENORY step ${shot.step}: ${shot.action}`,
+        id: `lenory_${task.id}_${shot.step}`,
+        taskId: task.id,
+        base64: shot.base64,
+        mimeType: shot.mimeType,
+        storeLocally: true,
+      });
+    }
     if (!result.success) {
       if (input.isCancelled?.()) {
         finalStatus = "cancelled";
@@ -156,38 +198,6 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
       }
     } else {
       finalStatus = "completed";
-      title = result.title;
-      url = result.url;
-      extractedText = result.text;
-      for (const shot of result.screenshots || []) {
-        const uploaded = await uploadEvidence({
-          userId: input.userId,
-          taskId: task.id,
-          buffer: Buffer.from(shot.base64, "base64"),
-          mimeType: shot.mimeType,
-          fileName: `step-${shot.step}-${Date.now()}.png`,
-        });
-        if (uploaded?.url) {
-          screenshotUrls.push(uploaded.url);
-          await addArtifact({
-            taskId: task.id,
-            userId: input.userId,
-            kind: "screenshot",
-            path: uploaded.path,
-            publicUrl: uploaded.url,
-            mimeType: shot.mimeType,
-          });
-        }
-        screenshots.push({
-          url: uploaded?.url || `data:image/png;base64,${shot.base64}`,
-          title: `LENORY step ${shot.step}: ${shot.action}`,
-          id: `lenory_${task.id}_${shot.step}`,
-          taskId: task.id,
-          base64: shot.base64,
-          mimeType: shot.mimeType,
-          storeLocally: true,
-        });
-      }
       await updateTaskStatus(task.id, input.userId, "completed", {
         result: { title, url, screenshotCount: screenshots.length },
       });
