@@ -51,6 +51,13 @@ export interface AutomationEngineResult {
   error?: string;
 }
 
+function cleanDescription(value: string): string {
+  return String(value || "LENORY browser workflow")
+    .replace(/(password|passcode|token|secret|api[_ -]?key|otp|verification code)\\s*[:=]\\s*[^\\s,;]+/gi, "$1=[redacted]")
+    .replace(/\\b(?:Bearer|Basic)\\s+[A-Za-z0-9._~+\\/-]+=*/gi, "[redacted authorization]")
+    .slice(0, 500);
+}
+
 function cleanError(error: unknown): string {
   return String((error as any)?.message || "The automation could not be completed.")
     .replace(/browserbase|playwright|chromium|cdp/gi, "LENORY browser service")
@@ -114,7 +121,7 @@ export async function executeLenoryAutomation(input: AutomationEngineInput): Pro
   const task = await createActionTask({
     userId: input.userId,
     sessionId: input.sessionId,
-    description: String(input.description || "LENORY browser workflow").slice(0, 1000),
+    description: cleanDescription(input.description),
     tool: "browser_execute_workflow",
     payload: { actionCount: actions.length },
   });
