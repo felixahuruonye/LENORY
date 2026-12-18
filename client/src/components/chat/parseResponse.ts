@@ -134,6 +134,82 @@ function normalizeBlock(raw: unknown): ResponseBlock | null {
         max: Number.isFinite(Number(raw.max)) ? Number(raw.max) : 100,
       };
     }
+    case "form": {
+      const fieldsRaw = Array.isArray(raw.fields) ? raw.fields.filter(isObject) : [];
+      const allowed = new Set(["text","email","number","textarea","select","radio","checkbox","date","slider","segmented"]);
+      const fields = fieldsRaw.map((f, i) => {
+        const type = allowed.has(String(f.type)) ? String(f.type) : "text";
+        const id = String(f.id || `field_${i}`);
+        const label = String(f.label || id);
+        const options = Array.isArray(f.options)
+          ? f.options.filter(isObject).map((o) => ({ value: String(o.value ?? o.label ?? ""), label: String(o.label ?? o.value ?? "") })).filter((o) => o.value)
+          : undefined;
+        return {
+          id,
+          type: type as any,
+          label,
+          placeholder: typeof f.placeholder === "string" ? f.placeholder : undefined,
+          required: Boolean(f.required),
+          options,
+          min: Number.isFinite(Number(f.min)) ? Number(f.min) : undefined,
+          max: Number.isFinite(Number(f.max)) ? Number(f.max) : undefined,
+          step: Number.isFinite(Number(f.step)) ? Number(f.step) : undefined,
+          defaultValue: f.defaultValue as any,
+        };
+      }).filter((f) => f.label);
+      if (!fields.length) return null;
+      return {
+        type: "form",
+        title: typeof raw.title === "string" ? raw.title : undefined,
+        description: typeof raw.description === "string" ? raw.description : undefined,
+        submitLabel: typeof raw.submitLabel === "string" ? raw.submitLabel : undefined,
+        fields,
+      };
+    }
+    case "mermaid": {
+      const diagram = typeof raw.diagram === "string" ? raw.diagram : typeof raw.code === "string" ? raw.code : "";
+      if (!diagram.trim()) return null;
+      // Strip script-like content — mermaid is declarative only
+      if (/<script|javascript:/i.test(diagram)) return null;
+      return {
+        type: "mermaid",
+        title: typeof raw.title === "string" ? raw.title : undefined,
+        diagram: diagram.slice(0, 20_000),
+      };
+    }
+    case "timeline": {
+      const items = Array.isArray(raw.items) ? raw.items.filter(isObject) : [];
+      const normalized = items.map((it) => ({
+        time: typeof it.time === "string" ? it.time : typeof it.date === "string" ? it.date : undefined,
+        title: String(it.title || ""),
+        body: typeof it.body === "string" ? it.body : typeof it.description === "string" ? it.description : undefined,
+      })).filter((it) => it.title);
+      if (!normalized.length) return null;
+      return {
+        type: "timeline",
+        title: typeof raw.title === "string" ? raw.title : undefined,
+        items: normalized,
+      };
+    }
+    case "calculator": {
+      const fields = Array.isArray(raw.fields) ? raw.fields.filter(isObject).map((f, i) => ({
+        id: String(f.id || `n${i}`).replace(/[^a-zA-Z0-9_]/g, ""),
+        label: String(f.label || f.id || `Value ${i + 1}`),
+        defaultValue: Number.isFinite(Number(f.defaultValue)) ? Number(f.defaultValue) : 0,
+      })).filter((f) => f.id) : [];
+      const formula = typeof raw.formula === "string" ? raw.formula.trim() : "";
+      if (!fields.length || !formula) return null;
+      // Only allow safe math tokens
+      if (!/^[0-9a-zA-Z_\s+\-*/().]+$/.test(formula)) return null;
+      return {
+        type: "calculator",
+        title: typeof raw.title === "string" ? raw.title : undefined,
+        expressionHint: typeof raw.expressionHint === "string" ? raw.expressionHint : undefined,
+        fields,
+        formula,
+        resultLabel: typeof raw.resultLabel === "string" ? raw.resultLabel : undefined,
+      };
+    }
     default:
       return null;
   }
@@ -169,8 +245,18 @@ export type ParsedChatResponse = {
  * Split assistant text into markdown + optional structured LENORY blocks.
  * Incomplete fences during streaming are held back (not shown as raw JSON).
  */
+function promoteMermaidFences(text: string): string {
+  return text.replace(/```mermaid\s*\n([\s\S]*?)```/gi, (_m, diagram: string) => {
+    const payload = JSON.stringify({
+      version: 1,
+      blocks: [{ type: "mermaid", diagram: String(diagram).trim() }],
+    });
+    return "\n```lenory\n" + payload + "\n```\n";
+  });
+}
+
 export function parseChatResponse(content: string, opts?: { streaming?: boolean }): ParsedChatResponse {
-  const text = String(content || "");
+  const text = promoteMermaidFences(String(content || ""));
   if (!text.trim()) return { segments: [], streamingStructured: false };
 
   const segments: ParsedChatResponse["segments"] = [];

@@ -4,7 +4,11 @@ import { LenoryMarkdown, CodeBlock } from "./LenoryMarkdown";
 import { parseChatResponse } from "./parseResponse";
 import type { ResponseBlock } from "./types";
 import { ChartBlock } from "./blocks/ChartBlock";
+import { FormBlock } from "./blocks/FormBlock";
+import { MermaidBlock } from "./blocks/MermaidBlock";
+import { CalculatorBlock } from "./blocks/CalculatorBlock";
 import { Progress } from "@/components/ui/progress";
+import type { ResponseAction } from "./types";
 
 function CalloutBlock({ block }: { block: Extract<ResponseBlock, { type: "callout" }> }) {
   const styles: Record<string, string> = {
@@ -100,12 +104,32 @@ function TableBlock({ block }: { block: Extract<ResponseBlock, { type: "table" }
   );
 }
 
+function TimelineBlock({ block }: { block: Extract<ResponseBlock, { type: "timeline" }> }) {
+  return (
+    <div className="my-3 rounded-xl border border-border bg-card/40 p-3">
+      {block.title && <p className="text-sm font-semibold mb-3">{block.title}</p>}
+      <ol className="relative border-l border-border ml-2 space-y-4">
+        {block.items.map((it, i) => (
+          <li key={i} className="ml-4">
+            <span className="absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full bg-primary" />
+            {it.time && <p className="text-[11px] text-muted-foreground font-mono">{it.time}</p>}
+            <p className="text-sm font-medium">{it.title}</p>
+            {it.body && <p className="text-xs text-muted-foreground mt-0.5 whitespace-pre-wrap">{it.body}</p>}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 function BlockView({
   block,
   onImageClick,
+  onAction,
 }: {
   block: ResponseBlock;
   onImageClick?: (url: string, title?: string) => void;
+  onAction?: (action: ResponseAction) => void;
 }) {
   switch (block.type) {
     case "markdown":
@@ -166,6 +190,14 @@ function BlockView({
           ))}
         </div>
       );
+    case "form":
+      return <FormBlock block={block} onAction={onAction} />;
+    case "mermaid":
+      return <MermaidBlock title={block.title} diagram={block.diagram} />;
+    case "timeline":
+      return <TimelineBlock block={block} />;
+    case "calculator":
+      return <CalculatorBlock block={block} />;
     default:
       return null;
   }
@@ -175,10 +207,12 @@ export function ResponseRenderer({
   content,
   streaming = false,
   onImageClick,
+  onAction,
 }: {
   content: string;
   streaming?: boolean;
   onImageClick?: (url: string, title?: string) => void;
+  onAction?: (action: ResponseAction) => void;
 }) {
   const parsed = useMemo(() => parseChatResponse(content, { streaming }), [content, streaming]);
 
@@ -192,7 +226,7 @@ export function ResponseRenderer({
         ) : (
           <div key={i} className="space-y-1">
             {seg.response.blocks.map((b, j) => (
-              <BlockView key={j} block={b} onImageClick={onImageClick} />
+              <BlockView key={j} block={b} onImageClick={onImageClick} onAction={onAction} />
             ))}
           </div>
         )

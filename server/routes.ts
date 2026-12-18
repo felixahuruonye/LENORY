@@ -860,7 +860,7 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
       const adminName = isAdminUser ? user?.firstName || "Felix" : null;
       let systemMessage = `You are LENORY — a powerful AI learning system built in Nigeria by Alaoma Obinna Felix (MR.Felix). You are speaking with ${user?.firstName || userName || "Friend"}.
 
-When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress. Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
+When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
 `;
       if (isAdminUser && adminName) {
         systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${adminName} (${REAL_ADMIN_EMAIL}).`;
@@ -1383,7 +1383,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const history = [...currentSessionMessages];
       let systemMessage = `You are LENORY — a powerful AI learning system built in Nigeria by Alaoma Obinja Felix (MR.Felix). You are speaking with ${user?.firstName || userName || "Friend"}.
 
-When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress. Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
+When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
 `;
       if (isAdminUser) {
         systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${user?.firstName || "Felix"} (${REAL_ADMIN_EMAIL}).`;

@@ -1895,7 +1895,12 @@ export default function Chat() {
                               </button>
                             </div>
                           ))}
-                          <ResponseRenderer content={msg.content || ""} streaming={isLoading && messages[messages.length - 1]?.id === msg.id} onImageClick={(url, title) => setSelectedChatImage({ url, title: title || "Image" })} />
+                          <ResponseRenderer content={msg.content || ""} streaming={isLoading && messages[messages.length - 1]?.id === msg.id} onImageClick={(url, title) => setSelectedChatImage({ url, title: title || "Image" })} onAction={(action) => {
+                              if (action.type === "form_submit") {
+                                const lines = Object.entries(action.values).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`);
+                                toast({ title: action.title || "Form submitted", description: lines.slice(0, 4).join(" · ") + (lines.length > 4 ? "…" : "") });
+                              }
+                            }} />
                           {/* Message actions */}
                           <div className="flex items-center gap-2 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
                             <button

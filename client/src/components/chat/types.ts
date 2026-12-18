@@ -10,9 +10,38 @@ export type ResponseBlockType =
   | "images"
   | "table"
   | "code"
-  | "progress";
+  | "progress"
+  | "form"
+  | "mermaid"
+  | "timeline"
+  | "calculator";
 
 export type ChartKind = "bar" | "line" | "pie";
+
+export type FormFieldType =
+  | "text"
+  | "email"
+  | "number"
+  | "textarea"
+  | "select"
+  | "radio"
+  | "checkbox"
+  | "date"
+  | "slider"
+  | "segmented";
+
+export type FormField = {
+  id: string;
+  type: FormFieldType;
+  label: string;
+  placeholder?: string;
+  required?: boolean;
+  options?: { value: string; label: string }[];
+  min?: number;
+  max?: number;
+  step?: number;
+  defaultValue?: string | number | boolean | string[];
+};
 
 export type ResponseBlock =
   | { type: "markdown"; content: string }
@@ -57,9 +86,39 @@ export type ResponseBlock =
       label?: string;
       value: number;
       max?: number;
+    }
+  | {
+      type: "form";
+      title?: string;
+      description?: string;
+      submitLabel?: string;
+      fields: FormField[];
+    }
+  | {
+      type: "mermaid";
+      title?: string;
+      diagram: string;
+    }
+  | {
+      type: "timeline";
+      title?: string;
+      items: { time?: string; title: string; body?: string }[];
+    }
+  | {
+      type: "calculator";
+      title?: string;
+      expressionHint?: string;
+      fields: { id: string; label: string; defaultValue?: number }[];
+      /** Safe expression using field ids as variables, e.g. "a + b * c" */
+      formula: string;
+      resultLabel?: string;
     };
 
 export type StructuredResponse = {
   version: 1;
   blocks: ResponseBlock[];
 };
+
+export type ResponseAction =
+  | { type: "form_submit"; title?: string; values: Record<string, unknown> }
+  | { type: "checklist_change"; items: { id?: string; label: string; checked?: boolean }[] };
