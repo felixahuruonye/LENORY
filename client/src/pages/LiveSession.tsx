@@ -51,6 +51,12 @@ interface TopicPage {
   recordingUrl?: string;
   recordingBlobId?: string;
   uploadedFiles?: Array<{ name: string; type: string; size?: number; url?: string }>;
+  /** Full enhanced edition from Smart Note (LENORY recorder only) */
+  enhancedNotes?: string;
+  /** Summarized section under enhanced edition */
+  summaryNotes?: string;
+  /** How this page's audio was captured */
+  recordingSource?: "lenory" | "upload" | "video" | "scan" | "unknown";
 }
 /** v2 multi-page topic document (legacy single-page fields still accepted) */
 interface TopicPayload {
@@ -175,6 +181,8 @@ function loadPageIntoState(page: TopicPage | null | undefined) {
   return {
     transcript: page.transcript || "",
     formattedNotes: page.formattedNotes || "",
+    enhancedNotes: page.enhancedNotes || "",
+    summaryNotes: page.summaryNotes || "",
     segments: page.segments || [],
     duration: page.duration || 0,
     photos: page.photos || [],
@@ -182,6 +190,7 @@ function loadPageIntoState(page: TopicPage | null | undefined) {
     recordingUrl,
     recordingBlobId: page.recordingBlobId,
     language: page.language || "",
+    recordingSource: page.recordingSource || "unknown",
   };
 }
 async function authFetch(url: string, init: RequestInit = {}) {
@@ -269,6 +278,11 @@ export default function LiveSession() {
   const [transcript, setTranscript] = useState("");
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [formattedNotes, setFormattedNotes] = useState("");
+  const [enhancedNotes, setEnhancedNotes] = useState("");
+  const [summaryNotes, setSummaryNotes] = useState("");
+  const [recordingSource, setRecordingSource] = useState<"lenory" | "upload" | "video" | "scan" | "unknown">("unknown");
+  const [isSmartNoteRunning, setIsSmartNoteRunning] = useState(false);
+
   const [detectedLanguage, setDetectedLanguage] = useState("");
   const [isEditingTranscript, setIsEditingTranscript] = useState(false);
   const [editDraft, setEditDraft] = useState("");
@@ -414,7 +428,7 @@ export default function LiveSession() {
         audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1, sampleRate: 16000 },
       });
       streamRef.current = stream; chunksRef.current = [];
-      setAudioBlobs([]); setAudioUrl(null); setTranscript(""); setSegments([]); setFormattedNotes("");
+      setAudioBlobs([]); setAudioUrl(null); setTranscript(""); setSegments([]); setFormattedNotes(""); setEnhancedNotes(""); setSummaryNotes(""); setRecordingSource("lenory");
       setPhotos([]); photoBlobIdsRef.current = [];
       durationRef.current = 0;
       setRecordingDuration(0); sessionIdRef.current = `rec_${Date.now()}`;
@@ -690,7 +704,7 @@ export default function LiveSession() {
     if (user?.id) void putOfflineBlob(user.id, "live-recording-" + sessionIdRef.current, blob, { userId: user.id, notebookId: selectedNotebook?.id, topicId: selectedTopic?.id, name: file.name, mimeType: blob.type });
     setAudioBlobs([blob]);
     setAudioUrl(localUrl);
-    setTranscript(""); setSegments([]); setFormattedNotes("");
+    setTranscript(""); setSegments([]); setFormattedNotes(""); setEnhancedNotes(""); setSummaryNotes(""); setRecordingSource(isVideo ? "video" : "upload");
     const audio = new Audio(); audio.preload = "metadata"; audio.src = localUrl;
     audio.onloadedmetadata = () => { if (Number.isFinite(audio.duration) && audio.duration > 0) setRecordingDuration(Math.round(audio.duration)); };
     setView("transcript");
@@ -923,10 +937,59 @@ export default function LiveSession() {
   }, [transcript, selectedNotebook, selectedTopic, photos, segments, toast]);
 
 
+  const runSmartNote = useCallback(async (transcriptText: string) => {
+    if (!transcriptText.trim()) return;
+    if (recordingSource !== "lenory") {
+      toast({
+        title: "Smart Note is for LENORY recordings",
+        description: "Record with the LENORY mic to build Enhanced + Summary notes. Uploads and video stay as transcript only.",
+      });
+      return;
+    }
+    setIsSmartNoteRunning(true);
+    try {
+      const res = await authFetch("/api/notes/smart-note", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transcript: transcriptText.slice(0, 55000),
+          subject: selectedNotebook?.name || "",
+          lecturer: selectedNotebook?.meta?.lecturer || "",
+          topic: selectedTopic?.name || "",
+          date: new Date().toISOString().slice(0, 10),
+          photoCount: photos.length,
+          photoHints: photos.length ? `There are ${photos.length} board images captured during this recording.` : "",
+          segments: segments.slice(0, 200),
+          source: "lenory",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || data.error || "Smart Note failed");
+      const enhanced = String(data.enhanced || data.notes || "").trim();
+      const summary = String(data.summary || "").trim();
+      setEnhancedNotes(enhanced);
+      setSummaryNotes(summary);
+      const combined = summary
+        ? `${enhanced}\n\n---\n\n## Summary\n\n${summary}`
+        : enhanced;
+      setFormattedNotes(combined);
+      setTopicTab("note");
+      toast({ title: "Smart Note ready", description: summary ? "Enhanced edition + summary on Smart Note tab." : "Enhanced edition on Smart Note tab." });
+    } catch (err: any) {
+      toast({ title: "Smart Note failed", description: err?.message || "Try again online", variant: "destructive" });
+    } finally {
+      setIsSmartNoteRunning(false);
+    }
+  }, [recordingSource, selectedNotebook, selectedTopic, photos, segments, toast]);
+
+
   const applyTopicPage = useCallback((page: TopicPage | null) => {
     const s = loadPageIntoState(page);
     setTranscript(s.transcript);
     setFormattedNotes(s.formattedNotes);
+    setEnhancedNotes((s as any).enhancedNotes || "");
+    setSummaryNotes((s as any).summaryNotes || "");
+    setRecordingSource((s as any).recordingSource || "unknown");
     setSegments(s.segments);
     setRecordingDuration(s.duration);
     setPhotos(s.photos);
@@ -988,6 +1051,9 @@ export default function LiveSession() {
         ...pages[idx],
         transcript: opts.text.slice(0, 180_000),
         formattedNotes: noteText.slice(0, 180_000),
+        enhancedNotes: (enhancedNotes || pages[idx].enhancedNotes || "").slice(0, 180_000),
+        summaryNotes: (summaryNotes || pages[idx].summaryNotes || "").slice(0, 80_000),
+        recordingSource: recordingSource !== "unknown" ? recordingSource : pages[idx].recordingSource,
         segments: opts.segs.slice(0, 800),
         duration: recordingDuration || pages[idx].duration,
         hasRecording: !!(rec || audioBlobs.length || pages[idx].hasRecording),
@@ -1867,6 +1933,7 @@ export default function LiveSession() {
       createdAt: new Date().toISOString(),
       transcript: "",
       formattedNotes: noteText,
+      recordingSource: "scan",
       segments: [],
       duration: 0,
       photos: localPhotos,
@@ -2062,7 +2129,7 @@ export default function LiveSession() {
       let pages = getTopicPages(existingDoc);
       if (topicPages.length >= pages.length) pages = [...topicPages];
       if (idx < 0 || idx >= pages.length) throw new Error("This note page could not be found. Reopen the topic and try again.");
-      pages = pages.map((pg, i) => i === idx ? { ...pg, formattedNotes: text } : pg);
+      pages = pages.map((pg, i) => i === idx ? { ...pg, formattedNotes: text, enhancedNotes: text } : pg);
       const content = JSON.stringify({ version: 2, pages } satisfies TopicPayload);
       const offlineDraftId = user?.id ? `${user.id}:${selectedNotebook.id}:${selectedTopic.id}:${idx}` : null;
       if (!user?.id || !offlineDraftId) throw new Error("Sign in to save note edits on this device.");
@@ -2374,7 +2441,7 @@ export default function LiveSession() {
               <Button size="sm" className="gap-1.5" onClick={() => { stopSegmentAudio(); setShowStartRecCard(true); }}><Mic className="w-4 h-4" />Record</Button>
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => fileInputRef.current?.click()}><Upload className="w-4 h-4" />Upload</Button>
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => videoInputRef.current?.click()}><FileText className="w-4 h-4" />Video</Button>
-              <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setShowVideoUrl(true)}><Link2 className="w-4 h-4" />Link</Button>
+              <Button size="sm" variant="outline" className="gap-1.5" onClick={() => toast({ title: "Upcoming feature", description: "Link import is coming soon." })}><Link2 className="w-4 h-4" />Link · Soon</Button>
                           <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setShowDigitize(true)} data-testid="button-scan-notes"><ImageIcon className="w-4 h-4" />Scan notes</Button>
             </div>
             <input ref={fileInputRef} type="file" accept="audio/*,.mp3,.wav,.webm,.m4a,.ogg,.aac,.flac" className="hidden" onChange={handleUploadRecording} />
@@ -2384,7 +2451,7 @@ export default function LiveSession() {
               <>
                 <div className="flex rounded-lg border p-0.5 bg-muted/30">
                   <button type="button" className={`flex-1 text-sm py-2 rounded-md font-medium transition ${topicTab === "live" ? "bg-background shadow-sm" : "text-muted-foreground"}`} onClick={() => setTopicTab("live")}>Live Class</button>
-                  <button type="button" className={`flex-1 text-sm py-2 rounded-md font-medium transition ${topicTab === "note" ? "bg-background shadow-sm" : "text-muted-foreground"}`} onClick={() => setTopicTab("note")}>Note</button>
+                  <button type="button" className={`flex-1 text-sm py-2 rounded-md font-medium transition ${topicTab === "note" ? "bg-background shadow-sm" : "text-muted-foreground"}`} onClick={() => setTopicTab("note")}>Smart Note</button>
                 </div>
 
                 {topicTab === "live" && (
@@ -2616,7 +2683,7 @@ export default function LiveSession() {
                         title="Edit note"
                         onClick={() => {
                           if (!noteEditing) {
-                            setNoteDraft(formattedNotes || "");
+                            setNoteDraft(enhancedNotes || formattedNotes || "");
                             setNoteEditing(true);
                           } else {
                             setNoteEditing(false);
@@ -2673,10 +2740,41 @@ export default function LiveSession() {
                         </div>
                       </div>
                     ) : (
-                      <div className="prose prose-sm dark:prose-invert max-w-none">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {formattedNotes || "No notes on this page yet. Scan notes or format a transcription, then save."}
-                        </ReactMarkdown>
+                      <div className="space-y-6">
+                        <div className="rounded-xl border border-primary/20 bg-card p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-primary">Enhanced edition</p>
+                            {photos.length > 0 && (
+                              <span className="text-[10px] text-muted-foreground flex items-center gap-1"><Eye className="w-3 h-3" /> {photos.length} board photo{photos.length === 1 ? "" : "s"}</span>
+                            )}
+                          </div>
+                          <div className="prose prose-sm dark:prose-invert max-w-none">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {enhancedNotes || formattedNotes || "No enhanced note yet. Save a LENORY recording transcription to build Smart Note."}
+                            </ReactMarkdown>
+                          </div>
+                        </div>
+                        {(summaryNotes || (formattedNotes && enhancedNotes && formattedNotes !== enhancedNotes)) && (
+                          <div className="rounded-xl border bg-muted/20 p-4 space-y-2">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Summarized version</p>
+                            <div className="prose prose-sm dark:prose-invert max-w-none opacity-95">
+                              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                                {summaryNotes || "Summary will appear here after Smart Note finishes."}
+                              </ReactMarkdown>
+                            </div>
+                            <p className="text-[10px] text-muted-foreground">Summary is read-only. Edit the enhanced edition above.</p>
+                          </div>
+                        )}
+                        {photos.length > 0 && (
+                          <div className="grid grid-cols-2 gap-2">
+                            {photos.map((url, i) => (
+                              <button key={i} type="button" className="rounded-lg border overflow-hidden" onClick={() => window.open(url, "_blank")}>
+                                <img src={url} alt={`Board ${i + 1}`} className="w-full h-28 object-cover" />
+                                <p className="text-[10px] px-1.5 py-1 text-muted-foreground">PHOTO {i + 1}</p>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2785,8 +2883,26 @@ export default function LiveSession() {
               {detectedLanguage && <Badge variant="secondary" className="text-xs uppercase">{detectedLanguage}</Badge>}
             </div>
             <div className="max-w-lg mx-auto flex flex-wrap gap-2 mt-2">
-              <Button size="sm" className="gap-1" onClick={formatNotes} disabled={!transcript || isFormatting}>{isFormatting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookOpen className="w-3.5 h-3.5" />}Format Note</Button>
-              <Button size="sm" variant="outline" className="gap-1" onClick={saveToTopic} disabled={!transcript || isSaving}>{isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}Save Transcription</Button>
+              <Button size="sm" variant="outline" className="gap-1" disabled={!audioUrl} onClick={() => { const el = audioElRef.current; if (el) { if (el.paused) el.play().catch(() => {}); else el.pause(); } }} title="Play / pause recording">
+                <Play className="w-3.5 h-3.5" /> Play
+              </Button>
+              <Button size="sm" variant="outline" className="gap-1" disabled={!transcript} onClick={() => { setEditDraft(transcript); setIsEditingTranscript(true); }}>
+                <Pencil className="w-3.5 h-3.5" /> Edit
+              </Button>
+              <Button
+                size="sm"
+                className="gap-1"
+                disabled={!transcript || isSaving || isSmartNoteRunning}
+                onClick={async () => {
+                  await saveToTopic();
+                  if (recordingSource === "lenory" && transcript) {
+                    await runSmartNote(transcript);
+                  }
+                }}
+              >
+                {(isSaving || isSmartNoteRunning) ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                {isSmartNoteRunning ? "Building Smart Note…" : "Save Transcription"}
+              </Button>
               {audioUrl && <Button size="sm" variant="outline" className="gap-1" onClick={() => audioElRef.current?.play()}><Play className="w-3.5 h-3.5" />Play</Button>}
               <Button size="sm" variant="outline" className="gap-1" onClick={() => { setIsEditingTranscript(true); setEditDraft(transcript); }}><Pencil className="w-3.5 h-3.5" />Edit</Button>
             </div>

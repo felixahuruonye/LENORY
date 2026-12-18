@@ -5605,6 +5605,159 @@ ${String(transcript)}`;
 
   // ─── LOGOUT ─────────────────────────────────────────────────────────────────
 
+  // Smart Note: full enhanced edition + summary (LENORY recorder transcripts only)
+  app.post('/api/notes/smart-note', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      const {
+        transcript,
+        subject,
+        lecturer,
+        topic,
+        date,
+        photoCount,
+        photoHints,
+        segments,
+        source,
+      } = req.body || {};
+      if (!transcript || !String(transcript).trim()) {
+        return res.status(400).json({ error: 'transcript required' });
+      }
+      if (source && source !== 'lenory' && source !== 'recorder') {
+        return res.status(400).json({
+          error: 'Smart Note is only available for audio recorded with LENORY',
+          message: 'Smart Note works when you record with the LENORY mic, not for uploads, video, or scan notes.',
+        });
+      }
+
+      const userId = req.userId;
+      const user = await storage.getUser(userId);
+      const tier = (user as any)?.subscriptionTier || 'free';
+      const cost = await getFeatureCost("format_notes");
+      const gate = await checkCreditGate(userId, user?.email, tier, cost, "Smart Note");
+      if (!gate.allowed) {
+        return res.status(402).json({ error: gate.error, message: gate.message, balance: gate.balance });
+      }
+
+      const segmentHint =
+        Array.isArray(segments) && segments.length
+          ? `\nTimestamped segments (for placement only; keep full wording):\n${segments
+              .slice(0, 120)
+              .map((s: any) => `[${Math.floor(s.start || 0)}s] ${s.text || ""}`)
+              .join("\n")
+              .slice(0, 6000)}`
+          : "";
+
+      const photoHint = photoCount
+        ? `\nBoard/lecture photos available: ${photoCount}. ${photoHints || "Place [PHOTO n] markers where the lecturer referred to the board."}`
+        : "\nNo board photos.";
+
+      const prompt = `You are LENORY Smart Note. Transform a lecture TRANSCRIPT into a complete ENHANCED EDITION and a short SUMMARY.
+
+OUTPUT FORMAT (strict):
+1) First output a line exactly: ===ENHANCED===
+2) Then the full enhanced lecture note in markdown
+3) Then a line exactly: ===SUMMARY===
+4) Then a concise structured summary of the same lecture
+
+ENHANCED EDITION RULES (critical):
+- This is the COMPLETE lecture wording, cleaned — NOT a summary and NOT shortened.
+- Keep every idea and almost every spoken sentence; fix only:
+  • repeated / double-spoken words
+  • clear misspellings and broken grammar
+  • filler that adds zero meaning (um, uh) when safe
+- Add headings and subheadings when the lecture has clear sections.
+- Use **bold**, *italic*, and __underline__ (or HTML <u> if needed) for emphasis the lecturer stressed.
+- Highlight key terms with markdown where helpful (bold primary concepts).
+- Use numbered lists and bullets where the lecturer listed steps.
+- Numbers: write 0–9 as words in prose (one, two…) except for list numbering, years, formulas, and course codes.
+- Keep mathematical notation and formulas; use markdown/LaTeX-friendly notation when present in speech.
+- Write in clear paragraphs; do not jam text into one block.
+- If photos exist, insert markers like [PHOTO 1], [PHOTO 2] at the paragraph where the board/image is discussed — never block surrounding text.
+- Do not invent facts, quotes, or formulas absent from the transcript. Mark unclear items **[Unverified]**.
+
+SUMMARY RULES:
+- After ===SUMMARY=== produce a shorter structured overview (objectives, key points, terms) derived only from the enhanced content.
+- Still grounded in the transcript; no new facts.
+
+Context:
+- Course: ${subject || "General"}
+- Topic: ${topic || "Lecture"}
+- Lecturer: ${lecturer || "Not specified"}
+- Date: ${date || new Date().toISOString().slice(0, 10)}
+${photoHint}
+
+Transcript:
+"""
+${String(transcript).slice(0, 55000)}
+"""
+${segmentHint}`;
+
+      let raw = "";
+      try {
+        raw = await chatWithGemini([{ role: 'user', content: prompt }]);
+      } catch (primaryError: any) {
+        console.warn('[smart-note] Gemini failed; fallback lanes', primaryError?.message || primaryError);
+        const { chatWithLane } = await import('./aiRouter');
+        for (const lane of ["fast", "ultra", "vision"] as const) {
+          try {
+            const fallback = await chatWithLane([{ role: "user", content: prompt }], [], lane, true);
+            raw = fallback.content;
+            break;
+          } catch (e: any) {
+            console.warn(`[smart-note] ${lane} failed`, e?.message || e);
+          }
+        }
+      }
+
+      if (!raw || !String(raw).trim()) {
+        // Fallback: enhanced = cleaned transcript, summary via existing summarize if possible
+        const enhanced = String(transcript).trim();
+        return res.json({
+          success: true,
+          enhanced,
+          summary: "",
+          notes: enhanced,
+          fallback: true,
+          message: "Model busy — returned cleaned transcript without summary",
+        });
+      }
+
+      const text = String(raw);
+      let enhanced = text;
+      let summary = "";
+      const enhMark = text.indexOf("===ENHANCED===");
+      const sumMark = text.indexOf("===SUMMARY===");
+      if (enhMark >= 0 && sumMark > enhMark) {
+        enhanced = text.slice(enhMark + "===ENHANCED===".length, sumMark).trim();
+        summary = text.slice(sumMark + "===SUMMARY===".length).trim();
+      } else if (sumMark >= 0) {
+        enhanced = text.slice(0, sumMark).replace(/^===ENHANCED===\s*/i, "").trim();
+        summary = text.slice(sumMark + "===SUMMARY===".length).trim();
+      } else {
+        enhanced = text.replace(/^===ENHANCED===\s*/i, "").trim();
+      }
+
+      if (!enhanced) enhanced = String(transcript).trim();
+
+      try {
+        await deductCredits(userId, cost);
+      } catch (e) {
+        console.warn('[smart-note] credit deduct failed', e);
+      }
+
+      res.json({
+        success: true,
+        enhanced,
+        summary,
+        notes: [enhanced, summary].filter(Boolean).join("\n\n---\n\n## Summary\n\n"),
+      });
+    } catch (error: any) {
+      console.error('[smart-note]', error);
+      res.status(500).json({ error: error?.message || "Smart Note failed" });
+    }
+  });
+
+
   app.get('/api/logout', (req: Request, res: Response) => {
     res.redirect('/');
   });
