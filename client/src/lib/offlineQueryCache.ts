@@ -120,7 +120,7 @@ async function hasOfflineStorageRoom(requiredBytes = 0): Promise<boolean> {
 async function fetchWithTimeout<T>(
   input: RequestInfo | URL,
   init: RequestInit = {},
-  timeoutMs = 25000,
+  timeoutMs = 45000,
   consume: (response: Response) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();

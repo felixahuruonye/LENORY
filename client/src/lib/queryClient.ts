@@ -75,7 +75,8 @@ export const queryClient = new QueryClient({
       refetchInterval: false,
       refetchOnWindowFocus: false,
       staleTime: Infinity,
-      retry: false,
+      retry: 1,
+      networkMode: "offlineFirst",
     },
     mutations: {
       retry: false,

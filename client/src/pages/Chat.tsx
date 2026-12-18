@@ -107,6 +107,8 @@ const ACTION_LABELS: Record<string, { label: string; icon: any }> = {
   editing_file: { label: "Editing file", icon: PenLine },
   generating_image: { label: "Generating image", icon: Sparkles },
   generating_video: { label: "Generating video", icon: Sparkles },
+  preparing_files: { label: "Preparing your files...", icon: Brain },
+  reading_upload: { label: "Reading your upload...", icon: Brain },
   writing: { label: "Writing response...", icon: PenLine },
   verifying: { label: "Double-checking the answer...", icon: Brain },
   completed: { label: "Done", icon: Brain },
@@ -495,7 +497,8 @@ export default function Chat() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(urlSessionId);
   const [activeFolder, setActiveFolder] = useState<{ id: string; name: string } | null>(null);
   const [message, setMessage] = useState("");
-  const [pendingFiles, setPendingFiles] = useState<{ id: string; file: File; previewUrl?: string }[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<{ id: string; file: File; previewUrl?: string; status: "loading" | "ready" | "error"; error?: string }[]>([]);
+  const [previewPending, setPreviewPending] = useState<{ id: string; file: File; previewUrl?: string } | null>(null);
   const [pastedFile, setPastedFile] = useState<{ name: string; content: string } | null>(null);
   const LONG_PASTE_THRESHOLD = 2000; // characters — matches Claude-style paste-as-file UX
 
@@ -560,12 +563,26 @@ export default function Chat() {
       toast({ title: "File too large", description: `${oversized.map(f => f.name).join(", ")} exceeds the 20MB limit`, variant: "destructive" });
     }
     const validFiles = fileArray.filter(f => f.size <= 20 * 1024 * 1024);
-    const newPending = validFiles.map(file => ({
-      id: `${Date.now()}_${Math.random().toString(36).slice(2)}`,
-      file,
-      previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined,
-    }));
-    setPendingFiles(prev => [...prev, ...newPending]);
+    // Show chips immediately in loading state, then mark ready once object URL / meta is available.
+    const staged = validFiles.map(file => {
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      return { id, file, status: "loading" as const, previewUrl: undefined as string | undefined };
+    });
+    setPendingFiles(prev => [...prev, ...staged]);
+    // Prepare previews without blocking the UI thread for long
+    staged.forEach((item) => {
+      try {
+        const isImage = item.file.type.startsWith("image/");
+        const isVideo = item.file.type.startsWith("video/");
+        const previewUrl = (isImage || isVideo) ? URL.createObjectURL(item.file) : undefined;
+        // Brief tick so the loading spinner is visible, then ready
+        window.setTimeout(() => {
+          setPendingFiles(prev => prev.map(pf => pf.id === item.id ? { ...pf, previewUrl, status: "ready" } : pf));
+        }, 80);
+      } catch {
+        setPendingFiles(prev => prev.map(pf => pf.id === item.id ? { ...pf, status: "error", error: "Could not load file" } : pf));
+      }
+    });
   };
 
   const removePendingFile = (id: string) => {
@@ -635,9 +652,19 @@ export default function Chat() {
 
   const sendPendingFilesWithPrompt = async (userPrompt: string) => {
     if (pendingFiles.length === 0) return;
-    const filesToSend = [...pendingFiles];
+    if (pendingFiles.some(f => f.status === "loading")) {
+      toast({ title: "Still loading files", description: "Wait until each file finishes loading before sending." });
+      return;
+    }
+    const filesToSend = [...pendingFiles].filter(f => f.status === "ready");
+    if (!filesToSend.length) {
+      toast({ title: "No ready files", description: "Remove failed files and try again.", variant: "destructive" });
+      return;
+    }
     setIsLoading(true);
-    const promptToUse = userPrompt.trim() || "Analyze this file/image and provide a detailed explanation, extract any text, describe content, and answer any questions.";
+    setChatAction("preparing_files");
+    // Auto-answer exam/homework style uploads when the student didn't type a prompt
+    const promptToUse = userPrompt.trim() || "These uploads are likely exam questions, homework, or problem sets. Read every question carefully. Extract the text accurately (including handwritten). Answer each question completely and correctly with clear step-by-step reasoning. Do not wait for more instructions — solve what is shown. For math, use LaTeX ($...$ / $$...$$).";
     const fileNames = filesToSend.map(f => f.file.name).join(", ");
     toast({ title: `Analyzing ${filesToSend.length} file${filesToSend.length > 1 ? "s" : ""}...`, description: fileNames });
     try {
@@ -693,6 +720,7 @@ export default function Chat() {
       let failed = false;
       let failMsg = "";
       setStreamingAnalysis("");
+      setChatAction("reading_upload");
 
       // "BodyStreamBuffer was aborted" is what Chrome throws (not a
       // TimeoutError, so checking only that name never caught it) when an
@@ -723,12 +751,13 @@ export default function Chat() {
             // Raised from 120s: with batches now allowed up to ~95MB, just
             // the UPLOAD phase on a slow connection can approach the old
             // budget before the server even starts responding.
-            signal: AbortSignal.timeout(240000),
+            signal: AbortSignal.timeout(360000),
           });
           if (!response.ok || !response.body) {
             const errData = await response.json().catch(() => ({}));
             throw new Error(errData.message || errData.error || `HTTP ${response.status}`);
           }
+          setChatAction("writing");
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
@@ -1115,6 +1144,10 @@ export default function Chat() {
     // Do not block or hide Send based on a possibly stale client-side lane status.
     // The API is authoritative and returns an actionable error if a lane is unavailable.
     if ((!promptText.trim() && !pastedFile && pendingFiles.length === 0) || isLoading || sendLockRef.current) return;
+    if (pendingFiles.some(f => f.status === "loading")) {
+      toast({ title: "Files still loading", description: "Wait until uploads finish loading." });
+      return;
+    }
     sendLockRef.current = true;
 
     // Image Gen mode — toggled from the + menu. Reuses the same
@@ -2059,13 +2092,30 @@ export default function Chat() {
             {pendingFiles.length > 0 && (
               <div className="flex flex-wrap gap-2 px-3 py-2 mb-2 bg-muted border border-border rounded-xl">
                 {pendingFiles.map(pf => (
-                  <div key={pf.id} className="relative flex items-center gap-1.5 bg-background border border-border rounded-lg pl-1.5 pr-6 py-1" data-testid={`chip-file-${pf.id}`}>
-                    {pf.previewUrl ? (
-                      <img src={pf.previewUrl} alt={pf.file.name} className="w-6 h-6 rounded object-cover flex-shrink-0" />
-                    ) : (
-                      <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
-                    )}
-                    <span className="text-xs max-w-[100px] truncate">{pf.file.name}</span>
+                  <div
+                    key={pf.id}
+                    className={`relative flex items-center gap-1.5 border rounded-lg pl-1.5 pr-6 py-1 max-w-[min(100%,220px)] ${pf.status === "error" ? "bg-destructive/10 border-destructive/40" : "bg-background border-border"}`}
+                    data-testid={`chip-file-${pf.id}`}
+                  >
+                    <button
+                      type="button"
+                      className="flex items-center gap-1.5 min-w-0 text-left"
+                      onClick={() => {
+                        if (pf.status === "ready") setPreviewPending({ id: pf.id, file: pf.file, previewUrl: pf.previewUrl });
+                      }}
+                      title={pf.status === "ready" ? "Tap to preview" : pf.status === "loading" ? "Loading…" : "Failed to load"}
+                    >
+                      {pf.status === "loading" ? (
+                        <Loader2 className="w-5 h-5 animate-spin text-muted-foreground flex-shrink-0" />
+                      ) : pf.previewUrl && pf.file.type.startsWith("image/") ? (
+                        <img src={pf.previewUrl} alt={pf.file.name} className="w-7 h-7 rounded object-cover flex-shrink-0" />
+                      ) : pf.previewUrl && pf.file.type.startsWith("video/") ? (
+                        <video src={pf.previewUrl} className="w-7 h-7 rounded object-cover flex-shrink-0" muted playsInline />
+                      ) : (
+                        <FileText className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+                      )}
+                      <span className="text-xs max-w-[100px] truncate">{pf.file.name}</span>
+                    </button>
                     <button
                       onClick={() => removePendingFile(pf.id)}
                       className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
@@ -2294,7 +2344,7 @@ export default function Chat() {
                   <button
                     type="button"
                     onClick={() => { if (isLoading) abortRef.current?.abort(); else void handleSendMessage(); }}
-                    disabled={!isLoading && ((!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching)}
+                    disabled={!isLoading && ((!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching || pendingFiles.some(f => f.status === "loading"))}
                     className={`p-2 rounded-xl transition-all ${
                       isLoading ? "bg-destructive text-destructive-foreground" : (!message.trim() && !pastedFile && pendingFiles.length === 0) || isSearching
                         ? "text-muted-foreground/30 cursor-not-allowed"
@@ -2412,6 +2462,30 @@ export default function Chat() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {previewPending && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4" onClick={() => setPreviewPending(null)}>
+          <div className="bg-background rounded-2xl border shadow-xl max-w-lg w-full max-h-[85vh] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-4 py-3 border-b">
+              <p className="text-sm font-medium truncate pr-2">{previewPending.file.name}</p>
+              <button type="button" onClick={() => setPreviewPending(null)} className="p-1 rounded-md hover:bg-muted"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-3 overflow-auto max-h-[70vh]">
+              {previewPending.previewUrl && previewPending.file.type.startsWith("image/") ? (
+                <img src={previewPending.previewUrl} alt={previewPending.file.name} className="w-full rounded-lg object-contain max-h-[65vh]" />
+              ) : previewPending.previewUrl && previewPending.file.type.startsWith("video/") ? (
+                <video src={previewPending.previewUrl} controls className="w-full rounded-lg max-h-[65vh]" playsInline />
+              ) : (
+                <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
+                  <FileText className="w-10 h-10" />
+                  <p className="text-sm">{previewPending.file.name}</p>
+                  <p className="text-xs">{Math.round(previewPending.file.size / 1024)} KB · {previewPending.file.type || "file"}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

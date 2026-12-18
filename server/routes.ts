@@ -4339,6 +4339,42 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
+
+  async function buildVisionOcrContext(files: { base64: string; mimeType: string; fileName?: string }[]): Promise<string> {
+    try {
+      const imageFiles = files.filter((f) => String(f.mimeType || "").startsWith("image/"));
+      if (!imageFiles.length) return "";
+      const { getOcrProvider, combinePageTexts } = await import("./handwritingOcr");
+      const provider = getOcrProvider();
+      const pages = imageFiles.slice(0, 8).map((f, index) => ({
+        index,
+        buffer: Buffer.from(f.base64, "base64"),
+        mimeType: f.mimeType,
+        fileName: f.fileName || `page-${index + 1}`,
+      }));
+      const results = [];
+      for (const page of pages) {
+        try {
+          results.push(await provider.extractPage(page));
+        } catch (e: any) {
+          console.warn("[vision-ocr] page failed", page.fileName, e?.message || e);
+        }
+      }
+      const text = combinePageTexts(results).trim();
+      if (!text) return "";
+      return `\n\nOCR TEXT EXTRACTED FROM UPLOADED IMAGES (high-priority source for answering; fix only obvious OCR noise):\n"""\n${text.slice(0, 28000)}\n"""\n`;
+    } catch (e: any) {
+      console.warn("[vision-ocr] optional OCR pass failed:", e?.message || e);
+      return "";
+    }
+  }
+
+  function defaultQuestionSolvePrompt(userPrompt?: string): string {
+    const p = String(userPrompt || "").trim();
+    if (p) return p;
+    return "These uploads are exam questions, homework, or problem sets. Read every question carefully. Extract handwritten and printed text accurately. Answer each question completely and correctly with clear step-by-step reasoning. Do not wait for more instructions — solve what is shown. For math use LaTeX ($...$ / $$...$$).";
+  }
+
   // Streaming version of the batch endpoint below — same validation, credit
   // gate, and context-building, but sends the model's response token-by-
   // token over SSE as it's generated, instead of making the client wait for
@@ -4390,8 +4426,9 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         } catch {}
       }
 
+      const ocrContext = await buildVisionOcrContext(files);
       const fileList = files.map((f, i) => `${i + 1}. ${f.fileName || `file ${i + 1}`}`).join("\n");
-      const batchInstruction = `${noteContextInstruction}You have been given ${files.length} file${files.length > 1 ? "s" : ""} together in this one request:\n${fileList}\n\n${prompt?.trim() || "Analyze all of these together as one set — extract text, describe content, solve any problems shown, and answer any questions."}\n\nIf the files are multiple pages/photos of the same document or problem set, treat them as one continuous piece of work in the order given, not separate unrelated items. If this involves math, physics, chemistry, or any calculation: wrap ALL math in LaTeX dollar-sign delimiters (inline $x^2$, block $$...$$ on its own line) — never write LaTeX commands like \\displaystyle, \\boxed, \\frac as bare text outside $ delimiters. Solve step-by-step exactly as a student would write it by hand in a workbook, one step per line, and box the final answer with $$\\boxed{...}$$. Double-check every calculation before presenting it.\n\n${EXAM_BOOKLET_MODE_PROMPT}`;
+      const batchInstruction = `${noteContextInstruction}You have been given ${files.length} file${files.length > 1 ? "s" : ""} together in this one request:\n${fileList}\n\n${defaultQuestionSolvePrompt(prompt) + ocrContext}\n\nIf the files are multiple pages/photos of the same document or problem set, treat them as one continuous piece of work in the order given, not separate unrelated items. If this involves math, physics, chemistry, or any calculation: wrap ALL math in LaTeX dollar-sign delimiters (inline $x^2$, block $$...$$ on its own line) — never write LaTeX commands like \\displaystyle, \\boxed, \\frac as bare text outside $ delimiters. Solve step-by-step exactly as a student would write it by hand in a workbook, one step per line, and box the final answer with $$\\boxed{...}$$. Double-check every calculation before presenting it.\n\n${EXAM_BOOKLET_MODE_PROMPT}`;
 
       let fullText = "";
       let streamedAny = false;
@@ -4602,8 +4639,9 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         } catch {}
       }
 
+      const ocrContext = await buildVisionOcrContext(files);
       const fileList = files.map((f, i) => `${i + 1}. ${f.fileName || `file ${i + 1}`}`).join("\n");
-      const batchInstruction = `${noteContextInstruction}You have been given ${files.length} file${files.length > 1 ? "s" : ""} together in this one request:\n${fileList}\n\n${prompt?.trim() || "Analyze all of these together as one set — extract text, describe content, solve any problems shown, and answer any questions."}\n\nIf the files are multiple pages/photos of the same document or problem set, treat them as one continuous piece of work in the order given, not separate unrelated items. If this involves math, physics, chemistry, or any calculation: wrap ALL math in LaTeX dollar-sign delimiters (inline $x^2$, block $$...$$ on its own line) — never write LaTeX commands like \\displaystyle, \\boxed, \\frac as bare text outside $ delimiters. Solve step-by-step exactly as a student would write it by hand in a workbook, one step per line, and box the final answer with $$\\boxed{...}$$. Double-check every calculation before presenting it.\n\n${EXAM_BOOKLET_MODE_PROMPT}`;
+      const batchInstruction = `${noteContextInstruction}You have been given ${files.length} file${files.length > 1 ? "s" : ""} together in this one request:\n${fileList}\n\n${defaultQuestionSolvePrompt(prompt) + ocrContext}\n\nIf the files are multiple pages/photos of the same document or problem set, treat them as one continuous piece of work in the order given, not separate unrelated items. If this involves math, physics, chemistry, or any calculation: wrap ALL math in LaTeX dollar-sign delimiters (inline $x^2$, block $$...$$ on its own line) — never write LaTeX commands like \\displaystyle, \\boxed, \\frac as bare text outside $ delimiters. Solve step-by-step exactly as a student would write it by hand in a workbook, one step per line, and box the final answer with $$\\boxed{...}$$. Double-check every calculation before presenting it.\n\n${EXAM_BOOKLET_MODE_PROMPT}`;
 
       const { GoogleGenAI } = await import('@google/genai');
       const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
@@ -4628,7 +4666,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
           // not N, so this is still faster overall than the old per-file loop
           // for anything more than 1 file.
           const timeoutPromise = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error("GEMINI_TIMEOUT")), 75000)
+            setTimeout(() => reject(new Error("GEMINI_TIMEOUT")), 120000)
           );
           const parts: any[] = files.map(f => ({ inlineData: { mimeType: f.mimeType, data: f.base64 } }));
           parts.push({ text: batchInstruction });
