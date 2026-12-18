@@ -72,6 +72,7 @@ import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useAiStatus, fmtCountdown } from "@/hooks/useAiStatus";
 import { apiRequest, queryClient, getAuthHeaders } from "@/lib/queryClient";
 import ToolsMiniPage from "@/components/ToolsMiniPage";
+import { ResponseRenderer } from "@/components/chat/ResponseRenderer";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useVoice, getVapiVoiceForCall } from "@/lib/useVoice";
 import { useVoiceCall } from "@/contexts/VoiceCallContext";
@@ -1894,7 +1895,7 @@ export default function Chat() {
                               </button>
                             </div>
                           ))}
-                          <LenoryMarkdown content={msg.content || ""} onImageClick={(url, title) => setSelectedChatImage({ url, title: title || "Image" })} />
+                          <ResponseRenderer content={msg.content || ""} streaming={isLoading && messages[messages.length - 1]?.id === msg.id} onImageClick={(url, title) => setSelectedChatImage({ url, title: title || "Image" })} />
                           {/* Message actions */}
                           <div className="flex items-center gap-2 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
                             <button
@@ -1975,7 +1976,7 @@ export default function Chat() {
                       </div>
                     </div>
                     <div className="flex-1 min-w-0">
-                      {streamingAnalysis ? <LenoryMarkdown content={streamingAnalysis} /> : <TypingIndicator action="reading_file" />}
+                      {streamingAnalysis ? <ResponseRenderer content={streamingAnalysis} streaming /> : <TypingIndicator action="reading_file" />}
                     </div>
                   </div>
                 )}
