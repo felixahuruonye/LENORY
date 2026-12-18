@@ -1168,7 +1168,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
       if (sessionId) {
         try {
           const session = await storage.getChatSession(sessionId);
-          if (session && (session.title === "New Chat" || session.title.startsWith("Chat "))) {
+          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat")) {
             const updatedHistory = await storage.getChatMessagesBySession(sessionId);
             const smartTitle = await generateSmartChatTitle(updatedHistory.map(msg => ({ role: msg.role, content: msg.content })));
             await storage.updateChatSession(sessionId, { title: smartTitle });
@@ -1538,7 +1538,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       if (sessionId) {
         try {
           const session = await storage.getChatSession(sessionId);
-          if (session && (session.title === "New Chat" || session.title.startsWith("Chat "))) {
+          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat")) {
             const updatedHistory = await storage.getChatMessagesBySession(sessionId);
             const smartTitle = await generateSmartChatTitle(updatedHistory.map(msg => ({ role: msg.role, content: msg.content })));
             await storage.updateChatSession(sessionId, { title: smartTitle });

@@ -15,6 +15,7 @@ import Dashboard from "@/pages/Dashboard";
 import AdvancedDashboard from "@/pages/AdvancedDashboard";
 import AdvancedChat from "@/pages/AdvancedChat";
 import Chat from "@/pages/Chat";
+import Artifacts from "@/pages/Artifacts";
 import ProjectWorkspace from "@/pages/ProjectWorkspace";
 import MemoryPanel from "@/pages/MemoryPanel";
 import StudyPlans from "@/pages/StudyPlans";
@@ -108,6 +109,7 @@ function Router() {
       <Route path="/admin" component={AdminDashboard} />
       <Route path="/old-dashboard" component={Dashboard} />
       <Route path="/chat" component={Chat} />
+      <Route path="/artifacts" component={Artifacts} />
       <Route path="/advanced-chat" component={AdvancedChat} />
       <Route path="/workspace" component={ProjectWorkspace} />
       <Route path="/project-workspace" component={ProjectWorkspace} />

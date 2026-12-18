@@ -63,8 +63,7 @@ import {
   PinOff,
   Pencil,
   Maximize2,
-  Download,
-} from "lucide-react";
+  Download,  FolderOpen, Code2, FileStack } from "lucide-react";
 import { FolderOpen, CheckCircle2, Layers, ChevronRight } from "lucide-react";
 import { Link, useLocation, useSearch } from "wouter";
 import { navigate as navigateInApp } from "wouter/use-browser-location";
@@ -929,6 +928,8 @@ export default function Chat() {
   const switchToSession = (id: string | null) => {
     setCurrentSessionId(id);
     setLocation(id ? `/chat?sessionId=${id}` : "/chat", { replace: true } as any);
+    // On mobile, selecting a chat should open it full-width (close drawer).
+    setSidebarOpen(false);
   };
 
   const createNewChat = async () => {
@@ -1573,22 +1574,59 @@ export default function Chat() {
     <div className="h-screen bg-background flex overflow-hidden">
       {/* ── Sidebar ── */}
       <div className={`${sidebarOpen ? "w-64" : "w-0"} flex-shrink-0 transition-all duration-300 border-r border-border flex flex-col overflow-hidden bg-background/80 backdrop-blur-xl`}>
-        <div className="p-3 border-b border-border flex-shrink-0">
-          <Button onClick={createNewChat} className="w-full" size="sm" data-testid="button-new-chat">
+        <div className="p-3 border-b border-border flex-shrink-0 space-y-1">
+          <button
+            type="button"
+            onClick={() => setHistoryTab("all")}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-full text-sm font-medium bg-muted/80 text-foreground"
+            data-testid="nav-sidebar-chats"
+          >
+            <MessageSquare className="w-4 h-4 shrink-0" />
+            Chats
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSidebarOpen(false); setLocation("/workspace"); }}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+            data-testid="nav-sidebar-projects"
+          >
+            <FolderOpen className="w-4 h-4 shrink-0" />
+            Projects
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSidebarOpen(false); setLocation("/website-generator"); }}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+            data-testid="nav-sidebar-code"
+          >
+            <Code2 className="w-4 h-4 shrink-0" />
+            Code
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSidebarOpen(false); setLocation("/artifacts"); }}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+            data-testid="nav-sidebar-artifacts"
+          >
+            <FileStack className="w-4 h-4 shrink-0" />
+            Artifacts
+          </button>
+          <Button onClick={createNewChat} className="w-full mt-1" size="sm" data-testid="button-new-chat">
             <Plus className="w-4 h-4 mr-2" />
-            New Chat
+            New chat
           </Button>
         </div>
 
-        <div className="flex gap-1 p-2 border-b border-border flex-shrink-0">
-          {["all", "manage"].map(tab => (
-            <button key={tab} onClick={() => setHistoryTab(tab)}
-              className={`flex-1 text-xs font-medium py-1.5 rounded transition-colors capitalize ${historyTab === tab ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"}`}
-              data-testid={`tab-history-${tab}`}
-            >
-              {tab}
-            </button>
-          ))}
+        <div className="px-3 pt-3 pb-1 flex items-center justify-between gap-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Recents</p>
+          <button
+            type="button"
+            className="text-[11px] text-primary font-medium shrink-0"
+            onClick={() => setHistoryTab(historyTab === "manage" ? "all" : "manage")}
+            data-testid="tab-history-manage"
+          >
+            {historyTab === "manage" ? "Done" : "Manage"}
+          </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -1701,17 +1739,16 @@ export default function Chat() {
           </div>
 
           <div className={`flex items-center gap-1.5 transition-all duration-200 ${headerIconsVisible ? "opacity-100 translate-x-0" : "opacity-0 translate-x-2 pointer-events-none"}`}>
-            <Link href="/live-session">
-              <Button variant="ghost" size="icon" title="Write My Note" data-testid="link-write-note">
-                <Mic className="w-4 h-4" />
-              </Button>
-            </Link>
-            <Link href="/dashboard">
-              <Button variant="ghost" size="icon" data-testid="link-dashboard"><Gauge className="w-4 h-4" /></Button>
-            </Link>
-            <Link href="/settings">
-              <Button variant="ghost" size="icon" data-testid="link-settings"><Settings className="w-4 h-4" /></Button>
-            </Link>
+            <Button
+              variant="ghost"
+              size="icon"
+              title="New chat"
+              aria-label="New chat"
+              data-testid="button-new-chat-header"
+              onClick={() => void createNewChat()}
+            >
+              <Plus className="w-5 h-5" />
+            </Button>
             <ThemeToggle />
           </div>
         </header>

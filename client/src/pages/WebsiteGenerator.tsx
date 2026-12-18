@@ -216,7 +216,7 @@ export default function WebsiteGenerator() {
   const selectedWebsiteData = websites.find((w: any) => w.id === selectedWebsite);
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background overflow-x-hidden max-w-[100vw]">
       {/* Header */}
       <div className="border-b border-border/50 bg-background/50 backdrop-blur-sm sticky top-0 z-10">
         <div className="max-w-full mx-auto px-4 sm:px-6 lg:px-8 py-4">
@@ -229,7 +229,7 @@ export default function WebsiteGenerator() {
             >
               <ChevronLeft className="h-5 w-5" />
             </Button>
-            <h1 className="text-2xl font-bold text-center flex-1">Website Generator</h1>
+            <h1 className="text-lg sm:text-2xl font-bold text-center flex-1 truncate px-1">Code · Website Generator</h1>
             <Button
               variant="outline"
               size="sm"
