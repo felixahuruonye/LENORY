@@ -250,6 +250,10 @@ export default function LiveSession() {
   const [topicName, setTopicName] = useState("");
   const [showShare, setShowShare] = useState(false);
   const [sharePublic, setSharePublic] = useState(false);
+  const [shareMode, setShareMode] = useState<"folder" | "pages">("folder");
+  const [sharePageIds, setSharePageIds] = useState<string[]>([]);
+  const [sharePreviewId, setSharePreviewId] = useState<string | null>(null);
+
   const [shareLink, setShareLink] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
@@ -948,6 +952,31 @@ export default function LiveSession() {
     }
     setIsSmartNoteRunning(true);
     try {
+      if (!navigator.onLine && user?.id && selectedNotebook && selectedTopic) {
+        await enqueueOfflineOperation({
+          userId: user.id,
+          operationId: `smart-note-${selectedTopic.id}-${selectedPageIndex}-${Date.now()}`,
+          entity: "live-session",
+          action: "smart-note",
+          recordId: selectedTopic.id,
+          payload: {
+            transcript: transcriptText.slice(0, 55000),
+            subject: selectedNotebook?.name || "",
+            lecturer: selectedNotebook?.meta?.lecturer || "",
+            topic: selectedTopic?.name || "",
+            date: new Date().toISOString().slice(0, 10),
+            photoCount: photos.length,
+            photoHints: photos.length ? `There are ${photos.length} board images.` : "",
+            segments: segments.slice(0, 200),
+            notebookId: selectedNotebook.id,
+            topicId: selectedTopic.id,
+            topicName: selectedTopic.name,
+            pageIndex: selectedPageIndex,
+          },
+        });
+        toast({ title: "Smart Note queued", description: "Will build Enhanced + Summary when you are back online." });
+        return;
+      }
       const res = await authFetch("/api/notes/smart-note", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -980,7 +1009,7 @@ export default function LiveSession() {
     } finally {
       setIsSmartNoteRunning(false);
     }
-  }, [recordingSource, selectedNotebook, selectedTopic, photos, segments, toast]);
+  }, [recordingSource, selectedNotebook, selectedTopic, photos, segments, toast, user?.id, selectedPageIndex]);
 
 
   const applyTopicPage = useCallback((page: TopicPage | null) => {
@@ -1803,29 +1832,76 @@ export default function LiveSession() {
     toast, refetchTopics, queryClient, applyTopicPage,
   ]);
 
+  const removeSmartNotePhoto = (index: number) => {
+    setPhotos((prev) => prev.filter((_, i) => i !== index));
+    setEnhancedNotes((prev) =>
+      prev
+        .replace(new RegExp(`\\[PHOTO\\s*${index + 1}\\]`, "gi"), "")
+        .replace(/\n{3,}/g, "\n\n")
+    );
+    toast({ title: "Photo removed", description: "Removed from this Smart Note page." });
+  };
+
+  const moveSmartNotePhoto = (index: number, dir: -1 | 1) => {
+    setPhotos((prev) => {
+      const next = [...prev];
+      const j = index + dir;
+      if (j < 0 || j >= next.length) return prev;
+      const tmp = next[index]; next[index] = next[j]; next[j] = tmp;
+      return next;
+    });
+  };
+
   const openShare = async (forcePublic?: boolean) => {
     if (!selectedNotebook) return;
     const isPublic = forcePublic !== undefined ? forcePublic : sharePublic;
     if (forcePublic !== undefined) setSharePublic(forcePublic);
+    setShareMode("folder");
+    setSharePageIds(topicPages.map((pg) => pg.id));
+    setSharePreviewId(topicPages[selectedPageIndex]?.id || topicPages[0]?.id || null);
     try {
       const res = await authFetch(`/api/kb/folders/${selectedNotebook.id}/share`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ permission: isPublic ? "public" : "private" }),
+        body: JSON.stringify({
+          permission: isPublic ? "public" : "private",
+          topicId: selectedTopic?.id,
+          pageIds: shareMode === "pages" ? sharePageIds : undefined,
+        }),
       });
       if (res.ok) {
         const data = await res.json();
         const token = data.shareToken || data.share_code;
-        setShareLink(`${window.location.origin}/shared/${token}`);
+        const base = `${window.location.origin}/shared/${token}`;
+        const q = new URLSearchParams();
+        if (selectedTopic?.id) q.set("topic", selectedTopic.id);
+        setShareLink(base + (q.toString() ? `?${q}` : ""));
       } else setShareLink(`${window.location.origin}/live-session`);
     } catch { setShareLink(`${window.location.origin}/live-session`); }
     setShowShare(true);
   };
 
+  const buildShareUrl = () => {
+    if (!shareLink) return "";
+    try {
+      const u = new URL(shareLink);
+      if (shareMode === "pages" && sharePageIds.length) {
+        u.searchParams.set("pages", sharePageIds.join(","));
+        if (selectedTopic?.id) u.searchParams.set("topic", selectedTopic.id);
+      } else {
+        u.searchParams.delete("pages");
+      }
+      return u.toString();
+    } catch {
+      return shareLink;
+    }
+  };
+
   const copyShare = async (target: "link" | "whatsapp" | "telegram" | "chat") => {
-    if (!shareLink) return;
-    if (target === "link" || target === "chat") { await navigator.clipboard.writeText(shareLink); toast({ title: "Link copied" }); }
-    else if (target === "whatsapp") window.open(`https://wa.me/?text=${encodeURIComponent(shareLink)}`, "_blank");
-    else if (target === "telegram") window.open(`https://t.me/share/url?url=${encodeURIComponent(shareLink)}`, "_blank");
+    const url = buildShareUrl();
+    if (!url) return;
+    if (target === "link" || target === "chat") { await navigator.clipboard.writeText(url); toast({ title: target === "chat" ? "Ready for Lenory Chat" : "Link copied", description: shareMode === "pages" ? `${sharePageIds.length} page(s) selected` : undefined }); }
+    else if (target === "whatsapp") window.open(`https://wa.me/?text=${encodeURIComponent(url)}`, "_blank");
+    else if (target === "telegram") window.open(`https://t.me/share/url?url=${encodeURIComponent(url)}`, "_blank");
   };
 
   const askLenory = () => {
@@ -2768,10 +2844,19 @@ export default function LiveSession() {
                         {photos.length > 0 && (
                           <div className="grid grid-cols-2 gap-2">
                             {photos.map((url, i) => (
-                              <button key={i} type="button" className="rounded-lg border overflow-hidden" onClick={() => window.open(url, "_blank")}>
-                                <img src={url} alt={`Board ${i + 1}`} className="w-full h-28 object-cover" />
-                                <p className="text-[10px] px-1.5 py-1 text-muted-foreground">PHOTO {i + 1}</p>
-                              </button>
+                              <div key={i} className="rounded-lg border overflow-hidden bg-card">
+                                <button type="button" className="w-full" onClick={() => window.open(url, "_blank")}>
+                                  <img src={url} alt={`Board ${i + 1}`} className="w-full h-28 object-cover" />
+                                </button>
+                                <div className="flex items-center justify-between gap-1 px-1.5 py-1">
+                                  <p className="text-[10px] text-muted-foreground">PHOTO {i + 1}</p>
+                                  <div className="flex gap-0.5">
+                                    <button type="button" className="text-[10px] px-1 rounded hover:bg-muted" onClick={() => moveSmartNotePhoto(i, -1)} disabled={i === 0}>↑</button>
+                                    <button type="button" className="text-[10px] px-1 rounded hover:bg-muted" onClick={() => moveSmartNotePhoto(i, 1)} disabled={i === photos.length - 1}>↓</button>
+                                    <button type="button" className="text-[10px] px-1 rounded text-destructive hover:bg-destructive/10" onClick={() => removeSmartNotePhoto(i)}>Del</button>
+                                  </div>
+                                </div>
+                              </div>
                             ))}
                           </div>
                         )}
@@ -3081,19 +3166,58 @@ export default function LiveSession() {
               <button type="button" role="switch" aria-checked={sharePublic} onClick={() => {
                   const next = !sharePublic;
                   setSharePublic(next);
-                  openShare(next);
+                  void openShare(next);
                 }} className={`w-11 h-6 rounded-full transition ${sharePublic ? "bg-primary" : "bg-muted"} relative`}>
                 <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition ${sharePublic ? "left-5" : "left-0.5"}`} />
               </button>
             </div>
-            <p className="text-xs text-muted-foreground">Private links require sign-in. Public previews hide original recordings unless explicitly shared.</p>
-            <div className="grid grid-cols-2 gap-2">
-              <Button variant="outline" className="gap-2" onClick={() => copyShare("chat")}><MessageSquare className="w-4 h-4" />Lenory Chat</Button>
-              <Button variant="outline" className="gap-2" onClick={() => copyShare("whatsapp")}>WhatsApp</Button>
-              <Button variant="outline" className="gap-2" onClick={() => copyShare("telegram")}>Telegram</Button>
-              <Button variant="outline" className="gap-2" onClick={() => copyShare("link")}><Link2 className="w-4 h-4" />Copy link</Button>
+
+            <div className="flex rounded-lg border p-0.5 bg-muted/30">
+              <button type="button" className={`flex-1 text-xs py-2 rounded-md font-medium ${shareMode === "folder" ? "bg-background shadow-sm" : "text-muted-foreground"}`} onClick={() => setShareMode("folder")}>Whole notebook</button>
+              <button type="button" className={`flex-1 text-xs py-2 rounded-md font-medium ${shareMode === "pages" ? "bg-background shadow-sm" : "text-muted-foreground"}`} onClick={() => setShareMode("pages")}>Share Page</button>
             </div>
-            {shareLink && <p className="text-xs break-all text-muted-foreground bg-muted/40 p-2 rounded-lg">{shareLink}</p>}
+
+            {shareMode === "pages" && (
+              <div className="space-y-2 max-h-48 overflow-y-auto rounded-lg border p-2">
+                <p className="text-[11px] text-muted-foreground px-1">Select pages to share. Preview content, then choose how to share.</p>
+                {topicPages.length === 0 && <p className="text-xs text-muted-foreground p-2">No pages in this topic yet.</p>}
+                {topicPages.map((pg) => {
+                  const checked = sharePageIds.includes(pg.id);
+                  return (
+                    <div key={pg.id} className="flex items-start gap-2 rounded-md hover:bg-muted/40 p-1.5">
+                      <input
+                        type="checkbox"
+                        className="mt-1 accent-primary"
+                        checked={checked}
+                        onChange={() => setSharePageIds((prev) => checked ? prev.filter((id) => id !== pg.id) : [...prev, pg.id])}
+                      />
+                      <button type="button" className="flex-1 text-left min-w-0" onClick={() => setSharePreviewId(pg.id)}>
+                        <p className="text-xs font-medium truncate">Page {pg.pageNumber}{pg.title ? ` · ${pg.title}` : ""}</p>
+                        <p className="text-[10px] text-muted-foreground truncate">{(pg.enhancedNotes || pg.formattedNotes || pg.transcript || "Empty").slice(0, 80)}</p>
+                      </button>
+                    </div>
+                  );
+                })}
+                {sharePreviewId && (
+                  <div className="rounded-md bg-muted/30 p-2 text-[11px] max-h-24 overflow-y-auto whitespace-pre-wrap">
+                    {(topicPages.find((x) => x.id === sharePreviewId)?.enhancedNotes
+                      || topicPages.find((x) => x.id === sharePreviewId)?.formattedNotes
+                      || topicPages.find((x) => x.id === sharePreviewId)?.transcript
+                      || "No preview").slice(0, 500)}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <p className="text-xs text-muted-foreground">Private links require sign-in. Public previews hide original recordings unless explicitly shared.</p>
+            <p className="text-xs font-medium">Choose how to share</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" className="gap-2" onClick={() => void copyShare("chat")}><MessageSquare className="w-4 h-4" />Lenory Chat</Button>
+              <Button variant="outline" className="gap-2" onClick={() => void copyShare("whatsapp")}>WhatsApp</Button>
+              <Button variant="outline" className="gap-2" onClick={() => void copyShare("telegram")}>Telegram</Button>
+              <Button variant="outline" className="gap-2" onClick={() => void copyShare("link")}><Link2 className="w-4 h-4" />Copy link</Button>
+            </div>
+            {(shareLink || buildShareUrl()) && <p className="text-xs break-all text-muted-foreground bg-muted/40 p-2 rounded-lg">{buildShareUrl()}</p>}
           </div>
         </div>
       )}

@@ -33,12 +33,30 @@ function parsePreview(file: SharedFile): { title: string; body: string } {
   return { title: file.name, body: raw };
 }
 
+
+function filterSharedPages(raw: string, pageIds: string[] | null, topicId: string | null, fileId: string): string {
+  if (!pageIds?.length) return raw;
+  if (topicId && fileId !== topicId) return raw;
+  try {
+    const j = JSON.parse(raw);
+    if (!j || typeof j !== "object") return raw;
+    if (Array.isArray(j.pages)) {
+      const pages = j.pages.filter((pg: any) => pageIds.includes(String(pg.id)));
+      return JSON.stringify({ ...j, version: 2, pages });
+    }
+  } catch {}
+  return raw;
+}
+
 export default function SharedFolder() {
   const { code } = useParams<{ code: string }>();
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user, isLoading: authLoading } = useAuth();
+  const pageIdsParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("pages") : null;
+  const topicParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("topic") : null;
+  const selectedPageIds = pageIdsParam ? pageIdsParam.split(",").map((s) => s.trim()).filter(Boolean) : null;
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["/api/kb/shared", code, user?.id || "anon"],
@@ -67,7 +85,10 @@ export default function SharedFolder() {
         navigate(`/login?next=${encodeURIComponent(`/shared/${code}`)}`);
         throw new Error("Sign in required to save");
       }
-      const res = await apiRequest("POST", `/api/kb/shared/${code}/save`);
+      const res = await apiRequest("POST", `/api/kb/shared/${code}/save`, {
+        pageIds: selectedPageIds || undefined,
+        topicId: topicParam || undefined,
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.message || "Couldn't save this notebook");
@@ -179,7 +200,9 @@ export default function SharedFolder() {
           <p className="text-sm text-muted-foreground text-center py-8">No topics in this notebook yet.</p>
         )}
         {(files || []).map((file: SharedFile) => {
-          const preview = parsePreview(file);
+          const filteredRaw = filterSharedPages(file.extracted_text || file.preview_notes || "", selectedPageIds, topicParam, file.id);
+          const preview = parsePreview({ ...file, extracted_text: filteredRaw, preview_notes: filteredRaw });
+          if (selectedPageIds && topicParam && file.id !== topicParam) return null;
           return (
             <Card key={file.id}>
               <CardContent className="p-4 space-y-2">
@@ -187,6 +210,9 @@ export default function SharedFolder() {
                   <FileText className="h-4 w-4 text-muted-foreground flex-shrink-0" />
                   <p className="font-medium text-sm truncate">{file.name}</p>
                 </div>
+                {selectedPageIds && (
+                  <p className="text-[10px] text-primary">{selectedPageIds.length} selected page(s) in this share</p>
+                )}
                 {preview.body && (
                   <div className="text-xs text-muted-foreground line-clamp-4 prose prose-sm dark:prose-invert max-w-none">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>

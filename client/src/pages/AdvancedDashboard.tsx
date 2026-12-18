@@ -75,7 +75,7 @@ export default function AdvancedDashboard() {
 
   const aiTools = [
     { id: "chat", name: "LENORY Chat", icon: MessageSquare, description: "Multi-mode conversational AI", color: "from-blue-500 to-cyan-500", href: "/chat", keywords: ["chat", "ask", "ai", "tutor", "help"] },
-    { id: "website", name: "Learn|Build App", icon: Code2, description: "AI-powered code & web generation", color: "from-green-500 to-emerald-500", href: "/website-builder", keywords: ["website", "code", "generate", "build", "web", "app", "builder"] },
+    { id: "lenory-apps", name: "Lenory Apps", icon: Code2, description: "Your LENORY apps hub (coming soon)", color: "from-green-500 to-emerald-500", href: "/dashboard", keywords: ["apps", "lenory", "tools", "hub"] },
     { id: "live", name: "Write My Note", icon: Mic, description: "Record, transcribe & format notes", color: "from-rose-500 to-pink-500", href: "/live-session", keywords: ["live", "session", "voice", "record", "transcribe", "note", "write"] },
     { id: "image", name: "Images", icon: ImageIcon, description: "Your pictures made in chat", color: "from-orange-500 to-red-500", href: "/image-gen", keywords: ["image", "generate", "photo", "visual", "art"] },
     { id: "memory", name: "Memory Panel", icon: Brain, description: "Learning memory system", color: "from-teal-500 to-cyan-500", href: "/memory", keywords: ["memory", "learn", "remember", "notes", "history"] },
@@ -88,7 +88,7 @@ export default function AdvancedDashboard() {
   const quickActions = [
     { label: "Ask LENORY", icon: MessageSquare, href: "/chat", color: "bg-blue-500/10" },
     { label: "Write My Note", icon: Mic, href: "/live-session", color: "bg-rose-500/10" },
-    { label: "Learn|Build App", icon: Code2, href: "/website-builder", color: "bg-emerald-500/10" },
+    { label: "Lenory Apps", icon: Code2, href: "/dashboard", color: "bg-emerald-500/10" },
     { label: "CBT Practice", icon: Sparkles, href: "/cbt-mode", color: "bg-amber-500/10" },
   ];
 
@@ -391,84 +391,18 @@ export default function AdvancedDashboard() {
           ))}
         </div>
 
-        {/* Learning Stats */}
+        {/* Lenory Apps */}
         <div className="mb-12">
           <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-            <TrendingUp className="h-5 w-5 text-primary" />
-            Your Learning Progress
+            <Code2 className="h-5 w-5 text-primary" />
+            Lenory Apps
           </h3>
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
-            {statsLoading ? (
-              <>{[1,2,3,4,5,6].map(i => <Skeleton key={i} className="h-20 rounded-lg" />)}</>
-            ) : (
-              <>
-                <Card className="p-4 text-center border-primary/20" data-testid="stat-chats">
-                  <MessageSquare className="h-5 w-5 mx-auto mb-1 text-blue-500" />
-                  <p className="text-2xl font-bold">{dashboardStats?.chatSessionsCount || 0}</p>
-                  <p className="text-xs text-muted-foreground">Chat Sessions</p>
-                </Card>
-                <Card className="p-4 text-center border-primary/20" data-testid="stat-exams">
-                  <Monitor className="h-5 w-5 mx-auto mb-1 text-amber-500" />
-                  <p className="text-2xl font-bold">{dashboardStats?.examResultsCount || 0}</p>
-                  <p className="text-xs text-muted-foreground">Exams Taken</p>
-                </Card>
-                <Card className="p-4 text-center border-primary/20" data-testid="stat-plans">
-                  <BookOpen className="h-5 w-5 mx-auto mb-1 text-green-500" />
-                  <p className="text-2xl font-bold">{dashboardStats?.studyPlansCount || 0}</p>
-                  <p className="text-xs text-muted-foreground">Study Plans</p>
-                </Card>
-                <Card className="p-4 text-center border-primary/20" data-testid="stat-websites">
-                  <Code2 className="h-5 w-5 mx-auto mb-1 text-emerald-500" />
-                  <p className="text-2xl font-bold">{dashboardStats?.websitesCount || 0}</p>
-                  <p className="text-xs text-muted-foreground">Apps/Websites</p>
-                </Card>
-                <Card className="p-4 text-center border-primary/20" data-testid="stat-images">
-                  <ImageIcon className="h-5 w-5 mx-auto mb-1 text-orange-500" />
-                  <p className="text-2xl font-bold">{dashboardStats?.imagesCount || 0}</p>
-                  <p className="text-xs text-muted-foreground">Images</p>
-                </Card>
-                <Card className="p-4 text-center border-primary/20" data-testid="stat-lessons">
-                  <Brain className="h-5 w-5 mx-auto mb-1 text-purple-500" />
-                  <p className="text-2xl font-bold">{dashboardStats?.lessonsCount || 0}</p>
-                  <p className="text-xs text-muted-foreground">Lessons</p>
-                </Card>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Search Categories */}
-        <div className="mb-12">
-          <h3 className="text-2xl font-bold mb-4 flex items-center gap-2">
-            <Search className="h-6 w-6 text-primary" />
-            What do you want to search today?
-          </h3>
-          <div className="flex gap-3 overflow-x-auto pb-2" ref={categoryScrollRef} data-testid="scroll-categories">
-            {searchCategories.map((cat) => {
-              if (cat.value !== 'all' && !showAllCategories) return null;
-              const CatIcon = cat.icon;
-              const categoryLinks: Record<string, string> = {
-                all: "/chat", chat: "/chat", memory: "/memory", notes: "/notes",
-                study_plan: "/study-plans", exam: "/cbt-mode", website: "/website-builder",
-                image: "/dashboard", project: "/project-workspace", lesson: "/chat",
-              };
-              return (
-                <Link key={cat.value} href={categoryLinks[cat.value] || "/chat"}>
-                  <button
-                    className="flex items-center gap-2 px-4 py-2 bg-secondary/50 hover:bg-secondary border border-primary/20 rounded-full whitespace-nowrap hover-elevate transition-all"
-                    data-testid={`button-category-${cat.value}`}
-                    onClick={(e) => {
-                      if (cat.value === 'all') { e.preventDefault(); setShowAllCategories(true); }
-                      else if (cat.value === 'chat') { e.preventDefault(); setShowChatHistoryModal(true); }
-                    }}
-                  >
-                    <CatIcon className="h-4 w-4" />
-                    {cat.label}
-                  </button>
-                </Link>
-              );
-            })}
-          </div>
+          <Card className="border-dashed border-primary/20">
+            <CardContent className="p-6 text-center space-y-2">
+              <p className="font-medium">Apps hub is on the way</p>
+              <p className="text-sm text-muted-foreground">Your installed LENORY tools and mini-apps will live here. Use search (All) to find features for now.</p>
+            </CardContent>
+          </Card>
         </div>
 
         {/* AI Tools Hub */}

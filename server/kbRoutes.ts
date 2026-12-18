@@ -313,8 +313,26 @@ export function registerKbRoutes(app: Express) {
         name: `${sourceFolder.name} (shared copy)`,
         description: sourceFolder.description || null,
       });
+      const pageIds: string[] = Array.isArray(req.body?.pageIds)
+        ? req.body.pageIds.map((x: any) => String(x)).filter(Boolean)
+        : (typeof req.body?.pageIds === "string"
+            ? String(req.body.pageIds).split(",").map((s: string) => s.trim()).filter(Boolean)
+            : []);
+      const topicId = req.body?.topicId ? String(req.body.topicId) : null;
       const sourceFiles = await storage.getKBFiles(sourceFolder.id);
+      let filesCopied = 0;
       for (const f of sourceFiles) {
+        if (topicId && f.id !== topicId && pageIds.length) continue;
+        let extracted = f.extracted_text;
+        if (pageIds.length && extracted) {
+          try {
+            const doc = JSON.parse(extracted);
+            if (doc && Array.isArray(doc.pages)) {
+              const pages = doc.pages.filter((pg: any) => pageIds.includes(String(pg.id)));
+              extracted = JSON.stringify({ ...doc, version: 2, pages });
+            }
+          } catch {}
+        }
         await storage.createKBFile({
           folder_id: newFolder.id,
           user_id: req.userId,
@@ -322,11 +340,12 @@ export function registerKbRoutes(app: Express) {
           file_type: f.file_type,
           mime_type: f.mime_type,
           file_size: f.file_size ?? f.size_bytes ?? 0,
-          extracted_text: f.extracted_text,
+          extracted_text: extracted,
           source_type: f.source_type || "shared_import",
         });
+        filesCopied += 1;
       }
-      res.status(201).json({ folder: newFolder, filesCopied: sourceFiles.length });
+      res.status(201).json({ folder: newFolder, filesCopied });
     } catch (error) {
       console.error("SAVE SHARED FOLDER ERROR:", error);
       res.status(500).json({ message: "Failed to save shared folder" });

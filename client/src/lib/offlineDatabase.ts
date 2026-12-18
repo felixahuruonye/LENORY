@@ -127,6 +127,7 @@ export async function getPendingOfflineOperations(userId: string): Promise<Offli
     if (operation.action === "create-folder" || operation.action === "create-project") return 0;
     if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task" || operation.action === "upload-media") return 1;
     if (operation.action === "update-file" || operation.action === "update-topic-page" || operation.action === "update-task") return 2;
+    if (operation.action === "smart-note") return 3;
     if (operation.action === "delete-project" || operation.action === "delete-task") return 3;
     return 4;
   };
@@ -369,6 +370,74 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           if (page.offlineDraftId) await deleteLocalRecord(userId, 'liveSessionDrafts', page.offlineDraftId);
           synced += 1; publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(30, 5 + Math.round((synced / total) * 25)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Uploading saved changes" });
         } else await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+      } catch (error) {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
+        break;
+      }
+      continue;
+    } else if (operation.entity === 'live-session' && operation.action === 'smart-note') {
+      url = '/api/notes/smart-note'; method = 'POST';
+      body = JSON.stringify({
+        transcript: payload.transcript || '',
+        subject: payload.subject || '',
+        lecturer: payload.lecturer || '',
+        topic: payload.topic || '',
+        date: payload.date || new Date().toISOString().slice(0, 10),
+        photoCount: payload.photoCount || 0,
+        photoHints: payload.photoHints || '',
+        segments: payload.segments || [],
+        source: 'lenory',
+      });
+      try {
+        await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
+        const response = await fetch(url, {
+          method, headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), 'Idempotency-Key': operation.operationId },
+          credentials: 'include', body, signal: createOfflineTimeoutSignal(),
+        });
+        if (response.ok) {
+          const data = await response.json().catch(() => ({}));
+          const enhanced = String(data.enhanced || data.notes || '').trim();
+          const summary = String(data.summary || '').trim();
+          // Merge into topic page content if notebook/topic provided
+          if (payload.notebookId && payload.topicId && (enhanced || summary)) {
+            try {
+              const fileRes = await fetch(`/api/kb/folders/${payload.notebookId}/files/${payload.topicId}`, {
+                headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) }, credentials: 'include', signal: createOfflineTimeoutSignal(),
+              });
+              if (fileRes.ok) {
+                const file = await fileRes.json();
+                let doc: any = {};
+                try { doc = JSON.parse(file.extracted_text || file.extractedText || '{}'); } catch { doc = {}; }
+                const pages = Array.isArray(doc.pages) ? doc.pages : [];
+                const idx = Math.min(Math.max(0, Number(payload.pageIndex) || 0), Math.max(0, pages.length - 1));
+                if (pages[idx]) {
+                  pages[idx] = {
+                    ...pages[idx],
+                    enhancedNotes: enhanced || pages[idx].enhancedNotes,
+                    summaryNotes: summary || pages[idx].summaryNotes,
+                    formattedNotes: [enhanced, summary ? `## Summary\n\n${summary}` : ''].filter(Boolean).join('\n\n---\n\n') || pages[idx].formattedNotes,
+                    recordingSource: 'lenory',
+                  };
+                  const content = JSON.stringify({ version: 2, pages });
+                  await fetch(`/api/kb/folders/${payload.notebookId}/files/${payload.topicId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}) },
+                    credentials: 'include',
+                    body: JSON.stringify({ name: file.name || payload.topicName || 'Topic', content }),
+                    signal: createOfflineTimeoutSignal(),
+                  });
+                }
+              }
+            } catch (mergeErr) {
+              console.warn('[LENORY offline] smart-note merge failed', mergeErr);
+            }
+          }
+          await completeOfflineOperation(userId, operation.operationId);
+          synced += 1;
+          publishOfflineSyncSnapshot({ phase: "syncing", percent: total ? Math.min(95, 5 + Math.round((synced / total) * 90)) : 8, completed: synced, total, remaining: Math.max(0, total - synced), stage: "Building Smart Notes" });
+        } else {
+          await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: 'HTTP ' + response.status });
+        }
       } catch (error) {
         await updateOfflineOperation(userId, operation.operationId, { status: 'pending', attempts: operation.attempts + 1, lastError: error instanceof Error ? error.message : 'Network unavailable' });
         break;
