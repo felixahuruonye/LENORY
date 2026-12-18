@@ -1007,11 +1007,20 @@ ${conversationSnippet}
 Respond with ONLY the title, no quotes or extra text.`
     });
 
-    const title = response.text?.trim() || "Chat";
+    let title = response.text?.trim() || "";
+    title = title.replace(/^["']|["']$/g, "").replace(/^Title:\s*/i, "").trim();
+    if (!title || /^(chat|new chat|conversation)$/i.test(title)) {
+      const firstUser = messages.find((m) => m.role === "user")?.content || "";
+      title = firstUser.replace(/\s+/g, " ").trim().slice(0, 42) || "Chat";
+      if (title.length === 42) title = title.replace(/\s+\S*$/, "") + "…";
+    }
     return title.substring(0, 50);
   } catch (error) {
     console.error("Error generating title:", error);
-    return "Chat";
+    const firstUser = messages.find((m) => m.role === "user")?.content || "";
+    let title = firstUser.replace(/\s+/g, " ").trim().slice(0, 42) || "Chat";
+    if (title.length === 42) title = title.replace(/\s+\S*$/, "") + "…";
+    return title;
   }
 }
 

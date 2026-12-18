@@ -225,9 +225,18 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   // incorrectly says browsing is switched off.
   const BROWSER_INTENT = /\b(browser|browse|website|web\s*page|open\s+https?|navigate|screenshot|live\s*view|click|fill\s+the\s+form|session|log ?in|sign ?in|account|portal|dashboard|registration|register|checkout|payment)\b|https?:\/\/|www\./i;
   const HEAVY_INTENT = /\b(pdf|docx|pptx|xlsx|file|download|generate|create|search|research|image|picture|diagram|code|run|execute|folder|notes?|knowledge base|browse|http|www\.)\b/i;
-  const SIMPLE_CHAT = lastUser.length < 280 && !HEAVY_INTENT.test(lastUser) && !BROWSER_INTENT.test(lastUser);
-  if (SIMPLE_CHAT && caps.toolAccess !== "always") defs = [];
-  else if (SIMPLE_CHAT && caps.toolAccess === "always") {
+  // Only strip tools for pure greetings / tiny chit-chat. Never tell the model
+  // "No tools are enabled" when the student has capabilities switched on.
+  const TOOLISH = /\b(search|google|browse|browser|web|image|picture|photo|file|pdf|docx|xlsx|code|run|save|folder|memory|tool|screenshot|navigate|download|generate|create|make|open|url|http|research|news|price|weather)\b/i;
+  const GREETING_ONLY = /^(hi|hello|hey|good\s*(morning|afternoon|evening)|how are you|thanks|thank you|ok|okay|yes|no|yo|sup)[.!?\s]*$/i;
+  const SIMPLE_CHAT = lastUser.length < 120 && GREETING_ONLY.test(lastUser.trim()) && !HEAVY_INTENT.test(lastUser) && !BROWSER_INTENT.test(lastUser) && !TOOLISH.test(lastUser);
+  if (SIMPLE_CHAT && caps.toolAccess !== "always") {
+    defs = [];
+  } else if (caps.toolAccess === "auto" && lastUser.length < 200 && !TOOLISH.test(lastUser) && !HEAVY_INTENT.test(lastUser) && !BROWSER_INTENT.test(lastUser)) {
+    // Keep a minimal tool set for short non-tool messages (latency), but never empty if any core cap is on
+    const keep = new Set(["web_search", "memory_search", "kb_search"]);
+    defs = defs.filter((d) => keep.has(d.schema.function.name) || d.intent.test(lastUser));
+  } else if (SIMPLE_CHAT && caps.toolAccess === "always") {
     defs = defs.filter((d) => d.intent.test(lastUser));
   }
   // If the user clearly wants the browser and Actions are on, always keep browser tools available

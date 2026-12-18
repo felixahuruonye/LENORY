@@ -220,31 +220,37 @@ export default function WebsiteGenerator() {
       {/* Header */}
       <div className="border-b border-border/50 bg-background/50 backdrop-blur-sm sticky top-0 z-10">
         <div className="max-w-full mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
             <Button
               variant="ghost"
               size="icon"
+              className="shrink-0"
               onClick={() => setLocation("/chat")}
               data-testid="button-back"
+              aria-label="Back to chat"
             >
               <ChevronLeft className="h-5 w-5" />
             </Button>
-            <h1 className="text-lg sm:text-2xl font-bold text-center flex-1 truncate px-1">Code · Website Generator</h1>
+            <div className="min-w-0 flex-1">
+              <h1 className="text-base sm:text-xl font-bold truncate">Code</h1>
+              <p className="text-[11px] text-muted-foreground truncate">Website generator</p>
+            </div>
             <Button
               variant="outline"
               size="sm"
+              className="shrink-0 text-xs px-2"
               onClick={() => setLocation("/website-menu")}
               data-testid="button-open-menu"
             >
-              Features Menu
+              Menu
             </Button>
           </div>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="max-w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      <div className="max-w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6">
           {/* Left Panel - Input & List */}
           <div className="lg:col-span-1 space-y-4">
             {/* Generate Form */}
@@ -386,7 +392,7 @@ export default function WebsiteGenerator() {
 
               {/* Tabs - Preview & Code */}
               <Tabs defaultValue="preview" className="space-y-0">
-                <TabsList className="grid w-full grid-cols-4">
+                <TabsList className="grid w-full grid-cols-4 h-auto min-h-9 text-[11px] sm:text-sm">
                   <TabsTrigger value="preview" data-testid="tab-preview">
                     <Eye className="h-4 w-4 mr-2" />
                     Preview

@@ -1171,7 +1171,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
       if (sessionId) {
         try {
           const session = await storage.getChatSession(sessionId);
-          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat")) {
+          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat" || session.title === "Chat")) {
             const updatedHistory = await storage.getChatMessagesBySession(sessionId);
             const smartTitle = await generateSmartChatTitle(updatedHistory.map(msg => ({ role: msg.role, content: msg.content })));
             await storage.updateChatSession(sessionId, { title: smartTitle });
@@ -1201,6 +1201,28 @@ Please try again. Your selected mode is still available unless Admin → Provide
   // ─── SHARED ASSISTANT ORCHESTRATOR (Chat + Live AI) ─────────────────────────
   
   // Authenticated download for locally stored assistant artifacts
+  app.get("/api/assistant/artifacts", supabaseAuth, async (req: any, res: Response) => {
+    try {
+      const { listUserArtifacts } = await import("./assistant/artifactStore");
+      const rows = listUserArtifacts(req.userId, Number(req.query.limit) || 100);
+      res.json({
+        success: true,
+        artifacts: rows.map((a) => ({
+          id: a.id,
+          name: a.fileName,
+          title: a.fileName,
+          mimeType: a.mimeType,
+          size: a.size,
+          url: `/api/assistant/artifacts/${a.id}`,
+          createdAt: new Date(a.createdAt).toISOString(),
+        })),
+      });
+    } catch (e: any) {
+      console.error("[artifacts list]", e);
+      res.status(500).json({ message: e?.message || "Failed to list artifacts" });
+    }
+  });
+
   app.get("/api/assistant/artifacts/:id", supabaseAuth, async (req: any, res: Response) => {
     try {
       const { readLocalArtifact } = await import("./assistant/artifactStore");
@@ -1544,7 +1566,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       if (sessionId) {
         try {
           const session = await storage.getChatSession(sessionId);
-          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat")) {
+          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat" || session.title === "Chat")) {
             const updatedHistory = await storage.getChatMessagesBySession(sessionId);
             const smartTitle = await generateSmartChatTitle(updatedHistory.map(msg => ({ role: msg.role, content: msg.content })));
             await storage.updateChatSession(sessionId, { title: smartTitle });

@@ -819,7 +819,7 @@ export default function Chat() {
     let sessionId = currentSessionId;
     if (!sessionId) {
       try {
-        const res = await apiRequest("POST", "/api/chat/sessions", { title: userContent.slice(0, 40), mode: "standard" });
+        const res = await apiRequest("POST", "/api/chat/sessions", { title: (userContent || "New Chat").replace(/\s+/g, " ").trim().slice(0, 42) || "New Chat", mode: "standard" });
         const newSession = await res.json();
         sessionId = newSession.id;
         switchToSession(sessionId);
@@ -1728,14 +1728,17 @@ export default function Chat() {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Header */}
         <header className="h-14 flex items-center justify-between px-3 bg-background/80 backdrop-blur-sm flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" onClick={() => setSidebarOpen(!sidebarOpen)} data-testid="button-toggle-sidebar">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Button variant="ghost" size="icon" className="shrink-0" onClick={() => setLocation("/dashboard")} aria-label="Back to dashboard" data-testid="button-back-dashboard">
+              <ArrowLeft className="w-5 h-5" />
+            </Button>
+            <Button variant="ghost" size="icon" className="shrink-0" onClick={() => setSidebarOpen(!sidebarOpen)} data-testid="button-toggle-sidebar">
               {sidebarOpen ? <ChevronLeft className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </Button>
-            <div className="flex items-center gap-1.5">
-              <Brain className="w-6 h-6 text-primary" />
-              <span className="font-bold text-sm">LENORY</span>
-              {isAdmin && <span className="text-[9px] font-bold bg-primary/20 text-primary px-1.5 py-0.5 rounded uppercase">Admin</span>}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Brain className="w-6 h-6 text-primary shrink-0" />
+              <span className="font-bold text-sm truncate">LENORY</span>
+              {isAdmin && <span className="text-[9px] font-bold bg-primary/20 text-primary px-1.5 py-0.5 rounded uppercase shrink-0">Admin</span>}
             </div>
           </div>
 

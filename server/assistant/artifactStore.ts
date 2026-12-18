@@ -134,3 +134,14 @@ export function readLocalArtifact(
   if (!art || art.userId !== userId) return null;
   return { art, buffer: fs.readFileSync(art.path) };
 }
+
+
+/** List non-expired artifacts for a user (newest first). */
+export function listUserArtifacts(userId: string, limit = 100): StoredArtifact[] {
+  loadIndex();
+  const now = Date.now();
+  return [...index.values()]
+    .filter((a) => a.userId === userId && a.expiresAt > now)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, Math.max(1, Math.min(limit, 500)));
+}

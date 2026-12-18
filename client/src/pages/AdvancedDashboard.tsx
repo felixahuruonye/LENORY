@@ -75,7 +75,7 @@ export default function AdvancedDashboard() {
 
   const aiTools = [
     { id: "chat", name: "LENORY Chat", icon: MessageSquare, description: "Multi-mode conversational AI", color: "from-blue-500 to-cyan-500", href: "/chat", keywords: ["chat", "ask", "ai", "tutor", "help"] },
-    { id: "lenory-apps", name: "Lenory Apps", icon: Code2, description: "Your LENORY apps hub (coming soon)", color: "from-green-500 to-emerald-500", href: "/dashboard", keywords: ["apps", "lenory", "tools", "hub"] },
+    { id: "lenory-apps", name: "Lenory Apps", icon: Code2, description: "Upcoming — apps built into LENORY", color: "from-green-500 to-emerald-500", href: "/dashboard", keywords: ["apps", "lenory", "tools", "hub", "upcoming"] },
     { id: "live", name: "Write My Note", icon: Mic, description: "Record, transcribe & format notes", color: "from-rose-500 to-pink-500", href: "/live-session", keywords: ["live", "session", "voice", "record", "transcribe", "note", "write"] },
     { id: "image", name: "Images", icon: ImageIcon, description: "Your pictures made in chat", color: "from-orange-500 to-red-500", href: "/image-gen", keywords: ["image", "generate", "photo", "visual", "art"] },
     { id: "memory", name: "Memory Panel", icon: Brain, description: "Learning memory system", color: "from-teal-500 to-cyan-500", href: "/memory", keywords: ["memory", "learn", "remember", "notes", "history"] },
@@ -399,8 +399,8 @@ export default function AdvancedDashboard() {
           </h3>
           <Card className="border-dashed border-primary/20">
             <CardContent className="p-6 text-center space-y-2">
-              <p className="font-medium">Apps hub is on the way</p>
-              <p className="text-sm text-muted-foreground">Your installed LENORY tools and mini-apps will live here. Use search (All) to find features for now.</p>
+              <p className="font-medium">Upcoming</p>
+              <p className="text-sm text-muted-foreground">LENORY Apps will appear here soon — curated study and productivity apps built into LENORY.</p>
             </CardContent>
           </Card>
         </div>

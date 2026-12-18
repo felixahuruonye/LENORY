@@ -58,18 +58,18 @@ export function LenoryMarkdown({
   if (!content) return null;
   return (
     <div
-      className="prose prose-sm dark:prose-invert max-w-none overflow-x-hidden
-      prose-p:my-2 prose-p:leading-relaxed
-      prose-headings:my-3 prose-headings:font-semibold
-      prose-h1:text-xl prose-h2:text-lg prose-h3:text-base
-      prose-ul:my-2 prose-ol:my-2 prose-li:my-1
+      className="prose dark:prose-invert max-w-none overflow-x-hidden text-[16px] sm:text-[17px] leading-7
+      prose-p:my-2.5 prose-p:leading-7 prose-p:text-[16px] sm:prose-p:text-[17px]
+      prose-headings:my-3.5 prose-headings:font-semibold prose-headings:tracking-tight
+      prose-h1:text-2xl prose-h2:text-xl prose-h3:text-lg prose-h4:text-base
+      prose-ul:my-2.5 prose-ol:my-2.5 prose-li:my-1.5
       prose-blockquote:border-l-primary prose-blockquote:bg-primary/5 prose-blockquote:py-1 prose-blockquote:px-4 prose-blockquote:rounded-r-lg prose-blockquote:not-italic
       prose-strong:text-foreground prose-strong:font-semibold
       prose-a:text-primary
       prose-hr:my-4 prose-hr:border-border
-      prose-table:my-0
-      prose-th:bg-muted/50 prose-th:px-3 prose-th:py-2 prose-th:text-left
-      prose-td:px-3 prose-td:py-2 prose-td:border-border"
+      prose-table:my-0 prose-table:text-[15px]
+      prose-th:bg-muted/50 prose-th:px-3 prose-th:py-2.5 prose-th:text-left
+      prose-td:px-3 prose-td:py-2.5 prose-td:border-border"
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
@@ -89,8 +89,12 @@ export function LenoryMarkdown({
           },
           table({ children }) {
             return (
-              <div className="overflow-x-auto my-3 -mx-1 px-1 rounded-lg border border-border">
-                <table className="min-w-full text-sm">{children}</table>
+              <div
+                className="my-3 -mx-1 px-1 rounded-lg border border-border overflow-x-auto overscroll-x-contain touch-pan-x"
+                style={{ WebkitOverflowScrolling: "touch" }}
+                onTouchStart={(e) => e.stopPropagation()}
+              >
+                <table className="min-w-full text-[15px]">{children}</table>
               </div>
             );
           },
