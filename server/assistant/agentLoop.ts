@@ -7,7 +7,7 @@
  * a file/folder/save that no successful tool call produced, it is made to
  * correct itself, and if it still doesn't, an honest notice is appended.
  */
-import { chatWithLane, type AgentMsg, type ToolSchema, type ChatLane } from "../aiRouter";
+import { chatWithLane, chatWithLaneStream, type AgentMsg, type ToolSchema, type ChatLane, type StreamHandlers } from "../aiRouter";
 import type { ArtifactRef, AssistantStatus, Citation, ToolContext, ToolResult } from "./types";
 import { isWebSearchExhausted } from "../aiRouter";
 import { loadUserCapabilities, sanitizeCapabilities, type UserCapabilities } from "./capabilities";
@@ -36,10 +36,17 @@ export interface AgentInput {
   capabilities?: Partial<UserCapabilities> | null;
   sessionId?: string | null;
   onStatus?: (status: AssistantStatus, detail?: string) => void;
-  /** Stream answer tokens to the chat client as they become available */
+  /** Stream answer tokens to the chat client as they become available (native provider stream only) */
   onToken?: (token: string) => void;
   /** Return true when the student stopped the request / disconnected */
   isCancelled?: () => boolean;
+  /** AbortSignal tied to client disconnect — cancels in-flight provider streams */
+  abortSignal?: AbortSignal;
+  /**
+   * When true, suppress onToken during model generation so a verification pass
+   * can revise the answer before anything is painted (math / code-sensitive).
+   */
+  deferStreaming?: boolean;
 }
 export interface AgentResult {
   answer: string;
@@ -51,6 +58,8 @@ export interface AgentResult {
   folders: { id: string; name: string }[];
   cancelled?: boolean;
   steps?: number;
+  /** True when native provider tokens were forwarded during generation */
+  streamedTokens?: boolean;
   images?: { url: string; title: string; id?: string }[];
   confirmations?: { token: string; kind: string; name: string; warning: string }[];
 }
@@ -287,7 +296,18 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
       // A clear request for a picture MUST go through the image tool: small models otherwise just say "here it is".
       const forceDiagram = step === 0 && DIAGRAM_INTENT.test(lastUser) && schemas.some((t) => t.function.name === "generate_diagram");
       const forceImage = !forceDiagram && step === 0 && IMAGE_INTENT.test(lastUser) && schemas.some((t) => t.function.name === "generate_image") && !/\b(edit|upscale|remove|erase|replace|recolor)\b/i.test(lastUser);
-      out = await chatWithLane(messages as any, schemas, lane, heavy, forceDiagram ? "generate_diagram" : forceImage ? "generate_image" : undefined);
+      const streamHandlers: StreamHandlers = {
+        onToken: input.deferStreaming ? undefined : input.onToken,
+        isCancelled: input.isCancelled,
+        signal: input.abortSignal,
+      };
+      // Native streaming only when this turn needs no tools (tool_calls require a full non-stream response).
+      if (schemas.length === 0 && !forceDiagram && !forceImage) {
+        const streamed = await chatWithLaneStream(messages as any, lane, heavy, streamHandlers);
+        out = { content: streamed.content, toolCalls: streamed.toolCalls, rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
+      } else {
+        out = await chatWithLane(messages as any, schemas, lane, heavy, forceDiagram ? "generate_diagram" : forceImage ? "generate_image" : undefined);
+      }
     } catch (laneErr: any) {
       // If we already produced images/files earlier in this run, do not wipe them with a lane error.
       if (images.length || artifacts.length) {
@@ -310,8 +330,13 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
       } else {
         // Fast/Ultra: one plain completion without tools so image-tool follow-ups don't kill the mode
         try {
-          out = await chatWithLane(messages as any, [], lane, false);
-          console.warn(`[${lane}] tool-round failed, plain retry ok:`, String(laneErr?.message || "").slice(0, 120));
+          const streamed = await chatWithLaneStream(messages as any, lane, false, {
+            onToken: input.deferStreaming ? undefined : input.onToken,
+            isCancelled: input.isCancelled,
+            signal: input.abortSignal,
+          });
+          out = { content: streamed.content, toolCalls: [], rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
+          console.warn(`[${lane}] tool-round failed, plain stream retry ok:`, String(laneErr?.message || "").slice(0, 120));
         } catch {
           if (lastImageFail) {
             answer = `Image generation did not complete: ${lastImageFail}\n\nYour chat mode (${lane}) is still available — this was only the image provider/tool step.`;
@@ -391,16 +416,9 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   if (lastImageFail && !images.length && !answer.includes(lastImageFail.slice(0, 40))) {
     answer = `${answer.trim()}\n\n**Why the image failed:** ${lastImageFail}`.trim();
   }
-  // Progressive paint: forward the final answer in small chunks so the client
-  // can render before the done event (model APIs here are still non-streaming).
-  if (input.onToken && answer && !input.isCancelled?.()) {
-    const chunkSize = 24;
-    for (let i = 0; i < answer.length; i += chunkSize) {
-      if (input.isCancelled?.()) break;
-      input.onToken(answer.slice(i, i + chunkSize));
-    }
-  }
-  return { answer, artifacts, citations, toolsUsed, failedTools, modelUsed, folders, steps: stepsRun, images, confirmations };
+  // Non-streamed answers (tool rounds / deferred verification): do NOT simulate tokens.
+  // Callers that deferred streaming may emit the final text themselves after verification.
+  return { answer, artifacts, citations, toolsUsed, failedTools, modelUsed, folders, steps: stepsRun, images, confirmations, streamedTokens: !input.deferStreaming && schemas.length === 0 };
 }
 
 export const __defsForTest = () => DEFS;

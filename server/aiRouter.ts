@@ -589,6 +589,232 @@ async function callOpenAICompatibleTools(
   };
 }
 
+
+/** Callbacks for native provider token streaming (not simulated post-hoc chunks). */
+export type StreamHandlers = {
+  onToken?: (token: string) => void;
+  isCancelled?: () => boolean;
+  /** Abort in-flight provider HTTP when the client disconnects. */
+  signal?: AbortSignal;
+};
+
+function assertNotCancelled(handlers?: StreamHandlers) {
+  if (handlers?.isCancelled?.() || handlers?.signal?.aborted) {
+    const err = new Error("STREAM_CANCELLED");
+    (err as any).code = "STREAM_CANCELLED";
+    throw err;
+  }
+}
+
+/** OpenAI-compatible SSE streaming (Groq + OpenRouter). Text-only — no tools. */
+async function streamOpenAICompatible(
+  baseUrl: string,
+  apiKey: string,
+  spec: ModelSpec,
+  messages: AgentMsg[],
+  extraHeaders: Record<string, string> | undefined,
+  handlers?: StreamHandlers,
+): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any }> {
+  const body: any = {
+    model: spec.model,
+    messages,
+    temperature: 0.4,
+    max_tokens: spec.provider === "groq" ? 2800 : 5000,
+    stream: true,
+  };
+  const res = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", ...(extraHeaders || {}) },
+    body: JSON.stringify(body),
+    signal: handlers?.signal,
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    handleProviderHttpError(spec, res.status, errText, res.headers);
+    throw new Error(`${spec.label} error ${res.status}: ${errText.slice(0, 300)}`);
+  }
+  if (!res.body) throw new Error(`${spec.label} returned no stream body`);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let finish = "";
+
+  try {
+    while (true) {
+      assertNotCancelled(handlers);
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(":")) continue;
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (payload === "[DONE]") continue;
+        let parsed: any;
+        try { parsed = JSON.parse(payload); } catch { continue; }
+        const choice = parsed.choices?.[0];
+        if (!choice) continue;
+        if (choice.finish_reason) finish = choice.finish_reason;
+        const delta = choice.delta?.content;
+        if (typeof delta === "string" && delta.length) {
+          content += delta;
+          handlers?.onToken?.(delta);
+        }
+      }
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+
+  if (finish === "content_filter") {
+    throw new Error(`${spec.label} flagged/refused this request - switching model`);
+  }
+  if (!content.trim()) throw new Error(`${spec.label} returned an empty stream`);
+  return {
+    content,
+    toolCalls: [],
+    rawAssistant: { role: "assistant", content },
+  };
+}
+
+/** Gemini streamGenerateContent (SSE). Text-only — tools use non-streaming path. */
+async function streamGemini(
+  spec: ModelSpec,
+  messages: AgentMsg[],
+  handlers?: StreamHandlers,
+): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any }> {
+  const key = process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("No Gemini API key configured");
+  const contents: any[] = [];
+  let system = "";
+  for (const m of messages as any[]) {
+    if (m.role === "system") { system += (system ? "\n\n" : "") + m.content; continue; }
+    if (m.role === "user") { contents.push({ role: "user", parts: [{ text: String(m.content ?? "") }] }); continue; }
+    if (m.role === "assistant") {
+      const parts = m._geminiParts || (m.content ? [{ text: m.content }] : []);
+      if (parts.length) contents.push({ role: "model", parts });
+      continue;
+    }
+    // Tool messages are not expected on the pure-text stream path.
+  }
+  if (!contents.length) contents.push({ role: "user", parts: [{ text: "Hello" }] });
+  const body: any = { contents, generationConfig: { temperature: 0.4, maxOutputTokens: 8192 } };
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${spec.model}:streamGenerateContent?alt=sse`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify(body),
+      signal: handlers?.signal,
+    },
+  );
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    if (res.status === 429 || res.status === 403) setCooldown(spec, parseRetryDelaySeconds(text) ?? parseTryAgainSeconds(text) ?? (/per day|daily/i.test(text) ? 3600 : 60), `HTTP ${res.status}: ${text.slice(0, 200)}`);
+    else handleProviderHttpError(spec, res.status, text, res.headers);
+    throw new Error(`${spec.label} error ${res.status}: ${text.slice(0, 300)}`);
+  }
+  if (!res.body) throw new Error(`${spec.label} returned no stream body`);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  const allParts: any[] = [];
+
+  try {
+    while (true) {
+      assertNotCancelled(handlers);
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(":")) continue;
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        let data: any;
+        try { data = JSON.parse(payload); } catch { continue; }
+        if (data.promptFeedback?.blockReason) throw new Error(`${spec.label} flagged this request (${data.promptFeedback.blockReason}) - switching model`);
+        const cand = data.candidates?.[0];
+        if (cand?.finishReason === "SAFETY" || cand?.finishReason === "PROHIBITED_CONTENT") {
+          throw new Error(`${spec.label} flagged this request - switching model`);
+        }
+        const parts: any[] = cand?.content?.parts || [];
+        for (const p of parts) {
+          if (typeof p.text === "string" && p.text.length && !p.thought) {
+            content += p.text;
+            allParts.push(p);
+            handlers?.onToken?.(p.text);
+          }
+        }
+      }
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+
+  if (!content.trim()) throw new Error(`${spec.label} returned an empty stream`);
+  return {
+    content,
+    toolCalls: [],
+    rawAssistant: { role: "assistant", content, _geminiParts: allParts.length ? allParts : [{ text: content }] },
+  };
+}
+
+/**
+ * Native token streaming for a lane when NO tools are required.
+ * Uses provider stream APIs (OpenAI SSE / Gemini streamGenerateContent).
+ * Tool-calling rounds must use chatWithLane (non-streaming) so tool_calls stay intact.
+ */
+export async function chatWithLaneStream(
+  messages: AgentMsg[],
+  lane: ChatLane,
+  heavy: boolean,
+  handlers?: StreamHandlers,
+): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any; modelUsed: string; streamed: true }> {
+  const trail: string[] = [];
+  for (const spec of laneChain(lane, heavy)) {
+    if (!laneKeyOk(spec)) { trail.push(`${spec.label} (no key)`); continue; }
+    if (isDead(spec)) { trail.push(`${spec.label} (unavailable: model id)`); continue; }
+    if (isOnCooldown(spec)) { trail.push(`${spec.label} (resting)`); continue; }
+    try { await throttle(spec.provider); } catch {
+      trail.push(`${spec.label} (busy this request)`); continue;
+    }
+    try {
+      assertNotCancelled(handlers);
+      let out: { content: string; toolCalls: ToolCall[]; rawAssistant: any };
+      if (spec.provider === "gemini") {
+        out = await streamGemini(spec, messages, handlers);
+      } else {
+        const key = spec.provider === "openrouter" ? process.env.OPENROUTER_API_KEY! : process.env.GROQ_API_KEY!;
+        const base = spec.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.groq.com/openai/v1";
+        const extra = spec.provider === "openrouter" ? { "HTTP-Referer": "https://lenory.app", "X-Title": "LENORY AI" } : undefined;
+        out = await streamOpenAICompatible(base, key, spec, messages, extra, handlers);
+      }
+      return { ...out, modelUsed: spec.label, streamed: true };
+    } catch (e: any) {
+      if (e?.code === "STREAM_CANCELLED" || String(e?.message || "") === "STREAM_CANCELLED") throw e;
+      trail.push(`${spec.label}: ${String(e?.message || "").slice(0, 80)}`);
+      console.warn(`[lane ${lane} stream] ${spec.label} failed, trying next:`, e?.message);
+    }
+  }
+  const laneNow = getLaneStatuses().find((l) => l.lane === lane);
+  const hard = (laneNow && !laneNow.available) || trail.some((x) => /HTTP 402|HTTP 403|resting|no key|unavailable: model id/i.test(x));
+  const code = hard ? "LANE_UNAVAILABLE" : "LANE_TEMPORARY";
+  throw new Error(`${code}:${lane}:${trail.join(" | ")}`);
+}
+
 export async function chatWithToolsFailover(
   messages: AgentMsg[],
   tools: ToolSchema[],

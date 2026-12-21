@@ -105,7 +105,7 @@ export interface IStorage {
 
   // Chat message operations
   getChatMessagesByUser(userId: string, limit?: number): Promise<ChatMessage[]>;
-  getChatMessagesBySession(sessionId: string): Promise<ChatMessage[]>;
+  getChatMessagesBySession(sessionId: string, limit?: number): Promise<ChatMessage[]>;
   getChatMessagesBySessionAfter(sessionId: string, after: Date): Promise<ChatMessage[]>;
   createChatMessage(message: InsertChatMessage): Promise<ChatMessage>;
   deleteChatMessagesByUser(userId: string): Promise<void>;
@@ -440,7 +440,14 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(chatMessages).where(eq(chatMessages.userId, userId)).orderBy(chatMessages.createdAt).limit(limit);
   }
 
-  async getChatMessagesBySession(sessionId: string): Promise<ChatMessage[]> {
+  async getChatMessagesBySession(sessionId: string, limit?: number): Promise<ChatMessage[]> {
+    if (limit && limit > 0) {
+      const rows = await db.select().from(chatMessages)
+        .where(eq(chatMessages.sessionId, sessionId))
+        .orderBy(desc(chatMessages.createdAt))
+        .limit(limit);
+      return rows.reverse();
+    }
     return await db.select().from(chatMessages).where(eq(chatMessages.sessionId, sessionId)).orderBy(chatMessages.createdAt);
   }
 
@@ -1983,18 +1990,29 @@ class SupabaseStorage extends DatabaseStorage {
     } as ChatMessage;
   }
 
-  async getChatMessagesBySession(sessionId: string): Promise<ChatMessage[]> {
+  async getChatMessagesBySession(sessionId: string, limit?: number): Promise<ChatMessage[]> {
     if (supabaseDb) {
       try {
-        const { data, error } = await supabaseDb
-          .from('chat_messages').select('*').eq('session_id', sessionId)
-          .order('created_at', { ascending: true });
-        if (!error && data) {
-          return data.map((m: any) => ({
-            id: m.id, userId: m.user_id, sessionId: m.session_id, role: m.role, content: m.content,
-            attachments: m.attachments ? (typeof m.attachments === 'string' ? JSON.parse(m.attachments) : m.attachments) : null,
-            createdAt: new Date(m.created_at),
-          })) as ChatMessage[];
+        let q = supabaseDb.from('chat_messages').select('*').eq('session_id', sessionId);
+        if (limit && limit > 0) {
+          // Newest-first with limit, then reverse to chronological order for the model.
+          const { data, error } = await q.order('created_at', { ascending: false }).limit(limit);
+          if (!error && data) {
+            return data.reverse().map((m: any) => ({
+              id: m.id, userId: m.user_id, sessionId: m.session_id, role: m.role, content: m.content,
+              attachments: m.attachments ? (typeof m.attachments === 'string' ? JSON.parse(m.attachments) : m.attachments) : null,
+              createdAt: new Date(m.created_at),
+            })) as ChatMessage[];
+          }
+        } else {
+          const { data, error } = await q.order('created_at', { ascending: true });
+          if (!error && data) {
+            return data.map((m: any) => ({
+              id: m.id, userId: m.user_id, sessionId: m.session_id, role: m.role, content: m.content,
+              attachments: m.attachments ? (typeof m.attachments === 'string' ? JSON.parse(m.attachments) : m.attachments) : null,
+              createdAt: new Date(m.created_at),
+            })) as ChatMessage[];
+          }
         }
       } catch {}
     }

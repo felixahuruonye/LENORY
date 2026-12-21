@@ -779,8 +779,14 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
     const sendStatus = (status: string, estimatedTimeRemaining?: number, detail?: string) => {
       if (wantsStream && streamOpen && !clientGone) res.write(`data: ${JSON.stringify({ type: "status", status, detail, estimatedTimeRemaining })}\n\n`);
     };
-    const sendToken = (token: string) => {
-      if (wantsStream && streamOpen && !clientGone && token) res.write(`data: ${JSON.stringify({ type: "token", token })}\n\n`);
+    const sendToken = (token: string, meta?: { native?: boolean }) => {
+      if (!(wantsStream && streamOpen && !clientGone && token)) return;
+      if (meta?.native && !perf.providerFirstToken) perf.providerFirstToken = Date.now();
+      if (!perf.backendFirstTokenSent) perf.backendFirstTokenSent = Date.now();
+      if (meta?.native) perf.nativeStream = 1;
+      res.write(`data: ${JSON.stringify({ type: "token", token })}\n\n`);
+      // Encourage immediate flush through Node's response stream.
+      try { (res as any).flush?.(); } catch {}
     };
     const sendPerf = () => {
       if (!(wantsStream && streamOpen && !clientGone)) return;
@@ -790,17 +796,38 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
         requestId,
         timings: {
           requestReceived: perf.requestReceived,
-          authDone: perf.authDone,
           streamOpened: perf.streamOpened,
           contextDone: perf.contextDone,
           providerStarted: perf.providerStarted,
-          firstToken: perf.firstToken,
+          providerFirstToken: perf.providerFirstToken ?? null,
+          backendFirstTokenSent: perf.backendFirstTokenSent ?? null,
           generationDone: perf.generationDone,
           persistenceDone: perf.persistenceDone,
           totalMs: now - perf.requestReceived,
+          // Simulated post-hoc chunking is never reported as providerFirstToken.
+          nativeStream: !!perf.nativeStream,
         },
       })}\n\n`);
     };
+    // Keepalive every 15s so proxies do not drop idle SSE while tools run.
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    const startHeartbeat = () => {
+      if (!wantsStream || heartbeatTimer) return;
+      heartbeatTimer = setInterval(() => {
+        if (clientGone || res.writableEnded) {
+          if (heartbeatTimer) clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+          return;
+        }
+        if (streamOpen) {
+          try { res.write(`: keepalive ${Date.now()}\n\n`); } catch {}
+        }
+      }, 15000);
+    };
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    };
+    res.on("close", () => { stopHeartbeat(); });
     try {
       const userId = req.userId;
       let { content, sessionId, context: extraContext, isAdvanced, overrideResponse, isLongPaste } = req.body;
@@ -831,10 +858,16 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
         currentSession = newSession;
       }
       const userMsgPromise = storage.createChatMessage({ userId, sessionId: sessionId || null, role: "user", content, attachments: null });
-      const currentSessionMessages = sessionId ? await storage.getChatMessagesBySession(sessionId) : [];
+      // DB-level limit (newest 48), reversed to chronological — avoids loading entire sessions.
+      const HISTORY_LIMIT = 48;
+      const currentSessionMessages = sessionId ? await storage.getChatMessagesBySession(sessionId, HISTORY_LIMIT) : [];
       await userMsgPromise.catch((e: any) => console.warn("[chat/send] user message persist failed:", e?.message || e));
-      // Bound history so we do not ship entire long sessions into the model context.
-      const history = currentSessionMessages.slice(-48);
+      let history = [...currentSessionMessages];
+      // Ensure the current user turn is present exactly once (race-safe if insert lags the select).
+      const last = history[history.length - 1];
+      if (!last || last.role !== "user" || String(last.content || "") !== String(content)) {
+        history = [...history.filter((m: any) => !(m.role === "user" && String(m.content || "") === String(content))), { role: "user", content, userId, sessionId, id: "pending", createdAt: new Date() } as any];
+      }
       let kbFolderContext = "";
       if (currentSession?.summary?.startsWith("KBFOLDER:")) {
         const folderId = currentSession.summary.substring("KBFOLDER:".length).split(":")[0];
@@ -1090,7 +1123,13 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           const endJob = trackJob(`chat:${laneId}`);
           try {
           perf.providerStarted = Date.now();
-          let firstTokenSent = false;
+          startHeartbeat();
+          const needsVerification = isAnswerSensitiveQuestion(content);
+          // Abort provider streams when the client disconnects mid-generation.
+          const providerAbort = new AbortController();
+          const onClientClose = () => { try { providerAbort.abort(); } catch {} };
+          res.on("close", onClientClose);
+          let firstNativeToken = false;
           agentRes = await runToolAgent({
             userId,
             systemMessage,
@@ -1101,16 +1140,19 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             capabilities: sanitizeCapabilities(req.body?.capabilities),
             sessionId,
             onStatus: (st, d) => sendStatus(st, 6, d),
+            // Defer painting for answer-sensitive turns until after verification.
+            deferStreaming: needsVerification,
             onToken: (token) => {
-              if (!firstTokenSent) {
-                firstTokenSent = true;
-                perf.firstToken = Date.now();
+              if (!firstNativeToken) {
+                firstNativeToken = true;
                 sendStatus("writing", 4);
               }
-              sendToken(token);
+              sendToken(token, { native: true });
             },
             isCancelled: () => clientGone,
+            abortSignal: providerAbort.signal,
           });
+          try { res.off?.("close", onClientClose); } catch {}
           perf.generationDone = Date.now();
           endJob(true);
           } catch (agentErr) { endJob(false); throw agentErr; }
@@ -1191,7 +1233,23 @@ Please try again. Your selected mode is still available unless Admin → Provide
           }
         }
       }
-      sendStatus("writing", 6);
+      // If verification deferred streaming, deliver the verified final answer now.
+      // If native tokens already painted, do not re-emit (would duplicate / contradict).
+      if (wantsStream && streamOpen && !clientGone) {
+        const alreadyStreamed = !!(agentRes && agentRes.streamedTokens);
+        if (!alreadyStreamed && aiResponse) {
+          sendStatus("writing", 4);
+          // Deliver in moderate chunks only as transport for the *final* verified text
+          // (not as fake provider streaming). providerFirstToken stays unset.
+          const chunk = 64;
+          for (let i = 0; i < aiResponse.length; i += chunk) {
+            if (clientGone) break;
+            sendToken(aiResponse.slice(i, i + chunk), { native: false });
+          }
+        } else if (alreadyStreamed) {
+          sendStatus("writing", 2);
+        }
+      }
 
       try {
         await storage.createMemoryEntry({ userId, type: "chat_interaction", data: { userMessage: content.substring(0, 500), aiResponse: aiResponse.substring(0, 500), timestamp: new Date().toISOString() } });
@@ -1228,6 +1286,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
       const finalPayload = { success: true, message: aiResponse, sources: searchSources.length > 0 ? searchSources : undefined, artifacts: agentArtifacts.length ? agentArtifacts : undefined, toolsUsed: agentTools.length ? agentTools : undefined, folders: agentFolders.length ? agentFolders : undefined, requestId };
       if (wantsStream) {
         try { sendPerf(); } catch {}
+        stopHeartbeat();
         res.write(`data: ${JSON.stringify({ type: "done", ...finalPayload })}\n\n`);
         return res.end();
       }
@@ -1236,7 +1295,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
       console.error("🔥 /api/chat/send crashed:", error);
       logAdminError("/api/chat/send", error);
       if (wantsStream && streamOpen) {
-        try { res.write(`data: ${JSON.stringify({ type: "error", message: "Failed to send message. Please try again." })}\n\n`); res.end(); } catch {}
+        try { stopHeartbeat(); res.write(`data: ${JSON.stringify({ type: "error", message: "Failed to send message. Please try again." })}\n\n`); res.end(); } catch {}
         return;
       }
       if (!res.headersSent) res.status(500).json({ message: "Failed to send message. Please try again." });

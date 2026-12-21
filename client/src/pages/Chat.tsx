@@ -520,6 +520,7 @@ export default function Chat() {
   const [streamingContent, setStreamingContent] = useState("");
   const [optimisticMessages, setOptimisticMessages] = useState<ChatMessageWithAttachments[]>([]);
   const clientRequestIdRef = useRef<string | null>(null);
+  const clientPerfRef = useRef<{ submitted?: number; firstToken?: number; firstPaint?: number }>({});
 
   const recognitionRef = useRef<any>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1248,6 +1249,7 @@ export default function Chat() {
     const localUserId = `local-user-${Date.now()}`;
     const localAssistantId = `local-assistant-${Date.now()}`;
     clientRequestIdRef.current = `req_${Date.now().toString(36)}`;
+    clientPerfRef.current = { submitted: Date.now() };
     setIsLoading(true);
     setLatestSources(null); setLatestArtifacts(null);
     setChatAction("thinking");
@@ -1369,14 +1371,28 @@ export default function Chat() {
               }
             }
             else if (evt.type === "token" && typeof evt.token === "string") {
+              if (!clientPerfRef.current.firstToken) {
+                clientPerfRef.current.firstToken = Date.now();
+                // firstPaint approximates first React commit after first token
+                requestAnimationFrame(() => {
+                  if (!clientPerfRef.current.firstPaint) clientPerfRef.current.firstPaint = Date.now();
+                });
+              }
               setStreamingContent((prev) => prev + evt.token);
               setOptimisticMessages((prev) => prev.map((m) => m.id === localAssistantId ? { ...m, content: (m.content || "") + evt.token } : m));
               setChatAction("writing");
             }
             else if (evt.type === "perf") {
               try {
-                if (typeof console !== "undefined" && console.debug) {
-                  console.debug("[lenory-perf]", evt.requestId || clientRequestIdRef.current, evt.timings);
+                const c = clientPerfRef.current;
+                const merged = {
+                  ...evt.timings,
+                  clientFirstTokenReceived: c.firstToken ?? null,
+                  clientFirstPaint: c.firstPaint ?? null,
+                  clientSubmitToFirstTokenMs: c.firstToken && c.submitted ? c.firstToken - c.submitted : null,
+                };
+                if (typeof console !== "undefined" && console.info) {
+                  console.info("[lenory-perf]", evt.requestId || clientRequestIdRef.current, merged);
                 }
               } catch {}
             }
