@@ -36,6 +36,8 @@ export interface AgentInput {
   capabilities?: Partial<UserCapabilities> | null;
   sessionId?: string | null;
   onStatus?: (status: AssistantStatus, detail?: string) => void;
+  /** Stream answer tokens to the chat client as they become available */
+  onToken?: (token: string) => void;
   /** Return true when the student stopped the request / disconnected */
   isCancelled?: () => boolean;
 }
@@ -388,6 +390,15 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   // The student must always learn the REAL reason a picture failed, even if the model's own wording was vague.
   if (lastImageFail && !images.length && !answer.includes(lastImageFail.slice(0, 40))) {
     answer = `${answer.trim()}\n\n**Why the image failed:** ${lastImageFail}`.trim();
+  }
+  // Progressive paint: forward the final answer in small chunks so the client
+  // can render before the done event (model APIs here are still non-streaming).
+  if (input.onToken && answer && !input.isCancelled?.()) {
+    const chunkSize = 24;
+    for (let i = 0; i < answer.length; i += chunkSize) {
+      if (input.isCancelled?.()) break;
+      input.onToken(answer.slice(i, i + chunkSize));
+    }
   }
   return { answer, artifacts, citations, toolsUsed, failedTools, modelUsed, folders, steps: stepsRun, images, confirmations };
 }

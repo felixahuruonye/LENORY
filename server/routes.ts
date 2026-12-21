@@ -763,16 +763,43 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
     let clientGone = false;
     let streamOpen = false;
     res.on("close", () => { if (!res.writableEnded) clientGone = true; });
+    const requestId = `chat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const perf: Record<string, number> = { requestReceived: Date.now() };
     const openStream = () => {
       if (!wantsStream || streamOpen) return;
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.setHeader("X-Request-Id", requestId);
       res.flushHeaders?.();
       streamOpen = true;
+      perf.streamOpened = Date.now();
     };
     const sendStatus = (status: string, estimatedTimeRemaining?: number, detail?: string) => {
       if (wantsStream && streamOpen && !clientGone) res.write(`data: ${JSON.stringify({ type: "status", status, detail, estimatedTimeRemaining })}\n\n`);
+    };
+    const sendToken = (token: string) => {
+      if (wantsStream && streamOpen && !clientGone && token) res.write(`data: ${JSON.stringify({ type: "token", token })}\n\n`);
+    };
+    const sendPerf = () => {
+      if (!(wantsStream && streamOpen && !clientGone)) return;
+      const now = Date.now();
+      res.write(`data: ${JSON.stringify({
+        type: "perf",
+        requestId,
+        timings: {
+          requestReceived: perf.requestReceived,
+          authDone: perf.authDone,
+          streamOpened: perf.streamOpened,
+          contextDone: perf.contextDone,
+          providerStarted: perf.providerStarted,
+          firstToken: perf.firstToken,
+          generationDone: perf.generationDone,
+          persistenceDone: perf.persistenceDone,
+          totalMs: now - perf.requestReceived,
+        },
+      })}\n\n`);
     };
     try {
       const userId = req.userId;
@@ -790,6 +817,7 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
         storage.getUser(userId),
         sessionId ? storage.getChatSession(sessionId) : Promise.resolve(null),
       ]);
+      perf.authDone = Date.now();
       const userName = user?.firstName || "Friend";
       // Credit check moved below (see "Tier-aware credit check" further down) —
       // it now runs AFTER we know whether this message qualifies for Ultra mode
@@ -802,9 +830,11 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
         sessionId = newSession.id;
         currentSession = newSession;
       }
-      await storage.createChatMessage({ userId, sessionId: sessionId || null, role: "user", content, attachments: null });
+      const userMsgPromise = storage.createChatMessage({ userId, sessionId: sessionId || null, role: "user", content, attachments: null });
       const currentSessionMessages = sessionId ? await storage.getChatMessagesBySession(sessionId) : [];
-      const history = [...currentSessionMessages];
+      await userMsgPromise.catch((e: any) => console.warn("[chat/send] user message persist failed:", e?.message || e));
+      // Bound history so we do not ship entire long sessions into the model context.
+      const history = currentSessionMessages.slice(-48);
       let kbFolderContext = "";
       if (currentSession?.summary?.startsWith("KBFOLDER:")) {
         const folderId = currentSession.summary.substring("KBFOLDER:".length).split(":")[0];
@@ -850,10 +880,9 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
           }
         } catch {}
       }
-      let userProgress: any[] = [];
+      // userProgress was fetched on every message but never used in the prompt — removed.
       let examResults: any[] = [];
       try {
-        userProgress = await storage.getUserProgressByUser(userId);
         examResults = await storage.getExamResultsByUser(userId);
       } catch (e) {}
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
@@ -1020,6 +1049,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       }
       openStream();
       sendStatus("thinking", 5);
+      if (!perf.contextDone) perf.contextDone = Date.now();
       systemMessage += `
 
 ## 🎭 PERSONALITY:
@@ -1059,6 +1089,8 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           const tier = (laneId === "ultra" ? "ultra" : laneId === "vision" ? "vision" : "fast") as "ultra" | "fast" | "vision";
           const endJob = trackJob(`chat:${laneId}`);
           try {
+          perf.providerStarted = Date.now();
+          let firstTokenSent = false;
           agentRes = await runToolAgent({
             userId,
             systemMessage,
@@ -1069,8 +1101,17 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             capabilities: sanitizeCapabilities(req.body?.capabilities),
             sessionId,
             onStatus: (st, d) => sendStatus(st, 6, d),
+            onToken: (token) => {
+              if (!firstTokenSent) {
+                firstTokenSent = true;
+                perf.firstToken = Date.now();
+                sendStatus("writing", 4);
+              }
+              sendToken(token);
+            },
             isCancelled: () => clientGone,
           });
+          perf.generationDone = Date.now();
           endJob(true);
           } catch (agentErr) { endJob(false); throw agentErr; }
           const result = { text: agentRes.answer, modelUsed: agentRes.modelUsed };
@@ -1167,21 +1208,26 @@ Please try again. Your selected mode is still available unless Admin → Provide
       }
 
       await storage.createChatMessage({ userId, sessionId: sessionId || null, role: "assistant", content: aiResponse, attachments });
+      perf.persistenceDone = Date.now();
 
+      // Title update is non-critical for the reply — do not block the done event on another full history fetch + LLM title call.
       if (sessionId) {
-        try {
-          const session = await storage.getChatSession(sessionId);
-          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat" || session.title === "Chat")) {
-            const updatedHistory = await storage.getChatMessagesBySession(sessionId);
-            const smartTitle = await generateSmartChatTitle(updatedHistory.map(msg => ({ role: msg.role, content: msg.content })));
-            await storage.updateChatSession(sessionId, { title: smartTitle });
-          }
-        } catch (titleError) {}
+        void (async () => {
+          try {
+            const session = await storage.getChatSession(sessionId);
+            if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat" || session.title === "Chat")) {
+              const updatedHistory = await storage.getChatMessagesBySession(sessionId);
+              const smartTitle = await generateSmartChatTitle(updatedHistory.map(msg => ({ role: msg.role, content: msg.content })));
+              await storage.updateChatSession(sessionId, { title: smartTitle });
+            }
+          } catch {}
+        })();
       }
 
       logApiUsage(modelUsedForLog, userId, "/api/chat/send");
-      const finalPayload = { success: true, message: aiResponse, sources: searchSources.length > 0 ? searchSources : undefined, artifacts: agentArtifacts.length ? agentArtifacts : undefined, toolsUsed: agentTools.length ? agentTools : undefined, folders: agentFolders.length ? agentFolders : undefined };
+      const finalPayload = { success: true, message: aiResponse, sources: searchSources.length > 0 ? searchSources : undefined, artifacts: agentArtifacts.length ? agentArtifacts : undefined, toolsUsed: agentTools.length ? agentTools : undefined, folders: agentFolders.length ? agentFolders : undefined, requestId };
       if (wantsStream) {
+        try { sendPerf(); } catch {}
         res.write(`data: ${JSON.stringify({ type: "done", ...finalPayload })}\n\n`);
         return res.end();
       }

@@ -517,6 +517,9 @@ export default function Chat() {
   // immediately" instead of showing a spinner then dumping the whole
   // response at once.
   const [streamingAnalysis, setStreamingAnalysis] = useState<string | null>(null);
+  const [streamingContent, setStreamingContent] = useState("");
+  const [optimisticMessages, setOptimisticMessages] = useState<ChatMessageWithAttachments[]>([]);
+  const clientRequestIdRef = useRef<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -884,11 +887,31 @@ export default function Chat() {
       return data.sort((a: any, b: any) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
     },
   });
-  const messages = Array.isArray(messagesRaw) ? messagesRaw : [];
+  const serverMessages = Array.isArray(messagesRaw) ? messagesRaw : [];
+  // Merge server messages with in-flight optimistic rows (client ids start with "local-").
+  const messages = (() => {
+    if (!optimisticMessages.length) return serverMessages;
+    const serverIds = new Set(serverMessages.map((m) => m.id));
+    const pending = optimisticMessages.filter((m) => !serverIds.has(m.id) && !(m as any)._replaceWith);
+    // Drop optimistic rows once a matching server message appears for the same role near the end.
+    const filtered = optimisticMessages.filter((om) => {
+      if (String(om.id).startsWith("local-")) {
+        const same = serverMessages.some((sm) => sm.role === om.role && String(sm.content || "").slice(0, 80) === String(om.content || "").slice(0, 80));
+        return !same;
+      }
+      return !serverIds.has(om.id);
+    });
+    return [...serverMessages, ...filtered];
+  })();
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isLoading]);
+  }, [messages, isLoading, streamingContent]);
+
+  useEffect(() => {
+    setOptimisticMessages([]);
+    setStreamingContent("");
+  }, [currentSessionId]);
 
   useEffect(() => {
     if (!isPlaying) setPlayingMessageId(null);
@@ -1220,20 +1243,30 @@ export default function Chat() {
     // /api/chat/send when the message needs it — routed through the same
     // credited AI flow instead of a separate free, untracked search-only path.
 
-    // Normal AI chat
-    // Show thinking UI immediately (before session creation) so brand-new chats
-    // don't feel like a blank pause while the first /api/chat/sessions round-trip runs.
+    // Normal AI chat — optimistic UI first (ChatGPT-style instant feedback).
+    const outgoingText = promptText.trim();
+    const localUserId = `local-user-${Date.now()}`;
+    const localAssistantId = `local-assistant-${Date.now()}`;
+    clientRequestIdRef.current = `req_${Date.now().toString(36)}`;
     setIsLoading(true);
     setLatestSources(null); setLatestArtifacts(null);
     setChatAction("thinking");
     setChatSteps([{ status: "thinking" }]);
     setWorkStartedAt(Date.now());
     setStreamImages([]);
+    setStreamingContent("");
+    // Show the user message and an empty assistant placeholder immediately.
+    setOptimisticMessages((prev) => [
+      ...prev,
+      { id: localUserId, role: "user", content: outgoingText, createdAt: new Date().toISOString() } as any,
+      { id: localAssistantId, role: "assistant", content: "", createdAt: new Date().toISOString() } as any,
+    ]);
+    if (typeof overrideContent !== "string") resetInput();
 
     let sessionId = currentSessionId;
     if (!sessionId) {
       try {
-        const res = await apiRequest("POST", "/api/chat/sessions", { title: promptText.trim().slice(0, 60), mode: "chat" });
+        const res = await apiRequest("POST", "/api/chat/sessions", { title: outgoingText.slice(0, 60) || "New Chat", mode: "chat" });
         const session = await res.json();
         sessionId = session.id;
         switchToSession(session.id);
@@ -1242,6 +1275,7 @@ export default function Chat() {
         setIsLoading(false);
         setChatAction(null);
         setChatSteps([]);
+        setOptimisticMessages((prev) => prev.filter((m) => m.id !== localUserId && m.id !== localAssistantId));
         toast({ title: "Error", description: "Failed to create chat session", variant: "destructive" });
         sendLockRef.current = false;
         return;
@@ -1277,6 +1311,8 @@ export default function Chat() {
           toast({ title: `${j.label} is resting`, description: j.message });
           queryClient.invalidateQueries({ queryKey: ["/api/ai/status"] });
           setIsLoading(false);
+          setOptimisticMessages((prev) => prev.filter((m) => m.id !== localUserId && m.id !== localAssistantId));
+          setStreamingContent("");
           return;
         }
       }
@@ -1286,6 +1322,8 @@ export default function Chat() {
         toast({ title: "Out of credits", description: errData.message || "You need more credits. Upgrade your plan.", variant: "destructive" });
         setIsLoading(false);
         setChatAction(null);
+        setOptimisticMessages((prev) => prev.filter((m) => m.id !== localUserId && m.id !== localAssistantId));
+        setStreamingContent("");
         return;
       }
       if (!streamRes.ok || !streamRes.body) {
@@ -1298,6 +1336,8 @@ export default function Chat() {
         toast({ title: "Message failed", description: detail, variant: "destructive" });
         setIsLoading(false);
         setChatAction(null);
+        setOptimisticMessages((prev) => prev.filter((m) => m.id !== localUserId && m.id !== localAssistantId));
+        setStreamingContent("");
         return;
       }
 
@@ -1328,6 +1368,18 @@ export default function Chat() {
                 }
               }
             }
+            else if (evt.type === "token" && typeof evt.token === "string") {
+              setStreamingContent((prev) => prev + evt.token);
+              setOptimisticMessages((prev) => prev.map((m) => m.id === localAssistantId ? { ...m, content: (m.content || "") + evt.token } : m));
+              setChatAction("writing");
+            }
+            else if (evt.type === "perf") {
+              try {
+                if (typeof console !== "undefined" && console.debug) {
+                  console.debug("[lenory-perf]", evt.requestId || clientRequestIdRef.current, evt.timings);
+                }
+              } catch {}
+            }
             else if (evt.type === "status") {
               setChatAction(evt.status);
               let displayDetail = evt.detail;
@@ -1348,6 +1400,10 @@ export default function Chat() {
             }
             else if (evt.type === "done") {
               finalSources = evt.sources || null;
+              if (evt.message) {
+                setStreamingContent(evt.message);
+                setOptimisticMessages((prev) => prev.map((m) => m.id === localAssistantId ? { ...m, content: evt.message } : m));
+              }
               if (evt.artifacts?.length) { setLatestArtifacts(evt.artifacts); (window as any).__lenoryPendingArtifacts = evt.artifacts; }
               (window as any).__lenoryLastStreamDone = evt;
               try {
@@ -1384,9 +1440,13 @@ export default function Chat() {
       }
 
       setChatAction(null);
-      if (streamErrored) { setIsLoading(false); return; }
+      if (streamErrored) {
+        setIsLoading(false);
+        setOptimisticMessages((prev) => prev.filter((m) => m.id !== localUserId && m.id !== localAssistantId));
+        setStreamingContent("");
+        return;
+      }
 
-      if (!overrideContent || typeof overrideContent !== "string") resetInput();
       setLatestSources(finalSources);
       // Show finished answer immediately (don't wait only on refetch)
       try {
@@ -1397,11 +1457,15 @@ export default function Chat() {
         (window as any).__lenoryLastStreamDone = null;
       } catch {}
       await refetchMessages();
+      setOptimisticMessages([]);
+      setStreamingContent("");
       queryClient.invalidateQueries({ queryKey: ["/api/chat/sessions"] });
       queryClient.invalidateQueries({ queryKey: ["/api/user/credits"] });
     } catch (err: any) {
       if (err?.name === "AbortError") toast({ title: "Stopped", description: "You stopped this request." });
       else toast({ title: "Error", description: "Failed to send message", variant: "destructive" });
+      setOptimisticMessages((prev) => prev.filter((m) => m.id !== localUserId && m.id !== localAssistantId));
+      setStreamingContent("");
     } finally {
       abortRef.current = null;
       sendLockRef.current = false;
@@ -2023,7 +2087,7 @@ export default function Chat() {
                 )}
 
                 {/* Writing / typing indicator */}
-                {isLoading && streamingAnalysis === null && <TypingIndicator action={chatAction} steps={chatSteps} startedAt={workStartedAt} />}
+                {isLoading && streamingAnalysis === null && !streamingContent && <TypingIndicator action={chatAction} steps={chatSteps} startedAt={workStartedAt} />}
 
                 <div ref={messagesEndRef} />
               </div>
