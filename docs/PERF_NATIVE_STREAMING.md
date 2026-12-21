@@ -49,3 +49,27 @@ Live numbers require a deployed environment with provider keys. After deploy, se
 - [ ] Math question: no contradictory mid-stream rewrite; verified answer delivered once
 - [ ] Tool/file/browser: still works; may wait for tool round
 - [ ] Long session: history limited without losing current user turn
+
+## Phase 2 follow-up (stream routing + failover)
+
+### Ordinary chat with passive tools
+`agentLoop` no longer requires `schemas.length === 0` to stream.
+
+Native streaming is used when:
+- `step === 0` and no tools have run yet
+- the user message does **not** match tool intents (browser / heavy / toolish / per-tool `intent` regexes)
+- not forcing image/diagram tools
+
+Passive auto-mode tools (`web_search`, `memory_search`, `kb_search`) retained on the schema list no longer block streaming for ordinary educational questions.
+
+Genuine tool requests (search, KB, browser, files, images, etc.) still use non-streaming `chatWithLane` with full tool schemas.
+
+### Failover after partial stream
+`chatWithLaneStream` counts tokens emitted to the client per provider attempt.
+
+- **Before first token:** failover to the next model in the lane chain is allowed.
+- **After any token:** failover is **blocked** (would mix two answers on screen).
+- Mid-stream transport errors that already produced text return the **partial content** instead of throwing into a second provider.
+
+### Tests
+`node --test server/assistant/streamRouting.test.mjs` — 6/6 pass (routing + failover policy).

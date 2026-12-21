@@ -667,12 +667,20 @@ async function streamOpenAICompatible(
         }
       }
     }
+  } catch (streamErr: any) {
+    // If the client already saw tokens, keep the partial answer — never throw into a failover that would append a second answer.
+    if (content.trim() && streamErr?.code !== "STREAM_CANCELLED" && String(streamErr?.message || "") !== "STREAM_CANCELLED") {
+      console.warn(`[stream] ${spec.label} ended early after ${content.length} chars:`, streamErr?.message || streamErr);
+      return { content, toolCalls: [], rawAssistant: { role: "assistant", content } };
+    }
+    throw streamErr;
   } finally {
     try { reader.releaseLock(); } catch {}
   }
 
   if (finish === "content_filter") {
-    throw new Error(`${spec.label} flagged/refused this request - switching model`);
+    // Safety block with zero text → failover OK; with text already shown → keep it.
+    if (!content.trim()) throw new Error(`${spec.label} flagged/refused this request - switching model`);
   }
   if (!content.trim()) throw new Error(`${spec.label} returned an empty stream`);
   return {
@@ -760,6 +768,16 @@ async function streamGemini(
         }
       }
     }
+  } catch (streamErr: any) {
+    if (content.trim() && streamErr?.code !== "STREAM_CANCELLED" && String(streamErr?.message || "") !== "STREAM_CANCELLED") {
+      console.warn(`[stream] ${spec.label} ended early after ${content.length} chars:`, streamErr?.message || streamErr);
+      return {
+        content,
+        toolCalls: [],
+        rawAssistant: { role: "assistant", content, _geminiParts: allParts.length ? allParts : [{ text: content }] },
+      };
+    }
+    throw streamErr;
   } finally {
     try { reader.releaseLock(); } catch {}
   }
@@ -791,22 +809,36 @@ export async function chatWithLaneStream(
     try { await throttle(spec.provider); } catch {
       trail.push(`${spec.label} (busy this request)`); continue;
     }
+    // Tokens already painted for THIS attempt — never start another provider (would mix answers).
+    let tokensEmitted = 0;
+    const attemptHandlers: StreamHandlers = {
+      ...handlers,
+      onToken: (token) => {
+        tokensEmitted += token.length;
+        handlers?.onToken?.(token);
+      },
+    };
     try {
       assertNotCancelled(handlers);
       let out: { content: string; toolCalls: ToolCall[]; rawAssistant: any };
       if (spec.provider === "gemini") {
-        out = await streamGemini(spec, messages, handlers);
+        out = await streamGemini(spec, messages, attemptHandlers);
       } else {
         const key = spec.provider === "openrouter" ? process.env.OPENROUTER_API_KEY! : process.env.GROQ_API_KEY!;
         const base = spec.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.groq.com/openai/v1";
         const extra = spec.provider === "openrouter" ? { "HTTP-Referer": "https://lenory.app", "X-Title": "LENORY AI" } : undefined;
-        out = await streamOpenAICompatible(base, key, spec, messages, extra, handlers);
+        out = await streamOpenAICompatible(base, key, spec, messages, extra, attemptHandlers);
       }
       return { ...out, modelUsed: spec.label, streamed: true };
     } catch (e: any) {
       if (e?.code === "STREAM_CANCELLED" || String(e?.message || "") === "STREAM_CANCELLED") throw e;
+      // Failover is only allowed BEFORE the first token reaches the client.
+      if (tokensEmitted > 0) {
+        console.warn(`[lane ${lane} stream] ${spec.label} failed after ${tokensEmitted} streamed chars — not failing over (would mix answers):`, e?.message);
+        throw e;
+      }
       trail.push(`${spec.label}: ${String(e?.message || "").slice(0, 80)}`);
-      console.warn(`[lane ${lane} stream] ${spec.label} failed, trying next:`, e?.message);
+      console.warn(`[lane ${lane} stream] ${spec.label} failed before first token, trying next:`, e?.message);
     }
   }
   const laneNow = getLaneStatuses().find((l) => l.lane === lane);

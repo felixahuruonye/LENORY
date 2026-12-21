@@ -282,6 +282,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
 
   let lastImageFail = ""; // last failed generate_image reason (so the answer can report the real cause)
   let stepsRun = 0;
+  let didNativeStream = false;
   for (let step = 0; step < MAX_STEPS; step++) {
     stepsRun = step + 1;
     input.onStatus?.(step === 0 ? "understanding" : "planning");
@@ -301,10 +302,27 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
         isCancelled: input.isCancelled,
         signal: input.abortSignal,
       };
-      // Native streaming only when this turn needs no tools (tool_calls require a full non-stream response).
-      if (schemas.length === 0 && !forceDiagram && !forceImage) {
+      // Ordinary text questions should stream even when auto-mode retains passive tools
+      // (web_search / memory_search / kb_search). Only genuine tool intents use the
+      // non-streaming tool-calling path so browser/file/image/search still work.
+      const toolIntentLikely =
+        forceDiagram ||
+        forceImage ||
+        BROWSER_INTENT.test(lastUser) ||
+        HEAVY_INTENT.test(lastUser) ||
+        TOOLISH.test(lastUser) ||
+        defs.some((d) => d.intent && d.intent.test(lastUser));
+      // After tools have already run this turn, stay on the tool path so multi-step
+      // agent loops can continue calling tools with a complete tool_calls payload.
+      const preferNativeStream =
+        step === 0 &&
+        toolsUsed.length === 0 &&
+        !toolIntentLikely;
+
+      if (preferNativeStream) {
         const streamed = await chatWithLaneStream(messages as any, lane, heavy, streamHandlers);
         out = { content: streamed.content, toolCalls: streamed.toolCalls, rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
+        (out as any)._nativeStreamed = true;
       } else {
         out = await chatWithLane(messages as any, schemas, lane, heavy, forceDiagram ? "generate_diagram" : forceImage ? "generate_image" : undefined);
       }
@@ -336,6 +354,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
             signal: input.abortSignal,
           });
           out = { content: streamed.content, toolCalls: [], rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
+          (out as any)._nativeStreamed = true;
           console.warn(`[${lane}] tool-round failed, plain stream retry ok:`, String(laneErr?.message || "").slice(0, 120));
         } catch {
           if (lastImageFail) {
@@ -347,6 +366,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
       }
     }
     modelUsed = out.modelUsed;
+    if ((out as any)._nativeStreamed) didNativeStream = true;
 
     if (!out.toolCalls.length) {
       answer = out.content.trim();
@@ -418,7 +438,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   }
   // Non-streamed answers (tool rounds / deferred verification): do NOT simulate tokens.
   // Callers that deferred streaming may emit the final text themselves after verification.
-  return { answer, artifacts, citations, toolsUsed, failedTools, modelUsed, folders, steps: stepsRun, images, confirmations, streamedTokens: !input.deferStreaming && schemas.length === 0 };
+  return { answer, artifacts, citations, toolsUsed, failedTools, modelUsed, folders, steps: stepsRun, images, confirmations, streamedTokens: didNativeStream };
 }
 
 export const __defsForTest = () => DEFS;
