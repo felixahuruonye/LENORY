@@ -2034,10 +2034,12 @@ export default function LiveSession() {
     setAudioBlobs([]);
     setRecordingDuration(0);
     setFormattedNotes(noteText);
+    setEnhancedNotes(noteText);
+    setSummaryNotes("");
     setPhotos(localPhotos);
     setTopicTab("note");
     setNoteEditing(false);
-    setShowScanPhotos(localPhotos.length > 0);
+    setShowScanPhotos(false);
     setShowDigitize(false);
     setView("topic");
     toast({
@@ -2127,15 +2129,31 @@ export default function LiveSession() {
       });
       setPhotos(photosForStore.length ? photosForStore : localPhotos);
       setFormattedNotes(noteText);
+      setEnhancedNotes(noteText);
       setSelectedPageIndex((doc.pages || pagesFinal).length - 1);
       setTopicTab("note");
-      setShowScanPhotos(true);
+      setShowScanPhotos(false);
       refetchTopics();
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });
       toast({
         title: `Page ${nextNum} saved`,
         description: "Note tab has your text. Eye icon shows original images.",
       });
+      // Build summarized version via existing notes summarize pipeline (same format system).
+      void (async () => {
+        try {
+          if (!noteText.trim() || !navigator.onLine) return;
+          const sRes = await authFetch("/api/notes/summarize", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: noteText.slice(0, 30000), length: "medium" }),
+          });
+          if (!sRes.ok) return;
+          const sData = await sRes.json().catch(() => ({}));
+          const summary = String(sData.summary || "").trim();
+          if (summary) setSummaryNotes(summary);
+        } catch {}
+      })();
     } catch (e: any) {
       toast({
         title: "Note is on screen — cloud sync failed",
@@ -2830,36 +2848,17 @@ export default function LiveSession() {
                             </ReactMarkdown>
                           </div>
                         </div>
-                        {(summaryNotes || (formattedNotes && enhancedNotes && formattedNotes !== enhancedNotes)) && (
-                          <div className="rounded-xl border bg-muted/20 p-4 space-y-2">
+                        <div className="rounded-xl border bg-muted/20 p-4 space-y-2">
                             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Summarized version</p>
                             <div className="prose prose-sm dark:prose-invert max-w-none opacity-95">
                               <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                                {summaryNotes || "Summary will appear here after Smart Note finishes."}
+                                {summaryNotes || "Summary will appear here after Smart Note or scan notes finish processing."}
                               </ReactMarkdown>
                             </div>
-                            <p className="text-[10px] text-muted-foreground">Summary is read-only. Edit the enhanced edition above.</p>
+                            <p className="text-[10px] text-muted-foreground">
+                              Summary is read-only. Edit the enhanced edition above. Board/scan photos stay behind the eye icon — not in this tab body.
+                            </p>
                           </div>
-                        )}
-                        {photos.length > 0 && (
-                          <div className="grid grid-cols-2 gap-2">
-                            {photos.map((url, i) => (
-                              <div key={i} className="rounded-lg border overflow-hidden bg-card">
-                                <button type="button" className="w-full" onClick={() => window.open(url, "_blank")}>
-                                  <img src={url} alt={`Board ${i + 1}`} className="w-full h-28 object-cover" />
-                                </button>
-                                <div className="flex items-center justify-between gap-1 px-1.5 py-1">
-                                  <p className="text-[10px] text-muted-foreground">PHOTO {i + 1}</p>
-                                  <div className="flex gap-0.5">
-                                    <button type="button" className="text-[10px] px-1 rounded hover:bg-muted" onClick={() => moveSmartNotePhoto(i, -1)} disabled={i === 0}>↑</button>
-                                    <button type="button" className="text-[10px] px-1 rounded hover:bg-muted" onClick={() => moveSmartNotePhoto(i, 1)} disabled={i === photos.length - 1}>↓</button>
-                                    <button type="button" className="text-[10px] px-1 rounded text-destructive hover:bg-destructive/10" onClick={() => removeSmartNotePhoto(i)}>Del</button>
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
                       </div>
                     )}
                   </div>
