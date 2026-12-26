@@ -11,10 +11,15 @@ export function generateLenoryId(): string {
   return id;
 }
 
-const DEVICE_SECRET = process.env.SESSION_SECRET || 'lernory-device-secret';
+// Fail closed: device tokens must use a real secret. Never ship a hardcoded fallback.
+const DEVICE_SECRET = process.env.SESSION_SECRET || '';
+const DEVICE_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
 export function createDeviceToken(payload: { userId: string; lenoryId: string; email: string }): string {
-  const data = JSON.stringify({ ...payload, iat: Date.now() });
+  if (!DEVICE_SECRET || DEVICE_SECRET.length < 16) {
+    throw new Error('SESSION_SECRET is required for device tokens (min 16 chars)');
+  }
+  const data = JSON.stringify({ ...payload, iat: Date.now(), exp: Date.now() + DEVICE_TOKEN_TTL_MS });
   const encoded = Buffer.from(data).toString('base64url');
   const sig = crypto.createHmac('sha256', DEVICE_SECRET).update(encoded).digest('hex');
   return `${encoded}.${sig}`;
@@ -22,12 +27,20 @@ export function createDeviceToken(payload: { userId: string; lenoryId: string; e
 
 export function verifyDeviceToken(token: string): { userId: string; lenoryId: string; email: string } | null {
   try {
+    if (!DEVICE_SECRET || DEVICE_SECRET.length < 16) return null;
     const [encoded, sig] = token.split('.');
     if (!encoded || !sig) return null;
     const expectedSig = crypto.createHmac('sha256', DEVICE_SECRET).update(encoded).digest('hex');
-    if (sig !== expectedSig) return null;
+    // Constant-time compare
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString());
-    return payload;
+    if (!payload?.userId || !payload?.email) return null;
+    if (typeof payload.exp === 'number' && Date.now() > payload.exp) return null;
+    // Legacy tokens without exp: reject after long idle (iat older than TTL)
+    if (typeof payload.iat === 'number' && Date.now() - payload.iat > DEVICE_TOKEN_TTL_MS) return null;
+    return { userId: payload.userId, lenoryId: payload.lenoryId || '', email: payload.email };
   } catch {
     return null;
   }
@@ -195,3 +208,20 @@ export const optionalSupabaseAuth: RequestHandler = async (
 
 // Export admin client for use in routes
 export { supabaseAdmin as supabase };
+
+
+/** Central admin gate — never trust body.userId as identity. */
+export const requireAdmin: RequestHandler = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    if (!req.userId) return res.status(401).json({ message: 'Unauthorized' });
+    const { storage } = await import('./storage');
+    const { ADMIN_EMAIL } = await import('./adminTools');
+    const user = await storage.getUser(req.userId);
+    if (!user?.email || user.email !== ADMIN_EMAIL) {
+      return res.status(403).json({ message: 'Forbidden' });
+    }
+    next();
+  } catch {
+    return res.status(403).json({ message: 'Forbidden' });
+  }
+};

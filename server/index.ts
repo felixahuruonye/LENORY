@@ -7,6 +7,17 @@ import fs from "fs";
 import path from "path";
 
 const app = express();
+app.disable("x-powered-by");
+
+// Baseline security headers (Phase 1 containment).
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  next();
+});
 
 // Configurable exact-origin CORS allowlist (never wildcard *).
 const DEFAULT_CORS_ORIGINS = [
@@ -59,6 +70,27 @@ declare module 'http' {
     rawBody: unknown
   }
 }
+
+// Lightweight IP rate limit for auth / account-lookup paths (Phase 1).
+const authHits = new Map<string, { n: number; reset: number }>();
+function authRateLimit(req: Request, res: Response, next: NextFunction) {
+  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const max = 60;
+  let row = authHits.get(ip);
+  if (!row || now > row.reset) {
+    row = { n: 0, reset: now + windowMs };
+    authHits.set(ip, row);
+  }
+  row.n += 1;
+  if (row.n > max) {
+    return res.status(429).json({ message: "Too many requests. Try again later." });
+  }
+  next();
+}
+app.use(["/api/auth", "/api/account-lookup", "/api/check-email"], authRateLimit);
+
 app.use(express.json({
   // Gemini's own generateContent API caps total inline request size (all
   // files + text combined, base64-encoded) at 100MB — anything larger has to

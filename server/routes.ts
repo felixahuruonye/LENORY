@@ -29,7 +29,7 @@ import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
 import { registerVapiCustomTtsRoutes } from "./vapiCustomTts";
 import { tryClaimReference } from "./paymentLedger";
-import { supabaseAuth, optionalSupabaseAuth, type AuthenticatedRequest, generateLenoryId, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
+import { supabaseAuth, optionalSupabaseAuth, requireAdmin, type AuthenticatedRequest, generateLenoryId, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
 import {
   chatWithAI,
   chatWithAISmartFallback,
@@ -503,11 +503,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const { imageSelfTest } = await import("./imageStudio");
     res.json({ models: await validateLaneModels(), images: await imageSelfTest(), lanes: getLaneStatuses() });
   });
-  app.get("/api/admin/stability-balance", supabaseAuth, async (_req, res) => {
+  app.get("/api/admin/stability-balance", supabaseAuth, requireAdmin, async (_req, res) => {
     const { stabilityBalance } = await import("./imageStudio");
     res.json(await stabilityBalance());
   });
-  app.get("/api/admin/image-services", supabaseAuth, async (_req, res) => {
+  app.get("/api/admin/image-services", supabaseAuth, requireAdmin, async (_req, res) => {
     const { IMAGE_SERVICES, IMAGE_CAP_DEFAULTS, imageCostKey, imageOnKey } = await import("./imageDefaults");
     const { getFeatureCost } = await import("./creditsStore");
     const svcs = await Promise.all(IMAGE_SERVICES.map(async (s) => ({
@@ -518,7 +518,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const caps = { free: await getFeatureCost("image_cap_free"), pro: await getFeatureCost("image_cap_pro"), premium: await getFeatureCost("image_cap_premium") };
     res.json({ services: svcs, caps, defaults: IMAGE_CAP_DEFAULTS });
   });
-  app.put("/api/admin/image-services/:id", supabaseAuth, async (req: any, res) => {
+  app.put("/api/admin/image-services/:id", supabaseAuth, requireAdmin, async (req: any, res) => {
     const { id } = req.params;
     const { credits, enabled } = req.body || {};
     const { imageCostKey, imageOnKey } = await import("./imageDefaults");
@@ -528,7 +528,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (errors.length) return res.status(500).json({ message: errors.join("; ") });
     res.json({ success: true });
   });
-  app.put("/api/admin/image-caps", supabaseAuth, async (req: any, res) => {
+  app.put("/api/admin/image-caps", supabaseAuth, requireAdmin, async (req: any, res) => {
     const { free, pro, premium } = req.body || {};
     const errors: string[] = [];
     for (const [k, v] of [["image_cap_free", free], ["image_cap_pro", pro], ["image_cap_premium", premium]] as [string, number][]) {
@@ -979,7 +979,7 @@ You have FULL access to the system. You can:
 - You can use all regular features: Chat, Live Voice, Image Generation, CBT Mode, Study Plans, Project Workspace, Knowledge Base
 - You have access to your own credits, chat history, and study data
 - The admin panel (/admin) is not accessible to you
-- If you need admin help, contact support at ${REAL_ADMIN_EMAIL}
+- If you need admin help, use the in-app support channel (do not invent contact emails)
 
 ⚠️ **IMPORTANT**: I cannot share admin-level information with you.`;
       }
@@ -3657,7 +3657,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.post('/api/admin/cbt/import-questions', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/admin/cbt/import-questions', supabaseAuth, requireAdmin, async (req: any, res: Response) => {
     try {
       const { examId, subject, questions } = req.body;
       if (!examId || !subject || !Array.isArray(questions)) return res.status(400).json({ message: 'Invalid import data' });
@@ -4921,10 +4921,17 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   // Vapi on every webhook call for that call. If VAPI_SERVER_SECRET is set,
   // requests are verified against it — set the same value in the
   // assistant's `server.secret` field to enable this.
+  // Phase 1 security: Vapi tool-call is retired / fail-closed.
+  // Without VAPI_SERVER_SECRET the endpoint rejects all callers (no open webhook).
+  // Even with a secret, user identity must not be taken from untrusted body alone for admin tools.
   app.post('/api/vapi/tool-call', async (req: any, res: Response) => {
     try {
       const expectedSecret = process.env.VAPI_SERVER_SECRET;
-      if (expectedSecret && req.headers['x-vapi-secret'] !== expectedSecret) {
+      if (!expectedSecret) {
+        console.warn('[vapi] tool-call rejected: VAPI_SERVER_SECRET not configured (fail closed)');
+        return res.status(503).json({ error: "Voice tool webhook disabled" });
+      }
+      if (req.headers['x-vapi-secret'] !== expectedSecret) {
         return res.status(401).json({ error: "Invalid signature" });
       }
 

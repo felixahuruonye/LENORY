@@ -1,0 +1,110 @@
+# LENORY Ecosystem — Phase 1 Security Findings & Architecture Map
+
+**Branch:** `security/phase-1-containment`  
+**Scope:** Inspect + critical containment. No production RLS/policy changes applied.  
+**Shared Supabase project:** `almrajoumwliddtmppsm` (shared by design — do not split in Phase 1).
+
+## 1. Repository & application architecture
+
+### LENORY AI (`felixahuruonye/LENORY`)
+| Layer | Entry / notes |
+|-------|----------------|
+| Frontend | Vite + React (`client/src`), main pages Chat, LiveSession, Admin, KB |
+| Backend | Express (`server/index.ts` → `registerRoutes` in `server/routes.ts`) |
+| Auth | Supabase Auth JWT via `server/supabaseAuth.ts` (`supabase.auth.getUser`) |
+| DB | Supabase Postgres via service role server client (`server/db.ts`, `server/storage.ts`) |
+| Hosting | Render (`render-build` script); PWA service worker `client/public/sw.js` |
+| Payments | Paystack (`server/paystack.ts`) |
+| Voice (legacy) | Vapi webhooks under `/api/vapi/*` |
+
+### LENORY Classroom (`felixahuruonye/lenory-classroom`)
+| Layer | Notes |
+|-------|--------|
+| Frontend | Vite + React (Vercel-oriented) |
+| Identity | Shared Supabase Auth project (same users) |
+| Backend | Largely client + Supabase; integrates with LENORY AI CORS allowlist |
+
+### LENORY Social (Save More Online)
+Not present in this workspace clone. Assumed same Supabase project per product brief — treat wallet/payout tables as **product-owned** until mapped with live SQL.
+
+## 2. Shared Supabase dependency map (initial)
+
+| Resource | LENORY AI | Classroom | Social (expected) |
+|----------|-----------|-----------|-------------------|
+| Auth users | Yes | Yes | Yes |
+| `users` profile / tier | Yes (server upsert) | Reads identity | Profile / wallet linkage |
+| Chat sessions / messages | AI-owned | No | No |
+| KB folders / files / storage | AI-owned | Limited | No |
+| Credits / wallet RPCs | AI + possible Social | No | Social wallet |
+| CBT questions | AI | Possible classroom exams | No |
+| Storage buckets (KB, verification) | AI | Classroom media TBD | Verification docs TBD |
+
+**Rule:** Service-role key stays **server-only**. Frontends use anon key + user JWT + RLS.
+
+## 3. Findings ranked by severity
+
+### Critical
+1. **`POST /api/vapi/tool-call`** — If `VAPI_SERVER_SECRET` unset, webhook was open. Body `metadata.userId` could target another user’s chats/credits/admin tools.  
+2. **`storage.upsertUser`** — Upsert always wrote `role: student` and `subscription_tier: free`, risking **paid-tier / role downgrade** on every login sync.  
+3. **Admin routes without admin check** — `GET /api/admin/stability-balance`, `GET/PUT /api/admin/image-services*`, `PUT /api/admin/image-caps`, `POST /api/admin/cbt/import-questions` only required any authenticated user.
+
+### High
+4. **Device token** — `SESSION_SECRET` fell back to hardcoded `lernory-device-secret`; no expiry enforcement.  
+5. **Admin email in model prompts** — `REAL_ADMIN_EMAIL` injected into system prompts (support copy + admin mode).  
+6. **No centralized `requireAdmin`** — Checks duplicated; easy to miss on new routes.  
+7. **Broad JSON body limit (~140mb)** — Large attack surface for DoS (document for Phase 1.1; not blindly reduced without media-path analysis).
+
+### Medium
+8. CORS allows all `*.vercel.app` HTTPS origins (preview convenience vs strict allowlist).  
+9. Missing global rate limits on most API routes (auth paths only in this branch).  
+10. Supabase SECURITY DEFINER / RLS (`execute_admin_sql`, wallet RPCs, `user_credits`, verification storage) — **documented only**; requires live SQL audit + approved migration.
+
+### Lower / design
+11. Shared identity still product-local sessions (no OIDC `auth.lenory.ai` yet).  
+12. Legacy LENORY ID device tokens — migration plan required before removal.
+
+## 4. Code fixes in this branch
+
+| Fix | File(s) |
+|-----|---------|
+| Fail-closed Vapi tool-call without secret | `server/routes.ts` |
+| `requireAdmin` middleware | `server/supabaseAuth.ts` |
+| Wire admin checks on previously open image/CBT admin routes | `server/routes.ts` |
+| Device token: require `SESSION_SECRET`, TTL, timing-safe verify | `server/supabaseAuth.ts` |
+| `upsertUser` preserves existing role + subscription | `server/storage.ts` |
+| Security headers + disable `X-Powered-By` | `server/index.ts` |
+| Light rate limit on auth/account-lookup paths | `server/index.ts` |
+| Soften support-email leakage in non-admin prompt text | `server/routes.ts` |
+
+## 5. Database changes proposed (NOT applied)
+
+Do **not** run against production until approved + backup.
+
+1. Audit and restrict `execute_admin_sql` (SECURITY DEFINER) to service role only.  
+2. Review `user_credits` / wallet RPCs — revoke anon execute.  
+3. Tighten Storage policies on verification + private KB objects (signed URLs).  
+4. Map `active_users_view`, `video_jobs`, `withdrawal_requests` per product.
+
+Each change needs: migration SQL, rollback SQL, Classroom + Social smoke tests.
+
+## 6. Shared identity architecture (design for next phase)
+
+Target UX: **Login with LENORY** on `auth.lenory.ai` (OIDC-style, PKCE, state, nonce).
+
+- IdP: existing Supabase Auth project (same user IDs).  
+- Products request scopes; product authorization stays local (Classroom lecturer ≠ AI admin).  
+- Account linking: only verified emails; never merge on unverified string match.  
+- Preserve UUIDs, tiers, credits, history.
+
+## 7. Unresolved risks / external config still required
+
+- Set strong unique `SESSION_SECRET` and `VAPI_SERVER_SECRET` on Render (or leave Vapi disabled).  
+- Live Supabase policy dump + RLS review with backup.  
+- Confirm Social app table ownership.  
+- CAPTCHA on public auth (Turnstile) — integration point only.  
+- CI: enforce `tsc` + security unit tests on PR.  
+- Preview origin CORS narrowing.
+
+## 8. Tests
+
+See `server/security/phase1.security.test.mjs` — pure policy tests for admin gate, device token TTL, vapi fail-closed, upsert preserve semantics (logic mirrors).

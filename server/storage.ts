@@ -1796,36 +1796,42 @@ class SupabaseStorage extends DatabaseStorage {
     const now = new Date().toISOString();
     if (supabaseDb) {
       try {
-        const row = {
+        // Preserve existing role + subscription on login sync — never downgrade a paid user.
+        const { data: existing } = await supabaseDb.from('users').select('*').eq('id', userData.id).maybeSingle();
+        const row: Record<string, unknown> = {
           id: userData.id,
-          email: userData.email || '',
-          first_name: userData.firstName || null,
-          last_name: userData.lastName || null,
-          profile_image_url: userData.profileImageUrl || null,
-          role: 'student',
-          subscription_tier: 'free',
+          email: userData.email || existing?.email || '',
+          first_name: userData.firstName ?? existing?.first_name ?? null,
+          last_name: userData.lastName ?? existing?.last_name ?? null,
+          profile_image_url: userData.profileImageUrl ?? existing?.profile_image_url ?? null,
           updated_at: now,
         };
+        if (!existing) {
+          row.role = (userData as any).role || 'student';
+          row.subscription_tier = (userData as any).subscriptionTier || 'free';
+        }
+        // If existing: do NOT touch role or subscription_tier here.
         const { data, error } = await supabaseDb.from('users').upsert(row, { onConflict: 'id' }).select().single();
-        if (error) console.error("🔥 Failed to upsert user to Supabase:", error.message, error.details, error.hint);
+        if (error) console.error("Failed to upsert user to Supabase:", error.message, error.details, error.hint);
         if (!error && data) return mapSupabaseUser(data);
       } catch (e) {
-        console.error("🔥 upsertUser Supabase error:", e);
+        console.error("upsertUser Supabase error:", e);
       }
     }
+    const existingMem = await this.getUser(userData.id).catch(() => undefined);
     return {
       id: userData.id,
-      email: userData.email || '',
-      firstName: userData.firstName || null,
-      lastName: userData.lastName || null,
-      profileImageUrl: userData.profileImageUrl || null,
-      role: 'student',
-      schoolId: null,
-      subscriptionTier: 'free',
-      subscriptionExpiresAt: null,
-      paystackCustomerId: null,
-      lenoryId: null,
-      createdAt: new Date(now),
+      email: userData.email || existingMem?.email || '',
+      firstName: userData.firstName || existingMem?.firstName || null,
+      lastName: userData.lastName || existingMem?.lastName || null,
+      profileImageUrl: userData.profileImageUrl || existingMem?.profileImageUrl || null,
+      role: existingMem?.role || (userData as any).role || 'student',
+      schoolId: existingMem?.schoolId ?? null,
+      subscriptionTier: existingMem?.subscriptionTier || (userData as any).subscriptionTier || 'free',
+      subscriptionExpiresAt: existingMem?.subscriptionExpiresAt ?? null,
+      paystackCustomerId: existingMem?.paystackCustomerId ?? null,
+      lenoryId: existingMem?.lenoryId ?? null,
+      createdAt: existingMem?.createdAt || new Date(now),
       updatedAt: new Date(now),
     } as User;
   }
