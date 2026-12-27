@@ -1,5 +1,6 @@
 // client/src/hooks/useChatStream.ts
 import { useState, useCallback, useRef } from "react";
+import { getAuthHeaders } from "@/lib/supabase";
 
 interface StreamEvent {
   type: "status" | "token" | "done" | "error";
@@ -48,16 +49,15 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
       }
 
       try {
-        const response = await fetch("/api/chat/stream", {
+        const response = await fetch("/api/chat/send", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) },
           credentials: "include",
           body: JSON.stringify({
-            content,
+            message: content,
             sessionId,
             context: extraContext,
-            isAdvanced,
-            stream: true,
+            model: isAdvanced ? "paid" : "free",
           }),
           signal: controller.signal,
         });
