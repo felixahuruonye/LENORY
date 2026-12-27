@@ -1543,6 +1543,7 @@ export default function LiveSession() {
       // existing Supabase Storage endpoint; local blobs remain available on this device.
       const permanentPhotos: string[] = [];
       const photoBlobIds: string[] = [];
+      let mediaUploadFailed = false;
       const pageId = `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       // Every captured board image is committed to IndexedDB before any network
       // upload. A failed fetch/upload leaves the durable local copy queued.
