@@ -1573,7 +1573,7 @@ export default function Chat() {
   }
 
   const userName = (user as any)?.firstName || (user as any)?.email?.split("@")[0] || "there";
-  const credits = creditsData?.credits ?? 20;
+  const credits = creditsData?.credits ?? 0;
 
   const getModelLock = (modelId: string): string | null => {
     const allowed = aiStatus.profile?.allowed;
