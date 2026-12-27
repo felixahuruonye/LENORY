@@ -16,6 +16,37 @@ export function createDeviceToken(payload: { userId: string; lenoryId?: string; 
   return `${encoded}.${sig}`;
 }
 
+const WS_TICKET_TTL_MS = 60_000;
+
+/** One-minute, server-signed ticket for browser WebSocket handshakes. */
+export function createWebSocketTicket(userId: string): string {
+  if (!DEVICE_SECRET || DEVICE_SECRET.length < 16) throw new Error("SESSION_SECRET is required for WebSocket tickets");
+  const now = Date.now();
+  const payload = { userId, iat: now, exp: now + WS_TICKET_TTL_MS, nonce: crypto.randomUUID() };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto.createHmac("sha256", DEVICE_SECRET).update(encoded).digest("hex");
+  return `${encoded}.${signature}`;
+}
+
+export function verifyWebSocketTicket(ticket: string): { userId: string } | null {
+  try {
+    if (!DEVICE_SECRET || DEVICE_SECRET.length < 16 || typeof ticket !== "string") return null;
+    const [encoded, signature] = ticket.split(".");
+    if (!encoded || !signature) return null;
+    const expected = crypto.createHmac("sha256", DEVICE_SECRET).update(encoded).digest("hex");
+    const a = Buffer.from(signature), b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString());
+    const now = Date.now();
+    if (!payload?.userId || !payload?.nonce || !Number.isFinite(payload.iat) || !Number.isFinite(payload.exp)) return null;
+    if (payload.iat > now + 5_000 || payload.exp <= now || payload.exp <= payload.iat) return null;
+    if (payload.exp - payload.iat > WS_TICKET_TTL_MS || now - payload.iat > WS_TICKET_TTL_MS) return null;
+    return { userId: String(payload.userId) };
+  } catch {
+    return null;
+  }
+}
+
 export function verifyDeviceToken(token: string): { userId: string; lenoryId: string; email: string } | null {
   try {
     if (!DEVICE_SECRET || DEVICE_SECRET.length < 16) return null;
