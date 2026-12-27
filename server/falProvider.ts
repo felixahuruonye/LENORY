@@ -16,11 +16,52 @@ function configure() {
 async function uploadInput(image: NonNullable<ImgInput["image"]>): Promise<string> {
   const ext = image.mime.includes("jpeg") ? "jpg" : image.mime.includes("webp") ? "webp" : "png";
   const file = new File([new Uint8Array(image.buffer)], `lenory-input-${randomUUID()}.${ext}`, { type: image.mime });
-  return fal.storage.upload(file);
+  // Reference images are private by default and expire after inference has completed.
+  return fal.storage.upload(file, {
+    lifecycle: {
+      expirationDurationSeconds: 3600,
+      initialAcl: { default: "forbid", rules: [] },
+    },
+  });
+}
+
+let cachedCdnToken: { value: string; expiresAt: number } | null = null;
+async function getFalCdnToken(): Promise<string> {
+  if (cachedCdnToken && cachedCdnToken.expiresAt > Date.now() + 60_000) return cachedCdnToken.value;
+  const key = process.env.FAL_KEY || process.env.FAL_API_KEY;
+  if (!key) throw new Error("Image generation is not configured.");
+  const response = await fetch("https://rest.fal.ai/storage/auth/token?storage_type=fal-cdn-v3", {
+    method: "POST",
+    headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error("Could not access the private image result.");
+  const body = await response.json() as { token?: string; expires_at?: string };
+  if (!body.token) throw new Error("The image provider returned no private-file token.");
+  const expiry = body.expires_at ? new Date(body.expires_at).getTime() : Date.now() + 20 * 60_000;
+  cachedCdnToken = { value: body.token, expiresAt: Math.min(expiry, Date.now() + 25 * 60_000) };
+  return body.token;
+}
+
+async function deleteFalInput(url: string): Promise<void> {
+  const key = process.env.FAL_KEY || process.env.FAL_API_KEY;
+  if (!key) return;
+  try {
+    await fetch("https://rest.fal.ai/storage/files/delete", {
+      method: "POST",
+      headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ file_url: url }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    console.warn("[fal] private input cleanup failed:", error);
+  }
 }
 
 async function fetchFalImage(url: string): Promise<ImgOut> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+  const token = await getFalCdnToken();
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`Could not download the generated image (HTTP ${response.status}).`);
   const mime = response.headers.get("content-type") || "image/png";
   if (!/^image\/(png|jpeg|webp)$/i.test(mime.split(";")[0])) throw new Error("fal.ai returned an unsupported image format.");
@@ -67,17 +108,28 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
   }
 
   const referenceImages: string[] = [];
-  if (input.image) referenceImages.push(await uploadInput(input.image));
-  if (input.styleImage) referenceImages.push(await uploadInput(input.styleImage));
-  if (referenceImages.length) {
-    if (klein || fullFlux || nano) payload.image_urls = referenceImages;
-    else payload.image_url = referenceImages[0];
-  }
-  if (input.mask) payload.mask_url = await uploadInput(input.mask);
-  if (input.params) Object.assign(payload, input.params);
-
+  let maskUrl: string | null = null;
   try {
-    const result = await fal.subscribe(modelId, { input: payload }) as { data: FalResult };
+    if (input.image) referenceImages.push(await uploadInput(input.image));
+    if (input.styleImage) referenceImages.push(await uploadInput(input.styleImage));
+    if (referenceImages.length) {
+      if (klein || fullFlux || nano) payload.image_urls = referenceImages;
+      else payload.image_url = referenceImages[0];
+    }
+    if (input.mask) {
+      maskUrl = await uploadInput(input.mask);
+      payload.mask_url = maskUrl;
+    }
+    if (input.params) Object.assign(payload, input.params);
+
+    const lifecycle = JSON.stringify({
+      expiration_duration_seconds: 3600,
+      initial_acl: { default: "forbid", rules: [] },
+    });
+    const result = await fal.subscribe(modelId, {
+      input: payload,
+      headers: { "X-Fal-Object-Lifecycle-Preference": lifecycle },
+    }) as { data: FalResult };
     return await fetchFalImage(firstImageUrl(result.data));
   } catch (error: any) {
     const message = String(error?.body?.detail || error?.message || error);
@@ -85,5 +137,7 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
     if (/quota|credit|payment/i.test(message)) throw new Error("Image generation is temporarily unavailable.");
     if (/content|safety|nsfw/i.test(message)) throw new Error("This image request could not be completed. Try changing the description.");
     throw new Error(`Image generation failed: ${message.slice(0, 220)}`);
+  } finally {
+    await Promise.all([...referenceImages, ...(maskUrl ? [maskUrl] : [])].map(deleteFalInput));
   }
 }
