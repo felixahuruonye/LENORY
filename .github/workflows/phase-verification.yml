@@ -1,0 +1,46 @@
+name: LENORY phase verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "client/**"
+      - "scripts/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/phase-verification.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VITE_SUPABASE_URL: https://example.supabase.co
+      VITE_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies (same peer-dependency mode as Render)
+        run: npm install --legacy-peer-deps
+      - name: TypeScript check
+        run: npm run check
+      - name: Production build
+        run: npm run build
+      - name: Phase 1 security source tests
+        run: node --test server/security/phase1.security.test.mjs
+      - name: Phase 2 service-worker runtime tests (when present)
+        if: hashFiles('client/src/lib/swStrategy.test.mjs') != ''
+        run: node --test client/src/lib/swStrategy.test.mjs
+      - name: Offline database tests
+        run: npm run test:offline
