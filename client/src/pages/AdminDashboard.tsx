@@ -150,6 +150,9 @@ export default function AdminDashboard() {
     onError: () => toast({ title: "Reset failed", variant: "destructive" }),
   });
 
+  const [selfTest, setSelfTest] = useState<any>(null);
+  const [selfTestBusy, setSelfTestBusy] = useState(false);
+  const runSelfTest = async () => { setSelfTestBusy(true); setSelfTest(null); try { const r = await apiRequest("GET", "/api/admin/self-test"); setSelfTest(await r.json()); } catch (e: any) { setSelfTest({ error: e?.message || "self-test failed" }); } finally { setSelfTestBusy(false); } };
   const { data: stabBal, refetch: refetchStab } = useQuery({ queryKey: ["/api/admin/stability-balance"], queryFn: async () => (await apiRequest("GET", "/api/admin/stability-balance")).json(), enabled: !!user });
   // ─── TIER CONFIG (daily/monthly credit amounts, DB-backed) ────────────────
   const { data: featureCostsData, isLoading: featureCostsLoading, refetch: refetchFeatureCosts } = useQuery({
