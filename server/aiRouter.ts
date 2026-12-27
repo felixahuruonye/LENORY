@@ -69,7 +69,6 @@ export const LANE_NAMES: Record<ChatLane, string> = { ultra: "Disabled", fast: "
 const laneKeyOk = (spec: ModelSpec) => (spec.provider === "openrouter" ? !!process.env.OPENROUTER_API_KEY : spec.provider === "groq" ? !!process.env.GROQ_API_KEY : !!(process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY));
 export const laneChain = (lane: ChatLane, heavy = true): ModelSpec[] => (heavy ? LANE_ORDER[lane].heavy : LANE_ORDER[lane].simple);
 // Legacy names (kept so older callers/tests still work)
-const ULTRA_CHAIN = LANE_ORDER.ultra.heavy;
 const FAST_CHAIN = LANE_ORDER.fast.heavy;
 
 const cooldowns = new Map<string, { until: number; reason: string }>();
@@ -249,7 +248,7 @@ async function runChain(
 // Fast-then-Ultra order still applies.
 export async function chatCompletionWithFailover(
   messages: ChatMsg[],
-  tier: "ultra" | "fast" = "fast",
+  tier: ChatLane = "fast",
 ): Promise<{ text: string; modelUsed: string }> {
   const ctx = laneContext.getStore();
   const trail: string[] = [];
@@ -260,7 +259,7 @@ export async function chatCompletionWithFailover(
     return result;
   }
   if (tier === "ultra") throw new Error("LENORY Ultra is disabled in V1");
-  const result = await runChain(FAST_CHAIN, messages, trail);
+  const result = await runChain(laneChain(tier, heavy), messages, trail);
   if (!result) {
     console.error(`All AI providers failed. Chain tried: ${trail.join(" -> ")}`);
     throw new Error("All AI providers are currently unavailable");
@@ -857,12 +856,12 @@ export async function chatWithLaneStream(
 export async function chatWithToolsFailover(
   messages: AgentMsg[],
   tools: ToolSchema[],
-  tier: "ultra" | "fast" = "fast",
-  strict = false,
+  tier: ChatLane = "fast",
+  _strict = false,
 ): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any; modelUsed: string }> {
   if (tier === "ultra") throw new Error("LENORY Ultra is disabled in V1");
   try {
-    return await chatWithLane(messages, tools, "fast", true);
+    return await chatWithLane(messages, tools, tier, true);
   } catch (error: any) {
     throw new Error("Free-mode providers are currently unavailable. " + String(error?.message || ""));
   }
