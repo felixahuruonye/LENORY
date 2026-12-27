@@ -1,6 +1,6 @@
 // client/src/pages/learn/LearnDashboard.tsx
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
@@ -249,19 +249,6 @@ export default function LearnDashboard() {
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/learn/progress");
       return res.json();
-    },
-  });
-
-  // ─── MUTATIONS ──────────────────────────────────────────────────────────────
-
-  // Update progress
-  const updateProgressMutation = useMutation({
-    mutationFn: async ({ pathId, stepId, completed }: { pathId: string; stepId: string; completed: boolean }) => {
-      const res = await apiRequest("POST", "/api/learn/progress", { pathId, stepId, completed });
-      return res.json();
-    },
-    onSuccess: () => {
-      refetchProgress();
     },
   });
 
