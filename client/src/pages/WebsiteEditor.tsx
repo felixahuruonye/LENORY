@@ -52,7 +52,6 @@ export default function WebsiteEditor() {
     js: "",
   });
   const [activeFile, setActiveFile] = useState<"html" | "css" | "js">("html");
-  const [codeHistory, setCodeHistory] = useState<any[]>([]);
   const [isMobilePreview, setIsMobilePreview] = useState(false);
   const [isDarkPreview, setIsDarkPreview] = useState(false);
 
