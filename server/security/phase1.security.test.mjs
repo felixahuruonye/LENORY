@@ -40,7 +40,7 @@ describe("Phase 1 source security contracts", () => {
     assert.match(authSource, /Number\.isFinite\(payload\.exp\)/);
     assert.match(authSource, /payload\.exp - payload\.iat > DEVICE_TOKEN_TTL_MS/);
     assert.match(authSource, /payload\.exp <= now/);
-    assert.match(authSource, /crypto\.randomInt\(chars\.length\)/);
+    assert.doesNotMatch(authSource, /generateLenoryId/);
     assert.doesNotMatch(authSource, /Math\.random\(\)/);
   });
 
