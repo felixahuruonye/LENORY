@@ -459,7 +459,7 @@ export function registerKbRoutes(app: Express) {
         if (prior) return res.status(200).json(prior);
       }
       if (!buffer) return res.status(400).json({ message: "No valid file content received" });
-      const room = await assertFolderStorageRoom(req.params.id, buffer.length);
+      const room = await assertFolderStorageRoom(req.params.id, mediaBuffer.length);
       if (!room.ok) {
         return res.status(413).json({ message: room.message, error: "STORAGE_FULL", used: room.used, folderLimit: FOLDER_STORAGE_LIMIT, fileLimit: TOPIC_FILE_LIMIT });
       }
@@ -515,7 +515,7 @@ export function registerKbRoutes(app: Express) {
 
       const file = await storage.createKBFile({
         folder_id: req.params.id, user_id: req.userId, name: originalname,
-        file_type: fileType, mime_type: mimetype, file_size: buffer.length,
+        file_type: fileType, mime_type: mimetype, file_size: mediaBuffer.length,
         extracted_text: extractedText, full_text_url: publicUrl, external_id: externalId,
       });
       res.status(201).json({ ...file, url: publicUrl || file.full_text_url || null });
@@ -548,13 +548,15 @@ export function registerKbRoutes(app: Express) {
         return res.status(400).json({ message: "No file or dataUrl provided" });
       }
 
+      if (!buffer) return res.status(400).json({ message: "No valid media content received" });
+      const mediaBuffer = buffer;
       const room = await assertFolderStorageRoom(req.params.id, buffer.length);
       if (!room.ok) {
         return res.status(413).json({ message: room.message, error: "STORAGE_FULL", used: room.used });
       }
 
       const idempotencyKey = String(req.headers["idempotency-key"] || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
-      const publicUrl = await uploadKbMediaBuffer(buffer, mimetype, originalname, req.userId, req.params.id, idempotencyKey || undefined);
+      const publicUrl = await uploadKbMediaBuffer(mediaBuffer, mimetype, originalname, req.userId, req.params.id, idempotencyKey || undefined);
       if (!publicUrl) {
         return res.status(500).json({ message: "Storage upload failed. Check Supabase storage is configured." });
       }
