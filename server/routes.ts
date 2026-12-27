@@ -1,6 +1,6 @@
 import { supabaseDb } from "./db";
 // server/routes.ts
-import type { Express, Request, Response } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import fs from "fs";
