@@ -1543,7 +1543,6 @@ export default function LiveSession() {
       // existing Supabase Storage endpoint; local blobs remain available on this device.
       const permanentPhotos: string[] = [];
       const photoBlobIds: string[] = [];
-      let mediaUploadFailed = false;
       const pageId = `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       // Every captured board image is committed to IndexedDB before any network
       // upload. A failed fetch/upload leaves the durable local copy queued.
@@ -1575,7 +1574,7 @@ export default function LiveSession() {
                 mimeType: captured.blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
               });
               if (uploaded?.url) permanentPhotos.push(uploaded.url);
-              else mediaUploadFailed = true;
+
             } catch (error) {
               console.warn("Board image saved locally; cloud upload will retry:", error);
 
@@ -1605,7 +1604,7 @@ export default function LiveSession() {
               mimeType: blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
             });
             if (uploaded?.url) permanentPhotos.push(uploaded.url);
-            else mediaUploadFailed = true;
+
           } catch (error) {
             console.warn("Board image saved locally; cloud upload will retry:", error);
 
