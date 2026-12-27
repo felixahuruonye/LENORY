@@ -41,23 +41,14 @@ export function createSupabaseStorageProvider(): FileStorageProvider {
         stableKey: input.stableKey,
       });
       assertSafeStorageKey(key);
-      const visibility = input.visibility ?? "public"; // legacy KB media was public
+      const visibility = input.visibility ?? "private";
       const supabase = await getSupabase();
 
       let { error } = await supabase.storage.from(bucket).upload(key, input.buffer, {
         contentType: input.contentType || "application/octet-stream",
         upsert: !!input.stableKey,
       });
-      if (error && /bucket not found/i.test(error.message || "")) {
-        await supabase.storage.createBucket(bucket, {
-          public: visibility === "public",
-          fileSizeLimit: input.maxBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
-        }).catch(() => undefined);
-        ({ error } = await supabase.storage.from(bucket).upload(key, input.buffer, {
-          contentType: input.contentType || "application/octet-stream",
-          upsert: !!input.stableKey,
-        }));
-      }
+
       if (error) {
         throw new FileStorageError(error.message || "Supabase upload failed", "PROVIDER_ERROR", 502);
       }
@@ -83,7 +74,7 @@ export function createSupabaseStorageProvider(): FileStorageProvider {
     },
 
     async download(input: DownloadInput) {
-      if (!input.bypassOwnerCheck) assertKeyOwnedByUser(input.key, input.ownerUserId);
+      assertKeyOwnedByUser(input.key, input.ownerUserId);
       assertSafeStorageKey(input.key);
       const supabase = await getSupabase();
       const { data, error } = await supabase.storage.from(input.bucket).download(input.key);
@@ -115,6 +106,7 @@ export function createSupabaseStorageProvider(): FileStorageProvider {
     },
 
     async head(input) {
+      assertKeyOwnedByUser(input.key, input.ownerUserId);
       assertSafeStorageKey(input.key);
       const supabase = await getSupabase();
       const { data, error } = await supabase.storage.from(input.bucket).list(input.key.split("/").slice(0, -1).join("/"), {
