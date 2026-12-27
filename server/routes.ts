@@ -2793,38 +2793,77 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/purchases', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { courseId, amount } = req.body;
+      const courseId = String(req.body?.courseId || "").trim();
+      if (!courseId || courseId.length > 128) return res.status(400).json({ message: "A valid course is required." });
       const user = await storage.getUser(userId);
-      if (!user || !user.email) return res.status(400).json({ message: "User email required for payment" });
-      const reference = `LENORY_${nanoid(16)}`;
-      const purchase = await storage.createPurchase({ buyerId: userId, courseId, amount, paymentStatus: 'pending', paystackReference: reference });
-      try {
-        const amountInKobo = await convertNairaToKobo(parseFloat(amount));
-        const paymentInit = await initializePayment(user.email, amountInKobo, reference, { courseId, userId, purchaseId: purchase.id });
-        res.json({ purchase, authorizationUrl: paymentInit.data.authorization_url, accessCode: paymentInit.data.access_code, reference: paymentInit.data.reference });
-      } catch (paystackError) {
-        res.json({ purchase, authorizationUrl: `/marketplace?error=paystack_unavailable`, reference });
+      if (!user?.email) return res.status(400).json({ message: "User email required for payment." });
+      const course = await storage.getCourse(courseId);
+      if (!course || !course.isPublished) return res.status(404).json({ message: "This course is not available for purchase." });
+      const amountNaira = Number(course.price || 0);
+      if (!Number.isFinite(amountNaira) || amountNaira <= 0) {
+        return res.status(400).json({ message: "This course does not require a paid checkout." });
       }
-    } catch (error) { res.status(500).json({ message: "Failed to create purchase" }); }
+      const reference = `LENORY_${nanoid(16)}`;
+      const purchase = await storage.createPurchase({
+        buyerId: userId,
+        courseId,
+        amount: amountNaira.toFixed(2),
+        paymentStatus: "pending",
+        paystackReference: reference,
+      });
+      try {
+        const amountInKobo = await convertNairaToKobo(amountNaira);
+        const paymentInit = await initializePayment(
+          user.email,
+          amountInKobo,
+          reference,
+          { courseId, userId, purchaseId: purchase.id, type: "course_purchase" },
+        );
+        if (!paymentInit.status || !paymentInit.data?.authorization_url) {
+          await storage.updatePurchaseStatus(purchase.id, "failed");
+          return res.status(502).json({ message: "Payment initialization failed. Please try again." });
+        }
+        return res.json({ purchase, authorizationUrl: paymentInit.data.authorization_url, accessCode: paymentInit.data.access_code, reference: paymentInit.data.reference });
+      } catch (paystackError) {
+        await storage.updatePurchaseStatus(purchase.id, "failed").catch(() => {});
+        return res.status(502).json({ message: "Payment service is temporarily unavailable." });
+      }
+    } catch (error) {
+      console.error("Course purchase initialization failed:", error);
+      return res.status(500).json({ message: "Failed to create purchase." });
+    }
   });
 
   app.post('/api/purchases/verify', supabaseAuth, async (req: any, res: Response) => {
     try {
-      const { reference } = req.body;
+      const reference = String(req.body?.reference || "");
+      if (!reference || reference.length > 120) return res.status(400).json({ message: "A valid payment reference is required." });
       const verification = await verifyPayment(reference);
-      if (verification.data.status === 'success') {
-        const purchases = await storage.getPurchasesByBuyer(req.userId);
-        const purchase = purchases.find(p => p.paystackReference === reference);
-        if (purchase) {
-          await storage.updatePurchaseStatus(purchase.id, 'completed');
-          res.json({ success: true, verified: true });
-        } else {
-          res.status(404).json({ message: "Purchase not found" });
-        }
-      } else {
-        res.json({ success: false, verified: false, status: verification.data.status });
+      if (!verification.status || verification.data?.status !== "success") {
+        return res.status(400).json({ success: false, verified: false, status: verification.data?.status || "unverified" });
       }
-    } catch (error) { res.status(500).json({ message: "Payment verification failed" }); }
+      const purchases = await storage.getPurchasesByBuyer(req.userId);
+      const purchase = purchases.find((p: any) => p.paystackReference === reference);
+      if (!purchase) return res.status(404).json({ message: "Purchase not found for this account." });
+      const meta = verification.data.metadata || {};
+      const expectedKobo = Math.round(Number(purchase.amount) * 100);
+      if (
+        verification.data.currency !== "NGN" ||
+        !Number.isFinite(expectedKobo) || expectedKobo <= 0 ||
+        Number(verification.data.amount) !== expectedKobo ||
+        meta.userId !== req.userId ||
+        meta.courseId !== purchase.courseId ||
+        meta.purchaseId !== purchase.id ||
+        meta.type !== "course_purchase"
+      ) {
+        return res.status(400).json({ message: "Verified payment does not match this course purchase." });
+      }
+      await storage.updatePurchaseStatus(purchase.id, "completed");
+      return res.json({ success: true, verified: true });
+    } catch (error) {
+      console.error("Course payment verification failed:", error);
+      return res.status(500).json({ message: "Payment verification failed." });
+    }
   });
 
   // ─── ANALYTICS ──────────────────────────────────────────────────────────────
@@ -3881,7 +3920,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         user.email,
         kobo,
         reference,
-        { userId, tierId, email: user.email },
+        { userId, tierId, email: user.email, type: "pro_purchase" },
         "/pricing?payment=success"
       );
       if (paystackResponse.status) {
@@ -3957,6 +3996,20 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         const reference = String(data.reference || "");
         if (!reference) return res.status(400).send("Missing payment reference");
         if (data.status !== "success" || data.currency !== "NGN") return res.status(400).send("Invalid payment status or currency");
+
+        if (type === "course_purchase") {
+          if (!userId || !meta.purchaseId || !meta.courseId) return res.status(400).send("Invalid course purchase metadata");
+          const purchases = await storage.getPurchasesByBuyer(String(userId));
+          const purchase = purchases.find((p: any) => p.id === String(meta.purchaseId) && p.paystackReference === reference);
+          if (!purchase || purchase.courseId !== String(meta.courseId)) return res.status(404).send("Course purchase not found");
+          const expectedKobo = Math.round(Number(purchase.amount) * 100);
+          if (!Number.isFinite(expectedKobo) || expectedKobo <= 0 || Number(data.amount) !== expectedKobo) {
+            logAdminError("paystack-webhook", "Course purchase amount did not match the stored order");
+            return res.status(400).send("Course purchase amount mismatch");
+          }
+          await storage.updatePurchaseStatus(purchase.id, "completed");
+          return res.status(200).send("OK");
+        }
 
         if (type === "credit_topup") {
           const packCredits = Number(creditAmount);

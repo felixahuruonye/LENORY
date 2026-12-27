@@ -23,8 +23,6 @@ export interface ImgInput {
 }
 export interface ImgOut { buffer: Buffer; mime: string }
 
-const ext = (m: string) => (m.includes("jpeg") ? "jpg" : m.includes("webp") ? "webp" : m.includes("gltf") || m.includes("glb") ? "glb" : "png");
-
 const ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"];
 export function normalizeAspect(ratio: string | undefined, _provider: "gemini" | "fal" | "svg"): string {
   const r = String(ratio || "1:1").replace(/\s+/g, "").replace(/[xX/]/, ":");
