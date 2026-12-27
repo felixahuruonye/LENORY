@@ -83,7 +83,7 @@ async function uploadKbMediaBuffer(
     }
     return ref.url || null;
   } catch (e: any) {
-    if (e?.name === "FileStorageError" && ["VALIDATION", "TOO_LARGE", "FORBIDDEN"].includes(e.code)) {
+    if (e?.name === "FileStorageError" && ["VALIDATION", "INVALID_TYPE", "INVALID_NAME", "TOO_LARGE", "FORBIDDEN"].includes(e.code)) {
       throw e;
     }
     if (e?.name === "FileStorageError") {
