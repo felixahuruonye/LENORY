@@ -27,51 +27,39 @@ export async function toolGenerateImage(ctx: ToolContext, args: { prompt: string
   const selectedLane = lane(ctx);
   if (selectedLane === "ultra") return fail("generate_image", "LENORY Ultra is disabled in V1.", "MODE_DISABLED");
   const freeMode = selectedLane === "fast";
-  const maxCount = MAX_IMAGES_AT_ONCE[freeMode ? "free" : "paid"];
-  const count = Math.max(1, Math.min(Number(args?.count) || 1, maxCount, freeMode ? 1 : 4));
+  const count = Math.max(1, Math.min(Number(args?.count) || 1, freeMode ? 1 : 4));
   const quality = String(args?.quality || "balanced").toLowerCase();
-  const order = freeMode
-    ? ["flux_2_flash"]
+
+  // One explicit model per request. No hidden provider/model retry or paid fallback.
+  const chosen = freeMode
+    ? "flux_3_klein"
     : quality === "best"
-      ? ["nano_banana_pro", "nano_banana_2", "flux_ultra", "flux_standard"]
-      : quality === "fast"
-        ? ["flux_2_flash", "flux_standard", "nano_banana_2"]
-        : ["nano_banana_2", "flux_standard", "flux_2_flash"];
+      ? "nano_banana_2"
+      : quality === "standard"
+        ? "flux_3_image"
+        : "flux_3_klein";
+  const service = getService(chosen);
+  if (!service) return fail("generate_image", "Image generation is not available right now.", "UNAVAILABLE");
+  const gate = await imageGate(ctx.userId, service, count);
+  if (!gate.ok) return fail("generate_image", gate.message, "GATE");
 
-  let chosen = "";
-  let unit = 0;
-  let admin = false;
-  let gate: Awaited<ReturnType<typeof imageGate>> | null = null;
-  let lastGateMessage = "";
-  for (const id of order) {
-    const service = getService(id);
-    if (!service) continue;
-    const result = await imageGate(ctx.userId, service, count);
-    if (result.ok) {
-      chosen = id; unit = result.unit; admin = result.admin; gate = result; break;
-    }
-    lastGateMessage = result.message;
-  }
-  if (!chosen || !gate || !gate.ok) return fail("generate_image", lastGateMessage || "Image generation is not available right now.", "GATE");
-
-  const chosenService = getService(chosen)!;
-  ctx.onStatus?.("generating_image", `${count} image${count > 1 ? "s" : ""} - ${chosenService.label}`);
+  ctx.onStatus?.("generating_image", count + " image" + (count > 1 ? "s" : ""));
   const results = await Promise.allSettled(Array.from({ length: count }, async () => {
     const out = await make(chosen, { prompt, aspectRatio: args?.aspect_ratio });
-    return saveImage(ctx.userId, out, { prompt, provider: `fal:${chosen}` });
+    return saveImage(ctx.userId, out, { prompt, provider: "fal:" + chosen });
   }));
   const ok = results.filter((result): result is PromiseFulfilledResult<{ id: string; url: string }> => result.status === "fulfilled").map((result) => result.value);
   const firstError = (results.find((result) => result.status === "rejected") as PromiseRejectedResult | undefined)?.reason?.message;
   if (!ok.length) {
     if (gate.trial) await releaseImageTrial(ctx.userId, gate);
-    return fail("generate_image", `No image was made. ${firstError || "The provider returned no usable result."}`, "PROVIDER");
+    return fail("generate_image", "No image was created. " + (firstError || "Please try again later."), "PROVIDER");
   }
-  if (!admin && unit > 0) await chargeImages(ctx.userId, unit, ok.length, chosen);
+  if (!gate.admin && gate.unit > 0) await chargeImages(ctx.userId, gate.unit, ok.length, chosen);
   return {
     tool: "generate_image",
     success: true,
-    images: ok.map((item, index) => ({ url: item.url, id: item.id, title: `${prompt.slice(0, 60)}${ok.length > 1 ? ` (${index + 1})` : ""}` })),
-    summary: `Made ${ok.length} of ${count} image(s) with ${chosenService.label}. The result is shown in chat and saved to your image history. ${gate.trial ? "Used one Free trial." : `Charged ${admin ? 0 : unit * ok.length} credits.`}${ok.length < count ? ` ${count - ok.length} image(s) failed.` : ""}`,
+    images: ok.map((item, index) => ({ url: item.url, id: item.id, title: prompt.slice(0, 60) + (ok.length > 1 ? " (" + (index + 1) + ")" : "") })),
+    summary: "Created " + ok.length + " image(s) and saved " + (ok.length > 1 ? "them" : "it") + " to your image history." + (ok.length < count ? " Some image requests could not be completed." : ""),
     data: { ids: ok.map((item) => item.id), trial: !!gate.trial },
   };
 }
@@ -84,15 +72,15 @@ export async function toolEditImage(ctx: ToolContext, args: { operation: string;
   if (!args?.prompt && !args?.search_prompt && !args?.background_prompt) return fail("edit_image", "Tell me what to change in the picture.", "EMPTY");
 
   const operation = String(args?.operation || "edit");
-  const id = selectedLane === "fast" ? "flux_2_flash_edit" : ({
+  const id = selectedLane === "fast" ? "flux_3_klein_edit" : ({
     remove_background: "flux_remove_bg",
     inpaint: "flux_inpaint",
-    search_replace: "flux_edit",
-    search_recolor: "flux_edit",
-    replace_background: "flux_edit",
-    outpaint: "flux_edit",
-    edit: "flux_edit",
-  } as Record<string, string>)[operation] || "flux_edit";
+    search_replace: "nano_banana_2_edit",
+    search_recolor: "nano_banana_2_edit",
+    replace_background: "nano_banana_2_edit",
+    outpaint: "nano_banana_2_edit",
+    edit: "nano_banana_2_edit",
+  } as Record<string, string>)[operation] || "nano_banana_2_edit";
   const service = getService(id);
   if (!service) return fail("edit_image", "That image-editing operation is not enabled in V1.", "UNAVAILABLE");
   const gate = await imageGate(ctx.userId, service, 1);
@@ -115,7 +103,7 @@ export async function toolEditImage(ctx: ToolContext, args: { operation: string;
     return {
       tool: "edit_image", success: true,
       images: [{ url: saved.url, id: saved.id, title: `Edited: ${service.label}` }],
-      summary: `Edited the picture with ${service.label}. The original is unchanged. ${gate.trial ? "Used one Free editing trial." : `Charged ${gate.admin ? 0 : gate.unit} credits.`}`,
+      summary: "The picture was edited successfully. The original is unchanged.",
     };
   } catch (error: any) {
     if (gate.trial) await releaseImageTrial(ctx.userId, gate);
@@ -135,7 +123,7 @@ export async function toolUpscaleImage(ctx: ToolContext, args: { mode?: string; 
     const out = await runImageService(service, { prompt: args.prompt, image: { buffer: img.buffer, mime: img.mime } });
     const saved = await saveImage(ctx.userId, out, { prompt: service.label, provider: `fal:${service.id}` });
     if (!gate.admin && gate.unit > 0) await chargeImages(ctx.userId, gate.unit, 1, service.id);
-    return { tool: "upscale_image", success: true, images: [{ url: saved.url, id: saved.id, title: service.label }], summary: `${service.label} completed. Charged ${gate.admin ? 0 : gate.unit} credits.` };
+    return { tool: "upscale_image", success: true, images: [{ url: saved.url, id: saved.id, title: service.label }], summary: "The image operation completed successfully." };
   } catch (error: any) {
     return fail("upscale_image", `Upscaling failed: ${error?.message || "provider error"}`, "PROVIDER");
   }
