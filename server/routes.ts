@@ -458,6 +458,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.json({ summary, recent: rows });
   });
 
+  app.post("/api/admin/image-billing/:requestId/refund", supabaseAuth, requireAdmin, async (req: any, res: Response) => {
+    if (!supabaseAdmin) return res.status(503).json({ message: "Billing records are unavailable." });
+    const requestId = String(req.params.requestId || "").trim();
+    if (!requestId || requestId.length > 80) return res.status(400).json({ message: "Invalid image request reference." });
+    const { data: current, error: lookupError } = await supabaseAdmin
+      .from("image_generation_reservations")
+      .select("request_id,status,created_at")
+      .eq("request_id", requestId)
+      .maybeSingle();
+    if (lookupError || !current) return res.status(404).json({ message: "Image reservation was not found." });
+    if (current.status !== "reserved") return res.status(409).json({ message: "This image reservation is already settled." });
+    if (Date.now() - new Date(current.created_at).getTime() < 15 * 60 * 1000) {
+      return res.status(409).json({ message: "This reservation is still within its processing window." });
+    }
+    const { data, error } = await supabaseAdmin.rpc("settle_image_generation", {
+      p_request_id: requestId,
+      p_successful_count: 0,
+      p_failure_reason: "Admin manually reconciled a stale pending image reservation",
+    });
+    if (error) return res.status(500).json({ message: "The pending reservation could not be refunded." });
+    const result = Array.isArray(data) ? data[0] : data;
+    if (result?.status !== "refunded") return res.status(409).json({ message: "The reservation was not refunded; refresh the ledger." });
+    res.json({ success: true, status: result.status });
+  });
+
   app.get("/api/ai/status", supabaseAuth, async (req: any, res) => {
     const ws = isWebSearchExhausted();
     const profile = await getLaneProfile(req.userId);
