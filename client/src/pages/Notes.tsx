@@ -21,15 +21,6 @@ import { GitHubRepoBrowser } from "@/components/integrations/GitHubRepoBrowser";
 import { BookOpen, Upload, Trash2, Loader2, FileText, Brain, MessageCircle, Layers, ChevronLeft, RotateCw, FolderOpen, Plus, Share2, Link2, Copy, Zap, GraduationCap, Globe, File, Image, FileCode, FileJson, Music, Video, Archive, Download, Coins, Cloud, GitBranch } from "lucide-react";
 import { formatDistanceToNow, format } from "date-fns";
 
-// ─── KB COMPONENT IMPORTS ────────────────────────────────────────────────────
-import {
-  FolderCard,
-  FileItem,
-  AIActions,
-  FolderCreditsDialog,
-  ShareDialog,
-  GuideDialog,
-} from "@/components/kb";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────
 
