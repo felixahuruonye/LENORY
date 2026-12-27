@@ -251,8 +251,8 @@ export async function chatCompletionWithFailover(
 ): Promise<{ text: string; modelUsed: string }> {
   const ctx = laneContext.getStore();
   const trail: string[] = [];
+  const heavy = messages.reduce((n, m) => n + (m.content?.length || 0), 0) > 6000;
   if (ctx) {
-    const heavy = messages.reduce((n, m) => n + (m.content?.length || 0), 0) > 6000;
     const result = await runChain(laneChain(ctx.lane, heavy), messages, trail);
     if (!result) throw new Error(`LANE_UNAVAILABLE:${ctx.lane}`);
     return result;
