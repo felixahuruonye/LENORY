@@ -707,6 +707,7 @@ export default function KnowledgeBaseHome() {
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
   };
 
+  const [, setPendingFiles] = useState<File[]>([]);
   const [batchUploading, setBatchUploading] = useState(false);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
