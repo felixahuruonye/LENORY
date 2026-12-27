@@ -57,6 +57,36 @@ export async function saveLane(userId: string, lane: ChatLane): Promise<void> {
 export const laneCostKey = (lane: ChatLane, heavy: boolean) => `chat_${lane}_${heavy ? "heavy" : "simple"}`;
 export const laneCost = (lane: ChatLane, heavy: boolean) => getFeatureCost(laneCostKey(lane, heavy));
 
+export type ChatTaskLevel = "simple" | "medium" | "heavy";
+
+/** Conservative preflight classification. Free mode is reserved for short, ordinary chat. */
+export function classifyChatTask(input: {
+  question?: string;
+  hasMedia?: boolean;
+  hasKbContext?: boolean;
+  isLongPaste?: boolean;
+  extraContext?: string;
+}): ChatTaskLevel {
+  const question = String(input.question || "").trim();
+  const extra = String(input.extraContext || "");
+  const heavyIntent = /\\b(web\\s*search|search the web|research|browse|latest|current sources|generate (?:an )?(?:image|file|document)|create (?:an )?(?:image|file|document)|run code|execute|debug code|step by step|multi[- ]step|prove|derive|integral|differentiat|matrix|statistics|regression|chemical equation|physics problem|complex calculation|solve for)\\b/i;
+  if (
+    input.hasMedia ||
+    input.hasKbContext ||
+    input.isLongPaste ||
+    question.length > 800 ||
+    extra.length > 800 ||
+    heavyIntent.test(question)
+  ) return "heavy";
+
+  if (
+    question.length > 280 ||
+    /\\b(in detail|with examples|compare and contrast|outline|break down|explain why|summarize this material)\\b/i.test(question)
+  ) return "medium";
+
+  return "simple";
+}
+
 /** A job counts as heavy when it used tools, needed several model steps, or is long in or out. */
 export function isHeavyJob(o: { toolsUsed?: string[]; steps?: number; question?: string; answer?: string; hasMedia?: boolean }): boolean {
   return !!(o.toolsUsed?.length || (o.steps || 1) > 1 || (o.question?.length || 0) > 800 || (o.answer?.length || 0) > 2500 || o.hasMedia);
