@@ -37,7 +37,7 @@ async function ensureKbMediaBucket() {
   return supabaseDb;
 }
 
-/** Upload binary to permanent public storage. Returns public URL or null. */
+/** Upload binary via file-storage abstraction (Supabase default, R2 when configured). */
 async function uploadKbMediaBuffer(
   buffer: Buffer,
   mimeType: string,
@@ -46,32 +46,51 @@ async function uploadKbMediaBuffer(
   folderId: string,
   stableKey?: string
 ): Promise<string | null> {
-  const supabaseDb = await ensureKbMediaBucket();
-  if (!supabaseDb) return null;
-  const safeName = (originalName || "file").replace(/[^\w.\-]+/g, "_").slice(0, 80);
-  const ext = safeName.includes(".")
-    ? safeName.split(".").pop()
-    : (mimeType.split("/")[1] || "bin");
-  const safeStableKey = String(stableKey || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
-  const pathKey = safeStableKey
-    ? `${userId}/${folderId}/offline-${safeStableKey}.${ext}`
-    : `${userId}/${folderId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  let { error } = await supabaseDb.storage
-    .from(KB_MEDIA_BUCKET)
-    .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: !!safeStableKey });
-  if (error && /bucket not found/i.test(error.message || "")) {
-    kbMediaBucketReady = false;
-    await ensureKbMediaBucket();
-    ({ error } = await supabaseDb.storage
-      .from(KB_MEDIA_BUCKET)
-      .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: !!safeStableKey }));
+  try {
+    const { uploadFile, FileStorageError } = await import("./fileStorage");
+    // Legacy KB media remains public-compatible so existing topic photo links keep working.
+    const ref = await uploadFile({
+      buffer,
+      contentType: mimeType || "application/octet-stream",
+      originalName: originalName || "file",
+      ownerUserId: userId,
+      namespace: folderId,
+      stableKey,
+      visibility: "public",
+      bucket: KB_MEDIA_BUCKET,
+      maxBytes: 80 * 1024 * 1024,
+    });
+    return ref.url || null;
+  } catch (e: any) {
+    if (e?.name === "FileStorageError") {
+      console.error("[kb media] upload error:", e.message, e.code);
+    } else {
+      console.error("[kb media] upload error:", e?.message || e);
+    }
+    // Fallback to legacy direct Supabase path if abstraction fails configuration-wise
+    try {
+      const supabaseDb = await ensureKbMediaBucket();
+      if (!supabaseDb) return null;
+      const safeName = (originalName || "file").replace(/[^\w.\-]+/g, "_").slice(0, 80);
+      const ext = safeName.includes(".") ? safeName.split(".").pop() : (mimeType.split("/")[1] || "bin");
+      const safeStableKey = String(stableKey || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 100);
+      const pathKey = safeStableKey
+        ? `${userId}/${folderId}/offline-${safeStableKey}.${ext}`
+        : `${userId}/${folderId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      let { error } = await supabaseDb.storage
+        .from(KB_MEDIA_BUCKET)
+        .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: !!safeStableKey });
+      if (error) {
+        console.error("[kb media] legacy upload error:", error.message);
+        return null;
+      }
+      const { data } = supabaseDb.storage.from(KB_MEDIA_BUCKET).getPublicUrl(pathKey);
+      return data?.publicUrl || null;
+    } catch (legacyErr: any) {
+      console.error("[kb media] legacy fallback failed:", legacyErr?.message || legacyErr);
+      return null;
+    }
   }
-  if (error) {
-    console.error("[kb media] upload error:", error.message);
-    return null;
-  }
-  const { data } = supabaseDb.storage.from(KB_MEDIA_BUCKET).getPublicUrl(pathKey);
-  return data?.publicUrl || null;
 }
 
 // Write My Note / Knowledge Base hard storage caps (enforced server-side)
