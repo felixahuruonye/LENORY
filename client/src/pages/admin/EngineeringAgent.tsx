@@ -62,12 +62,6 @@ interface StreamEvent {
   data: any;
 }
 
-interface CooldownEntry {
-  model: string;
-  until: number;
-  reason: string;
-}
-
 export default function EngineeringAgent() {
   const { user } = useAuth();
   const { toast } = useToast();
