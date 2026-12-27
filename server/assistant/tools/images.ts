@@ -164,6 +164,6 @@ export async function toolControlImage(ctx: ToolContext, args: { mode: string; s
   }
 }
 
-export async function toolImageTo3D(ctx: ToolContext, _args: { source?: string }): Promise<ToolResult> {
+export async function toolImageTo3D(_ctx: ToolContext, _args: { source?: string }): Promise<ToolResult> {
   return fail("image_to_3d", "Image-to-3D is not included in LENORY V1. It will be reviewed for a later release.", "UNAVAILABLE");
 }
