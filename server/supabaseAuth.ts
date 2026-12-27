@@ -17,8 +17,9 @@ export function createDeviceToken(payload: { userId: string; lenoryId?: string; 
 }
 
 const WS_TICKET_TTL_MS = 60_000;
+const usedWsTicketNonces = new Map<string, number>();
 
-/** One-minute, server-signed ticket for browser WebSocket handshakes. */
+/** One-minute, single-use server-signed ticket for browser WebSocket handshakes. */
 export function createWebSocketTicket(userId: string): string {
   if (!DEVICE_SECRET || DEVICE_SECRET.length < 16) throw new Error("SESSION_SECRET is required for WebSocket tickets");
   const now = Date.now();
@@ -41,6 +42,9 @@ export function verifyWebSocketTicket(ticket: string): { userId: string } | null
     if (!payload?.userId || !payload?.nonce || !Number.isFinite(payload.iat) || !Number.isFinite(payload.exp)) return null;
     if (payload.iat > now + 5_000 || payload.exp <= now || payload.exp <= payload.iat) return null;
     if (payload.exp - payload.iat > WS_TICKET_TTL_MS || now - payload.iat > WS_TICKET_TTL_MS) return null;
+    for (const [nonce, expiresAt] of usedWsTicketNonces) if (expiresAt <= now) usedWsTicketNonces.delete(nonce);
+    if (usedWsTicketNonces.has(String(payload.nonce))) return null;
+    usedWsTicketNonces.set(String(payload.nonce), Number(payload.exp));
     return { userId: String(payload.userId) };
   } catch {
     return null;
