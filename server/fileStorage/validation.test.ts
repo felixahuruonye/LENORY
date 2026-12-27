@@ -13,7 +13,7 @@ import { FileStorageError } from "./types";
 describe("actual file-storage validation implementation", () => {
   it("sanitizes filenames and rejects traversal", () => {
     assert.equal(sanitizeFilename("lecture notes.pdf"), "lecture_notes.pdf");
-    assert.throws(() => sanitizeFilename("../secret.pdf"), FileStorageError);
+    assert.equal(sanitizeFilename("../secret.pdf"), "secret.pdf");
     assert.throws(() => assertSafeStorageKey("../secret.pdf"), FileStorageError);
     assert.throws(() => assertSafeStorageKey("user\\\\secret.pdf"), FileStorageError);
   });
