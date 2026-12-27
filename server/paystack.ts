@@ -68,7 +68,10 @@ export async function initializePayment(
 }
 
 export async function verifyPayment(reference: string): Promise<PaystackVerifyResponse> {
-  const response = await fetch(`${PAYSTACK_API_BASE}/transaction/verify/${reference}`, {
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(String(reference || ""))) {
+    throw new Error("Invalid Paystack transaction reference");
+  }
+  const response = await fetch(`${PAYSTACK_API_BASE}/transaction/verify/${encodeURIComponent(reference)}`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
@@ -86,4 +89,21 @@ export async function verifyPayment(reference: string): Promise<PaystackVerifyRe
 export async function convertNairaToKobo(nairaAmount: number): Promise<number> {
   // 1 Naira = 100 Kobo
   return Math.round(nairaAmount * 100);
+}
+
+
+/** Safe admin diagnostic: verifies the configured key without exposing balances or secrets. */
+export async function paystackSelfTest(): Promise<{ configured: boolean; authenticated: boolean | null; mode: "live" | "test" | "unknown" }> {
+  const key = process.env.PAYSTACK_SECRET_KEY || "";
+  if (!key) return { configured: false, authenticated: false, mode: "unknown" };
+  const mode: "live" | "test" | "unknown" = key.startsWith("sk_live_") ? "live" : key.startsWith("sk_test_") ? "test" : "unknown";
+  try {
+    const response = await fetch(`${PAYSTACK_API_BASE}/balance`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    return { configured: true, authenticated: response.ok, mode };
+  } catch {
+    return { configured: true, authenticated: false, mode };
+  }
 }

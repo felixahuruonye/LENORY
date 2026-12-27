@@ -73,7 +73,7 @@ RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
-AS $
+AS $$
 DECLARE
   v_existing public.processed_payment_references%ROWTYPE;
   v_inserted integer;
@@ -108,7 +108,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'User account not found'; END IF;
   RETURN 'applied';
 END;
-$;
+$$;
 
 REVOKE ALL ON FUNCTION public.apply_pro_purchase(text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.apply_pro_purchase(text, text) TO service_role;
