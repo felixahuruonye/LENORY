@@ -33,41 +33,20 @@ const PRICING_TIERS = [
     name: "Pro",
     description: "Serious learners & exam prep",
     priceNaira: 5000,
-    credits: "50/day (unlimited)",
+    credits: "Credits are separate",
     features: [
-      "50 AI credits per day",
-      "Unlimited monthly credits",
-      "Advanced AI tutor with Gemini",
-      "50 image generations/month",
-      "20 projects",
-      "Website generator",
-      "Voice features",
-      "CBT simulation (JAMB/WAEC/NECO)",
-      "Priority support",
+      "30 days of Pro access",
+      "Pro-only V1 feature access",
+      "Advanced model access where enabled",
+      "Expanded workspace limits",
+      "Priority access to selected tools",
+      "Credits purchased separately",
+      "No daily or monthly credit refill",
     ],
     popular: true,
     cta: "Get Pro",
   },
-  {
-    id: "premium",
-    name: "Premium",
-    description: "For schools & institutions",
-    priceNaira: 15000,
-    credits: "Unlimited",
-    features: [
-      "Unlimited AI credits",
-      "Everything in Pro",
-      "Unlimited projects & generations",
-      "Team management (5 users)",
-      "Advanced learning analytics",
-      "Custom branding",
-      "API access",
-      "Dedicated support",
-      "Video generation",
-    ],
-    popular: false,
-    cta: "Get Premium",
-  },
+
 ];
 
 const TOPUP_PACKS = [
@@ -77,7 +56,7 @@ const TOPUP_PACKS = [
   { amount: 100, naira: 10000, label: "Pro Bundle", color: "border-amber-500/30 bg-amber-500/5" },
 ];
 
-const TIER_RANK: Record<string, number> = { free: 0, pro: 1, premium: 2 };
+const TIER_RANK: Record<string, number> = { free: 0, pro: 1, premium: 2 }; // premium remains rank-only for legacy accounts
 
 export default function Pricing() {
   const { user, isLoading: authLoading, refetchUser } = useAuth();

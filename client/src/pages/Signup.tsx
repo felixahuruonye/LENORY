@@ -13,7 +13,6 @@ import { captureClassroomReturnFromUrl, getSavedClassroomReturn, navigateAfterAu
 import { Link } from "wouter";
 
 const DEVICE_TOKEN_KEY = "lernory_device_token";
-const LENORY_ID_KEY = "lernory_user_id";
 
 function getDeviceInfo() {
   return {
@@ -38,7 +37,6 @@ async function saveDeviceInBackground(accessToken: string) {
     if (resp.ok) {
       const deviceData = await resp.json();
       localStorage.setItem(DEVICE_TOKEN_KEY, deviceData.deviceToken);
-      if (deviceData.lenoryId) localStorage.setItem(LENORY_ID_KEY, deviceData.lenoryId);
     }
   } catch {}
 }

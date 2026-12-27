@@ -27,8 +27,8 @@ import { getLaneStatuses, isWebSearchExhausted, chatCompletionWithFailover } fro
 import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
-import { tryClaimReference } from "./paymentLedger";
-import { supabaseAuth, requireAdmin, generateLenoryId, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
+import { tryClaimReference, releasePaymentReference } from "./paymentLedger";
+import { supabaseAuth, requireAdmin, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
 import {
   chatWithAI,
   generateLesson,
@@ -288,18 +288,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!admin) return res.status(500).json({ message: 'Auth not configured' });
       const { data: userData, error: userErr } = await admin.auth.admin.getUserById(userId);
       if (userErr || !userData?.user) return res.status(404).json({ message: 'User not found' });
-      let lenoryId = userData.user.user_metadata?.lenory_id;
-      let firstName = userData.user.user_metadata?.full_name?.split(' ')[0] ||
-                      userData.user.user_metadata?.name?.split(' ')[0] ||
-                      userData.user.user_metadata?.firstName || '';
-      if (!lenoryId) {
-        lenoryId = generateLenoryId();
-        await admin.auth.admin.updateUserById(userId, {
-          user_metadata: { ...userData.user.user_metadata, lenory_id: lenoryId },
-        });
-      }
-      const deviceToken = createDeviceToken({ userId, lenoryId, email: userEmail });
-      res.json({ deviceToken, lenoryId, firstName });
+      const firstName = userData.user.user_metadata?.full_name?.split(' ')[0] ||
+        userData.user.user_metadata?.name?.split(' ')[0] ||
+        userData.user.user_metadata?.firstName || '';
+      // Device trust is bound to the Supabase user UUID. No LENORY ID is
+      // generated or required for authentication.
+      const deviceToken = createDeviceToken({ userId, email: userEmail });
+      res.json({ deviceToken, firstName });
     } catch (error) {
       console.error('Save device error:', error);
       res.status(500).json({ message: 'Failed to save device session' });
@@ -317,84 +312,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { data: userData, error } = await admin.auth.admin.getUserById(payload.userId);
       if (error || !userData?.user) return res.json({ valid: false });
       const user = userData.user;
-      const lenoryId = user.user_metadata?.lenory_id || payload.lenoryId;
       const firstName = user.user_metadata?.full_name?.split(' ')[0] ||
                         user.user_metadata?.name?.split(' ')[0] ||
                         user.user_metadata?.firstName || '';
-      res.json({ valid: true, userId: payload.userId, email: user.email, lenoryId, firstName });
+      res.json({ valid: true, userId: payload.userId, email: user.email, firstName });
     } catch (error) {
       res.json({ valid: false });
     }
   });
 
-  app.get('/api/auth/lernory-lookup/:lenoryId', async (req: Request, res: Response) => {
-    try {
-      const { lenoryId } = req.params;
-      const admin = await getSupabaseAdmin();
-      if (!admin) return res.status(500).json({ found: false });
-      let page = 1;
-      const perPage = 1000;
-      let found = false, maskedEmail = '', firstName = '';
-      while (true) {
-        const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
-        if (error || !data?.users?.length) break;
-        const match = data.users.find(u => u.user_metadata?.lenory_id === lenoryId.toUpperCase());
-        if (match) {
-          const email = match.email || '';
-          const [localPart, domain] = email.split('@');
-          maskedEmail = localPart && localPart.length > 2
-            ? `${localPart.substring(0, 2)}${'*'.repeat(localPart.length - 2)}@${domain}`
-            : email.replace(/./g, '*');
-          firstName = match.user_metadata?.full_name?.split(' ')[0] ||
-                      match.user_metadata?.name?.split(' ')[0] ||
-                      match.user_metadata?.firstName || '';
-          found = true;
-          break;
-        }
-        if (data.users.length < perPage) break;
-        page++;
-      }
-      if (!found) return res.status(404).json({ found: false });
-      res.json({ found: true, maskedEmail, firstName, lenoryId: lenoryId.toUpperCase() });
-    } catch (error) {
-      res.status(500).json({ found: false, error: 'Lookup failed' });
-    }
+  // Legacy LENORY ID sign-in is retired. Existing Supabase accounts and
+  // their UUIDs/data remain intact; users sign in with their existing email
+  // and password or Google account through the shared Supabase identity.
+  app.get('/api/auth/lernory-lookup/:lenoryId', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: 'LENORY ID sign-in has been retired. Use your account email or Google sign-in.' });
   });
-
-  app.post('/api/auth/lernory-login', async (req: Request, res: Response) => {
-    try {
-      const { lenoryId, password } = req.body;
-      if (!lenoryId || !password) return res.status(400).json({ message: 'Lenory ID and password required' });
-      const admin = await getSupabaseAdmin();
-      if (!admin) return res.status(500).json({ message: 'Auth not configured' });
-      let foundEmail: string | null = null, foundFirstName = '';
-      let page = 1;
-      while (true) {
-        const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
-        if (error || !data?.users?.length) break;
-        const match = data.users.find(u => u.user_metadata?.lenory_id === lenoryId.toUpperCase());
-        if (match) {
-          foundEmail = match.email || null;
-          foundFirstName = match.user_metadata?.full_name?.split(' ')[0] ||
-                           match.user_metadata?.name?.split(' ')[0] || '';
-          break;
-        }
-        if (data.users.length < 1000) break;
-        page++;
-      }
-      if (!foundEmail) return res.status(404).json({ message: 'No account found with this Lenory ID' });
-      const { createClient } = await import('@supabase/supabase-js');
-      const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
-      const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
-      if (!supabaseAnonKey) return res.status(500).json({ message: 'Auth not configured' });
-      const anonClient = createClient(supabaseUrl, supabaseAnonKey);
-      const { data, error } = await anonClient.auth.signInWithPassword({ email: foundEmail, password });
-      if (error) return res.status(401).json({ message: 'Incorrect password' });
-      res.json({ accessToken: data.session?.access_token, refreshToken: data.session?.refresh_token, firstName: foundFirstName });
-    } catch (error) {
-      console.error('Lenory login error:', error);
-      res.status(500).json({ message: 'Login failed' });
-    }
+  app.post('/api/auth/lernory-login', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: 'LENORY ID sign-in has been retired. Use your account email or Google sign-in.' });
   });
 
   app.delete('/api/auth/device', supabaseAuth, async (_req: any, res: Response) => {
@@ -2005,7 +1939,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         return res.status(403).json({ message: "Forbidden" });
       }
       const tier = req.params.tier;
-      const VALID_TIERS = ['free', 'pro', 'premium'];
+      const VALID_TIERS = ['free', 'pro'];
       if (!VALID_TIERS.includes(tier)) {
         return res.status(400).json({ message: "Invalid tier — must be free, pro, or premium" });
       }
@@ -3894,17 +3828,26 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   // One place that applies a paid plan. Safe to call from the redirect check, the webhook and the
   // background sync: the plan is always (re)applied, credits are added only ONCE per payment reference.
   const applyTierUpgrade = async (userId: string, tierId: string, reference: string, customerEmail?: string): Promise<boolean> => {
-    const expiresAt = new Date();
-    expiresAt.setMonth(expiresAt.getMonth() + 1);
+    if (tierId !== "pro") return false; // Premium is retired for new V1 purchases.
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const claimed = await tryClaimReference(reference, "tier_upgrade", userId, 0);
+    if (!claimed) {
+      // A webhook and browser callback may race. A previously applied,
+      // still-active Pro subscription is success; never extend it again for
+      // the same payment reference.
+      const current = await storage.getUser(userId);
+      const stillActive = current?.subscriptionTier === "pro" &&
+        (!current.subscriptionExpiresAt || new Date(current.subscriptionExpiresAt) > new Date());
+      return !!stillActive;
+    }
     const updated = await storage.updateUser(userId, { subscriptionTier: tierId, subscriptionExpiresAt: expiresAt, ...(customerEmail ? { paystackCustomerId: customerEmail } : {}) } as any);
     const persisted = !!updated && (updated as any).subscriptionTier === tierId;
-    if (!persisted) logAdminError("payments", `subscriptionTier did NOT persist for user ${userId} -> ${tierId} (ref ${reference})`);
-    const claimed = await tryClaimReference(reference, "tier_upgrade", userId, 0);
-    if (claimed) {
-      const { dailyAdd } = await getTierLimits(tierId);
-      await getOrCreateCredits(userId, tierId);
-      await addCredits(userId, dailyAdd, tierId);
+    if (!persisted) {
+      await releasePaymentReference(reference, "tier_upgrade", userId);
+      logAdminError("payments", `subscriptionTier did NOT persist for user ${userId} -> ${tierId} (ref ${reference})`);
     }
+    // Pro is a feature subscription, not a credit bundle. The shared wallet
+    // remains separate and only receives credits through explicit purchases/grants.
     return persisted;
   };
   // Payments we started but have not confirmed yet (covers a missed webhook or a broken redirect)
@@ -3940,12 +3883,12 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         return res.status(400).json({ message: "User email not found" });
       }
       const reference = `sub_${generateId()}`;
-      const tierPricing: { [key: string]: number } = { free: 0, pro: 5000, premium: 15000 };
-      const priceNaira = tierPricing[tierId] || 5000;
-      if (priceNaira === 0) {
-        await storage.updateUser(userId, { subscriptionTier: "free" });
+      if (tierId === "free") {
+        await storage.updateUser(userId, { subscriptionTier: "free", subscriptionExpiresAt: null });
         return res.json({ success: true, message: "Free tier activated" });
       }
+      if (tierId !== "pro") return res.status(400).json({ message: "This plan is no longer available." });
+      const priceNaira = 5000; // LENORY Pro: ₦5,000 for 30 days.
       const kobo = await convertNairaToKobo(priceNaira);
       const paystackResponse = await initializePayment(
         user.email,
