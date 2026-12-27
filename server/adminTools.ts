@@ -460,6 +460,7 @@ export async function getProviderBalances(): Promise<ProviderBalancesResult> {
     let status: ProviderBalanceEntry["status"] = "unknown";
 
 
+    } else if (def.provider === "openrouter") {
       if (openrouterResult.credits > 0 || openrouterResult.error === undefined) {
         balance = openrouterResult.credits;
         balanceUnit = "credits";
