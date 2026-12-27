@@ -4,7 +4,7 @@
  */
 import { getActiveRuntime } from "./sessionManager";
 import { getActionTask, appendEvent, setWorkflowState } from "./taskService";
-import { assertPublicHttpUrl, assertPublicHttpUrlResolved, browserRequestDecision } from "./security";
+import { assertPublicHttpUrlResolved, browserRequestDecision } from "./security";
 
 export type PageAction =
   | { op: "navigate"; url: string }
@@ -183,6 +183,7 @@ export async function observeBrowserPage(taskId: string, userId: string) {
   try {
     const runtime = await getActiveRuntime();
     const connectUrl = await runtime.getConnectUrl(task.browserSessionId);
+    if (!connectUrl) throw new Error("The browser runtime did not provide a CDP connection URL.");
     const { chromium } = await import("playwright-core");
     browser = await chromium.connectOverCDP(connectUrl);
     const context = browser.contexts()[0] || (await browser.newContext());
@@ -282,6 +283,7 @@ export async function runPageActions(input: {
   try {
     const runtime = await getActiveRuntime();
     const connectUrl = await runtime.getConnectUrl(task.browserSessionId);
+    if (!connectUrl) throw new Error("The browser runtime did not provide a CDP connection URL.");
     const { chromium } = await import("playwright-core");
     browser = await chromium.connectOverCDP(connectUrl);
     const context = browser.contexts()[0] || (await browser.newContext());
