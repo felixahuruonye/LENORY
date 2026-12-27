@@ -459,7 +459,7 @@ export function registerKbRoutes(app: Express) {
         if (prior) return res.status(200).json(prior);
       }
       if (!buffer) return res.status(400).json({ message: "No valid file content received" });
-      const room = await assertFolderStorageRoom(req.params.id, mediaBuffer.length);
+      const room = await assertFolderStorageRoom(req.params.id, buffer.length);
       if (!room.ok) {
         return res.status(413).json({ message: room.message, error: "STORAGE_FULL", used: room.used, folderLimit: FOLDER_STORAGE_LIMIT, fileLimit: TOPIC_FILE_LIMIT });
       }
