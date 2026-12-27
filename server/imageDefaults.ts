@@ -29,9 +29,6 @@ export const IMAGE_SERVICES: ImageService[] = [
   { id: "nano_banana_2_edit", label: "Nano Banana 2 Edit", kind: "edit", provider: "fal", model: "fal-ai/nano-banana-2/edit", providerUsd: 0.08, credits: 4, help: "Paid conversational image editing" },
   { id: "flux_upscale", label: "FLUX Upscale", kind: "upscale", provider: "fal", model: "fal-ai/aura-sr", providerUsd: 0.013, credits: 1, help: "Upscale an existing image" },
   { id: "flux_remove_bg", label: "Remove Background", kind: "edit", provider: "fal", model: "fal-ai/birefnet", providerUsd: 0.0015, credits: 1, help: "Remove an image background" },
-  { id: "flux_inpaint", label: "FLUX Inpaint", kind: "edit", provider: "fal", model: "fal-ai/flux-pro/v1/fill", providerUsd: 0.048, credits: 3, help: "Replace a selected image region" },
-  { id: "flux_canny", label: "FLUX Canny Control", kind: "control", provider: "fal", model: "fal-ai/flux-pro/v1/canny", providerUsd: 0.048, credits: 3, help: "Guide an image with an edge map" },
-  { id: "flux_depth", label: "FLUX Depth Control", kind: "control", provider: "fal", model: "fal-ai/flux-pro/v1/depth", providerUsd: 0.048, credits: 3, help: "Guide an image with depth information" },
   { id: "svg_diagram", label: "SVG Diagram", kind: "generate", provider: "svg", model: "local", providerUsd: 0, credits: 0, help: "Free deterministic charts, graphs and diagrams" },
 ];
 export const IMAGE_CAP_DEFAULTS = { image_cap_free: 3, image_cap_pro: 999999, image_cap_premium: 0 };
