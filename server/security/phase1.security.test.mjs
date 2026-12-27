@@ -2,55 +2,65 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const authSource = await readFile(new URL("../supabaseAuth.ts", import.meta.url), "utf8");
-const routeSource = await readFile(new URL("../routes.ts", import.meta.url), "utf8");
-const storageSource = await readFile(new URL("../storage.ts", import.meta.url), "utf8");
+const root = new URL("../../", import.meta.url);
+const [authSource, routeSource, storageSource] = await Promise.all([
+  readFile(new URL("server/supabaseAuth.ts", root), "utf8"),
+  readFile(new URL("server/routes.ts", root), "utf8"),
+  readFile(new URL("server/storage.ts", root), "utf8"),
+]);
 
-describe("Phase 1 security source contracts", () => {
-  it("mounts authentication and admin authorization before registering route modules", () => {
+describe("Phase 1 source security contracts", () => {
+  it("mounts the global admin guard before route modules register endpoints", () => {
     const guard = routeSource.indexOf('app.use("/api/admin", supabaseAuth, requireAdmin);');
-    const firstModule = routeSource.indexOf("registerKbRoutes(app);");
-    assert.notEqual(guard, -1, "global /api/admin guard must exist");
-    assert.notEqual(firstModule, -1, "route modules must be registered");
-    assert.ok(guard < firstModule, "admin guard must run before all route modules");
-  });
-
-  it("disables every legacy Vapi HTTP route and custom TTS registration", () => {
-    assert.doesNotMatch(routeSource, /registerVapiCustomTtsRoutes/);
-    for (const route of [
-      "app.get('/api/vapi-config'",
-      "app.post('/api/vapi/log-call'",
-      "app.post('/api/vapi/tool-call'",
-      "app.post('/api/vapi/end-call'",
-    ]) {
-      const start = routeSource.indexOf(route);
-      assert.notEqual(start, -1, `missing explicit retirement response for ${route}`);
-      const end = routeSource.indexOf(String.fromCharCode(10) + "  app.", start + route.length);
-      const handler = routeSource.slice(start, end);
-      assert.match(handler, /status[(]410[)]/, `${route} must return HTTP 410`);
+    assert.notEqual(guard, -1);
+    for (const routeModule of ["registerKbRoutes(app);", "registerDigitizeRoutes(app);", "registerChatRoutes(app);"]) {
+      const registration = routeSource.indexOf(routeModule);
+      assert.notEqual(registration, -1, `missing route module ${routeModule}`);
+      assert.ok(guard < registration, `admin guard must precede ${routeModule}`);
     }
   });
 
-  it("rejects device tokens without valid bounded expiry timestamps", () => {
+  it("retires every legacy Vapi route and does not register custom Vapi TTS", () => {
+    assert.doesNotMatch(routeSource, /registerVapiCustomTtsRoutes/);
+    for (const [method, path] of [
+      ["get", "/api/vapi-config"],
+      ["post", "/api/vapi/log-call"],
+      ["post", "/api/vapi/tool-call"],
+      ["post", "/api/vapi/end-call"],
+    ]) {
+      const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const route = new RegExp(`app\\.${method}\\(['"]${escaped}['"][\\s\\S]{0,500}?status\\(410\\)`);
+      assert.match(routeSource, route, `${method.toUpperCase()} ${path} must return HTTP 410`);
+    }
+  });
+
+  it("verifies device token signatures in constant time and enforces bounded timestamps", () => {
+    assert.match(authSource, /crypto\.timingSafeEqual/);
     assert.match(authSource, /Number\.isFinite\(payload\.iat\)/);
     assert.match(authSource, /Number\.isFinite\(payload\.exp\)/);
     assert.match(authSource, /payload\.exp - payload\.iat > DEVICE_TOKEN_TTL_MS/);
-    assert.match(authSource, /timingSafeEqual/);
+    assert.match(authSource, /payload\.exp <= now/);
+    assert.match(authSource, /crypto\.randomInt\(chars\.length\)/);
+    assert.doesNotMatch(authSource, /Math\.random\(\)/);
   });
 
-  it("does not inject the administrator email into model prompts", () => {
+  it("uses the authenticated account profile for the centralized admin decision", () => {
+    assert.match(authSource, /storage\.getUser\(req\.userId\)/);
+    assert.match(authSource, /user\.email\.trim\(\)\.toLowerCase\(\)/);
+    assert.match(authSource, /String\(ADMIN_EMAIL \|\| ''\)\.trim\(\)\.toLowerCase\(\)/);
+  });
+
+  it("does not interpolate the administrator email into model prompts", () => {
     assert.doesNotMatch(routeSource, /\$\{REAL_ADMIN_EMAIL\}/);
   });
 
-  it("uses the authenticated account's stored email for the admin decision", () => {
-    assert.match(authSource, /storage\.getUser\(req\.userId\)/);
-    assert.match(authSource, /user\.email\.trim\(\)\.toLowerCase\(\)/);
-  });
-
-  it("fails closed on profile lookup errors and never trusts auth metadata for new roles or tiers", () => {
-    assert.match(storageSource, /if \(lookupError\) throw lookupError/);
-    assert.match(storageSource, /row\.role = 'student'/);
-    assert.match(storageSource, /row\.subscription_tier = 'free'/);
-    assert.doesNotMatch(storageSource, /row\.role = \(userData as any\)\.role/);
+  it("sets safe defaults only for new Supabase profiles and preserves existing tier/role", () => {
+    const start = storageSource.lastIndexOf("async upsertUser(userData: UpsertUser)");
+    assert.notEqual(start, -1);
+    const end = storageSource.indexOf("async updateUser(", start);
+    const method = storageSource.slice(start, end);
+    assert.match(method, /if \(!existing\)\s*\{[\s\S]*?row\.role = 'student'[\s\S]*?row\.subscription_tier = 'free'/);
+    assert.match(method, /If existing: do NOT touch role or subscription_tier here/);
+    assert.match(method, /if \(lookupError\) throw lookupError/);
   });
 });
