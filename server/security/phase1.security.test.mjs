@@ -15,13 +15,20 @@ describe("Phase 1 security source contracts", () => {
     assert.ok(guard < firstModule, "admin guard must run before all route modules");
   });
 
-  it("retires Vapi tool execution unconditionally", () => {
-    const start = routeSource.indexOf("app.post('/api/vapi/tool-call'");
-    assert.notEqual(start, -1);
-    const end = routeSource.indexOf("\n  app.", start + 10);
-    const handler = routeSource.slice(start, end);
-    assert.match(handler, /status\(410\)/);
-    assert.doesNotMatch(handler, /toolCallList|toolCalls|metadata\.userId/);
+  it("disables every legacy Vapi HTTP route and custom TTS registration", () => {
+    assert.doesNotMatch(routeSource, /registerVapiCustomTtsRoutes/);
+    for (const route of [
+      "app.get('/api/vapi-config'",
+      "app.post('/api/vapi/log-call'",
+      "app.post('/api/vapi/tool-call'",
+      "app.post('/api/vapi/end-call'",
+    ]) {
+      const start = routeSource.indexOf(route);
+      assert.notEqual(start, -1, `missing explicit retirement response for ${route}`);
+      const end = routeSource.indexOf("\\n  app.", start + route.length);
+      const handler = routeSource.slice(start, end);
+      assert.match(handler, /status\\(410\\)/, `${route} must return HTTP 410`);
+    }
   });
 
   it("rejects device tokens without valid bounded expiry timestamps", () => {
