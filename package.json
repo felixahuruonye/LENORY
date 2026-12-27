@@ -14,7 +14,7 @@
     "render-build": "npm install --legacy-peer-deps && npm run build",
     "test:offline": "tsx --test client/src/lib/offlineDatabase.test.ts",
     "check:server": "tsc -p tsconfig.server.json --noEmit",
-    "test:file-storage": "node --test server/fileStorage/validation.test.mjs"
+    "test:file-storage": "tsx --test server/fileStorage/validation.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.0.0",
