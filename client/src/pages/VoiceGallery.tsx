@@ -1,5 +1,4 @@
 import { useState, useRef } from "react";
-import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -48,7 +47,6 @@ const VOICES: Voice[] = [
 const DEFAULT_VOICE_KEY = "lenory_default_voice";
 
 export default function VoiceGallery() {
-  const { user } = useAuth();
   const { toast } = useToast();
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
