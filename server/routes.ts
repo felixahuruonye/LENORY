@@ -404,10 +404,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
   // The student's chosen mode lives on the server, so it survives restarts and new devices.
   app.put("/api/ai/lane", supabaseAuth, async (req: any, res) => {
-    const lane = String(req.body?.lane || "").replace(/^lenory-/, "");
+    const requested = String(req.body?.lane || "").replace(/^lenory-/, "").trim().toLowerCase();
+    const lane = requested === "free" || requested === "free_mode" ? "fast"
+      : requested === "paid" || requested === "paid_mode" ? "vision" : requested;
+    if (lane === "ultra") return res.status(403).json({ message: "LENORY Ultra is disabled in V1." });
     const profile = await getLaneProfile(req.userId);
-    if (!["ultra", "fast", "vision"].includes(lane)) return res.status(400).json({ message: "Unknown mode" });
-    if (!profile.allowed.includes(lane as any)) return res.status(403).json({ message: `Your plan does not include LENORY ${lane}. Upgrade to unlock it.`, allowed: profile.allowed });
+    if (!["fast", "vision"].includes(lane)) return res.status(400).json({ message: "Unknown mode" });
+    if (!profile.allowed.includes(lane as any)) return res.status(403).json({ message: "LENORY Paid Mode requires Pro or purchased credits.", allowed: profile.allowed });
     await saveLane(req.userId, lane as any);
     res.json({ success: true, profile: await getLaneProfile(req.userId) });
   });
