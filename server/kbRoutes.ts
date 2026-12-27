@@ -1,4 +1,5 @@
 ﻿import { type Express, Response } from "express";
+import { supabaseDb } from "./db";
 import multer from "multer";
 import fs from "fs";
 import os from "os";
@@ -47,7 +48,7 @@ async function uploadKbMediaBuffer(
   stableKey?: string
 ): Promise<string | null> {
   try {
-    const { uploadFile, FileStorageError } = await import("./fileStorage");
+    const { uploadFile, deleteFile, FileStorageError } = await import("./fileStorage");
     // Legacy KB media remains public-compatible so existing topic photo links keep working.
     const ref = await uploadFile({
       buffer,
@@ -60,6 +61,27 @@ async function uploadKbMediaBuffer(
       bucket: KB_MEDIA_BUCKET,
       maxBytes: 80 * 1024 * 1024,
     });
+    if (ref.provider === "r2") {
+      if (!supabaseDb) throw new Error("Supabase database is required to record R2 object metadata");
+      const { error: metadataError } = await supabaseDb.from("file_storage_objects").upsert({
+        user_id: userId,
+        provider: ref.provider,
+        bucket: ref.bucket,
+        object_key: ref.key,
+        content_type: ref.contentType,
+        size_bytes: ref.sizeBytes,
+        visibility: ref.visibility,
+        namespace: folderId,
+        original_name: originalName || "file",
+        stable_key: stableKey || null,
+        public_url: ref.visibility === "public" ? ref.url : null,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "provider,bucket,object_key" });
+      if (metadataError) {
+        await deleteFile({ provider: ref.provider, bucket: ref.bucket, key: ref.key, ownerUserId: userId }).catch(() => undefined);
+        throw metadataError;
+      }
+    }
     return ref.url || null;
   } catch (e: any) {
     if (e?.name === "FileStorageError") {
@@ -106,6 +128,12 @@ const TOPIC_FILE_LIMIT = 50 * 1024 * 1024; // 50 MB per topic/file
 const UPLOAD_BATCH_LIMITS: Record<string, number> = { free: 1, pro: 5, premium: 15 };
 const UPLOAD_WINDOW_MS = 60_000;
 const recentUploads = new Map<string, number[]>();
+
+async function isOwnedKbFolder(folderId: string, userId: string): Promise<boolean> {
+  if (!folderId || !userId) return false;
+  const folders = await storage.getKBFolders(userId);
+  return (folders || []).some((folder: any) => String(folder.id) === String(folderId));
+}
 
 async function assertFolderStorageRoom(folderId: string, incomingBytes: number): Promise<{ ok: true } | { ok: false; message: string; used: number }> {
   const files = await storage.getKBFiles(folderId);
@@ -170,6 +198,7 @@ export function registerKbRoutes(app: Express) {
   });
   app.get('/api/kb/folders/:id', supabaseAuth, async (req: any, res: Response) => {
     try {
+      if (!(await isOwnedKbFolder(req.params.id, req.userId))) return res.status(404).json({ message: "Folder not found" });
       const files = await storage.getKBFiles(req.params.id);
       res.json(files);
     } catch (error) { res.status(500).json({ message: "Failed to fetch files" }); }
@@ -406,6 +435,7 @@ export function registerKbRoutes(app: Express) {
   });
   app.post('/api/kb/folders/:id/files', supabaseAuth, kbUpload.single('file'), async (req: any, res: Response) => {
     try {
+      if (!(await isOwnedKbFolder(req.params.id, req.userId))) return res.status(404).json({ message: "Folder not found" });
       if (!req.file) return res.status(400).json({ message: "No file uploaded" });
       const uploader = await storage.getUser(req.userId);
       const uploaderTier = (uploader as any)?.subscriptionTier || 'free';
@@ -496,6 +526,7 @@ export function registerKbRoutes(app: Express) {
    */
   app.post('/api/kb/folders/:id/media', supabaseAuth, kbUpload.single('file'), async (req: any, res: Response) => {
     try {
+      if (!(await isOwnedKbFolder(req.params.id, req.userId))) return res.status(404).json({ message: "Folder not found" });
       let buffer: Buffer | null = null;
       let mimetype = "application/octet-stream";
       let originalname = "media.bin";
