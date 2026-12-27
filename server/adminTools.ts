@@ -370,7 +370,6 @@ const PROVIDER_COST_PER_CALL_USD: Record<string, number> = {
   "replicate-video":    0.15,
   "groq":               0.00005,
   "assemblyai":         0.005,
-  "vapi":               0.05,
   "tavily":             0.008,
 };
 
@@ -436,7 +435,6 @@ export async function getProviderBalances(): Promise<ProviderBalancesResult> {
   const PROVIDER_DEFS: { provider: string; displayName: string; hasRealApi: boolean; dashboardUrl: string }[] = [
     { provider: "gemini",              displayName: "Gemini (Google AI)",  hasRealApi: false, dashboardUrl: "https://console.cloud.google.com/apis/api/generativelanguage.googleapis.com/quotas" },
     { provider: "replicate-video",     displayName: "Replicate",           hasRealApi: false, dashboardUrl: "https://replicate.com/account/billing" },
-    { provider: "vapi",                displayName: "VAPI (Voice AI)",     hasRealApi: false, dashboardUrl: "https://dashboard.vapi.ai/billing" },
     { provider: "groq",                displayName: "Groq (Whisper STT)",  hasRealApi: false, dashboardUrl: "https://console.groq.com/settings/billing" },
     { provider: "openrouter-deepseek", displayName: "OpenRouter (DeepSeek)", hasRealApi: false, dashboardUrl: "https://openrouter.ai/settings/credits" },
     { provider: "openrouter",          displayName: "OpenRouter (Claude/DeepSeek)", hasRealApi: true, dashboardUrl: "https://openrouter.ai/settings/credits" },
@@ -512,7 +510,6 @@ const KEY_REGISTRY: { name: string; envVar: string; usedFor: string; critical: b
   { name: "Supabase URL (frontend build)", envVar: "VITE_SUPABASE_URL", usedFor: "Frontend Supabase client", critical: true },
   { name: "Supabase Anon (frontend build)", envVar: "VITE_SUPABASE_ANON_KEY", usedFor: "Frontend Supabase client", critical: true },
   { name: "Paystack", envVar: "PAYSTACK_SECRET_KEY", usedFor: "Payments and subscriptions", critical: true },
-  { name: "Vapi", envVar: "VAPI_PUBLIC_KEY", usedFor: "Live voice sessions", critical: false },
   { name: "Groq (Whisper)", envVar: "GROQ_API_KEY", usedFor: "Speech-to-text transcription", critical: false },
   { name: "AssemblyAI", envVar: "ASSEMBLYAI_API_KEY", usedFor: "Backup transcription", critical: false },
   { name: "ElevenLabs", envVar: "ELEVENLABS_API_KEY", usedFor: "Text-to-speech voices", critical: false },
