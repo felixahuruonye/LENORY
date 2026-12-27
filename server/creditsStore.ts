@@ -561,20 +561,24 @@ export const DEFAULT_FEATURE_COSTS: Record<string, number> = {
   "voice_transcription_gate": 1,       // min credits to start a transcription
   "voice_transcription_per_5min": 1,   // per 5 minutes of audio
   "format_notes": 3,                   // Gemini structured notebook
-  // Chat by mode: simple = quick answer, heavy = tools / long work. Edit in Admin > Credit Usage.
-  "chat_ultra_simple": 3,
-  "chat_ultra_heavy": 25,
+  // Free-mode ordinary chat is free; heavy tasks are blocked before provider execution.
+  "chat_ultra_simple": 0,
+  "chat_ultra_heavy": 0,
   "chat_fast_simple": 0,
-  "chat_fast_heavy": 0, // Free-mode heavy jobs are blocked before provider execution.
+  "chat_fast_heavy": 0,
   "chat_vision_simple": 1,
   "chat_vision_medium": 3,
   "chat_vision_heavy": 6,
-  // Extras that used to be hard-coded in the chat route
-  "chat_kb_context_extra": 1,
-  "chat_long_paste_extra": 12,
-  "image_generate": 5,
-  "image_edit": 6,
-  "live_ai_voice_gate": 0, // Live AI uses trial sessions or per-turn billing.
+  // Context is included in the task level; no surprise stacked surcharges.
+  "chat_kb_context_extra": 0,
+  "chat_long_paste_extra": 0,
+  "image_generate": 0,
+  "image_edit": 0,
+  "live_ai_voice_gate": 0,
+  "live_ai_turn_simple": 1,
+  "live_ai_turn_tool": 5,
+  "voice_transcription_gate": 0,
+  "voice_transcription_per_5min": 0,
   "kb_folder_chat": 2,
   "kb_quiz": 3,
   "kb_flashcards": 2,
