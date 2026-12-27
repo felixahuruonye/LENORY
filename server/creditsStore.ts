@@ -441,6 +441,24 @@ export async function addCredits(
     throw e instanceof Error ? e : new Error("Wallet credit failed");
   }
 }
+export async function hasPurchasedCreditPack(userId: string, minimumCredits: number): Promise<boolean> {
+  if (!supabaseAdmin || !Number.isSafeInteger(minimumCredits) || minimumCredits < 1) return false;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("wallet_ledger")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("event_type", "credit_purchase")
+      .gte("amount", minimumCredits)
+      .limit(1);
+    if (error) { logSupabaseError("credit pack entitlement lookup", error); return false; }
+    return !!data?.length;
+  } catch (error) {
+    console.error("[creditsStore] hasPurchasedCreditPack failed:", error);
+    return false;
+  }
+}
+
 export type TrialFeature = "image_generation" | "image_edit" | "live_ai" | "cbt_generation" | "study_plan_generation";
 export interface TrialUsageResult { allowed: boolean; usedCount: number; resetsAt: string | null }
 export interface TrialConfig { feature: TrialFeature; freeLimit: number; windowDays: number; enabled: boolean }
