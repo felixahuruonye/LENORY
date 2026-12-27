@@ -31,6 +31,10 @@ describe("Phase 1 security source contracts", () => {
     assert.match(authSource, /timingSafeEqual/);
   });
 
+  it("does not inject the administrator email into model prompts", () => {
+    assert.doesNotMatch(routeSource, /\$\{REAL_ADMIN_EMAIL\}/);
+  });
+
   it("uses the authenticated account's stored email for the admin decision", () => {
     assert.match(authSource, /storage\.getUser\(req\.userId\)/);
     assert.match(authSource, /user\.email\.trim\(\)\.toLowerCase\(\)/);
