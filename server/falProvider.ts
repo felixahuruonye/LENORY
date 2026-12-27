@@ -29,10 +29,6 @@ function firstImageUrl(data: FalResult): string {
   return url;
 }
 
-function toBase64Part(buf: Buffer, mime: string) {
-  return { data: buf.toString("base64"), mimeType: mime };
-}
-
 export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> {
   configure();
   const payload: Record<string, any> = {

@@ -28,7 +28,7 @@ export interface StudyTask {
   topic: string;
   activity: "lesson" | "practice" | "quiz" | "revision" | "mockexam";
   durationMinutes: number;
-  difficulty: "easy" | "medium" | "hard";
+  difficulty: difficultyFor("easy") | "medium" | "hard";
   priority: "high" | "medium" | "low";
   completed: boolean;
 }
@@ -105,7 +105,10 @@ export function generateDailyTasks(
 ): StudyTask[] {
   const tasks: StudyTask[] = [];
   const minutesPerDay = hoursPerDay * 60;
-  let minutesAllocated = 0;
+  const difficultyFor = (stage: "easy" | "medium" | "hard"): StudyTask["difficulty"] => {
+    const level = { easy: 0, medium: 1, hard: 2 }[stage] + { beginner: -1, intermediate: 0, advanced: 1 }[strength];
+    return level <= 0 ? "easy" : level === 1 ? "medium" : "hard";
+  };
 
   // Distribute subjects throughout the plan
   const subjectIndex = (dayNumber - 1) % subjects.length;
@@ -119,7 +122,7 @@ export function generateDailyTasks(
       topic: weakTopics[Math.floor(Math.random() * weakTopics.length)] || "General Revision",
       activity: "lesson",
       durationMinutes: Math.floor(minutesPerDay * 0.5),
-      difficulty: "easy",
+      difficulty: difficultyFor("easy"),
       priority: "high",
       completed: false,
     });
@@ -130,7 +133,7 @@ export function generateDailyTasks(
       topic: weakTopics[Math.floor(Math.random() * weakTopics.length)] || "General Practice",
       activity: "practice",
       durationMinutes: Math.floor(minutesPerDay * 0.5),
-      difficulty: "easy",
+      difficulty: difficultyFor("easy"),
       priority: "high",
       completed: false,
     });
@@ -143,7 +146,7 @@ export function generateDailyTasks(
       topic: `Advanced Topics in ${currentSubject}`,
       activity: "lesson",
       durationMinutes: Math.floor(minutesPerDay * 0.4),
-      difficulty: "medium",
+      difficulty: difficultyFor("medium"),
       priority: "high",
       completed: false,
     });
@@ -154,7 +157,7 @@ export function generateDailyTasks(
       topic: `Practice ${currentSubject}`,
       activity: "practice",
       durationMinutes: Math.floor(minutesPerDay * 0.35),
-      difficulty: "medium",
+      difficulty: difficultyFor("medium"),
       priority: "high",
       completed: false,
     });
@@ -166,7 +169,7 @@ export function generateDailyTasks(
         topic: `Quiz: ${currentSubject}`,
         activity: "quiz",
         durationMinutes: Math.floor(minutesPerDay * 0.25),
-        difficulty: "medium",
+        difficulty: difficultyFor("medium"),
         priority: "medium",
         completed: false,
       });
@@ -180,7 +183,7 @@ export function generateDailyTasks(
       topic: "Mix of All Subjects",
       activity: "mockexam",
       durationMinutes: Math.floor(minutesPerDay * 0.7),
-      difficulty: "hard",
+      difficulty: difficultyFor("hard"),
       priority: "high",
       completed: false,
     });
@@ -191,7 +194,7 @@ export function generateDailyTasks(
       topic: "Weak Area Focus",
       activity: "practice",
       durationMinutes: Math.floor(minutesPerDay * 0.3),
-      difficulty: "hard",
+      difficulty: difficultyFor("hard"),
       priority: "high",
       completed: false,
     });
@@ -204,7 +207,7 @@ export function generateDailyTasks(
       topic: "Final Revision All Topics",
       activity: "revision",
       durationMinutes: Math.floor(minutesPerDay * 0.6),
-      difficulty: "medium",
+      difficulty: difficultyFor("medium"),
       priority: "high",
       completed: false,
     });
@@ -215,7 +218,7 @@ export function generateDailyTasks(
       topic: "Confidence Building",
       activity: "mockexam",
       durationMinutes: Math.floor(minutesPerDay * 0.4),
-      difficulty: "medium",
+      difficulty: difficultyFor("medium"),
       priority: "medium",
       completed: false,
     });

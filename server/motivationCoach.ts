@@ -28,6 +28,14 @@ export function generateMotivationalMessage(userStats: any): MotivationalMessage
     };
   }
   
+  // Tailor encouragement to activity history and existing subject strengths.
+  if (totalQuestionsAttempted === 0 && !lastStudyTime) {
+    return { message: "Start with one short practice session today. Small, steady progress builds confidence.", type: "encouragement", icon: "📚" };
+  }
+  if (strongTopics.length > 0 && averageScore >= 60) {
+    return { message: `You are building strength in ${strongTopics.slice(0, 2).join(", ")}. Keep that progress going while reviewing your weaker areas.`, type: "encouragement", icon: "🌟" };
+  }
+
   // Performance-based motivation
   if (averageScore >= 90) {
     return {
@@ -142,9 +150,10 @@ export function generatePerformanceTip(subject: string, weakAreas: string[]): Mo
   };
   
   const tip = tips[subject] || "Consistent practice of past questions is your best strategy!";
+  const weakFocus = weakAreas.length ? ` Prioritize these areas: ${weakAreas.slice(0, 3).join(", ")}.` : "";
   
   return {
-    message: `💡 TIP FOR ${subject.toUpperCase()}: ${tip}`,
+    message: `💡 TIP FOR ${subject.toUpperCase()}: ${tip}${weakFocus}`,
     type: "tip",
     icon: "🎯",
   };
