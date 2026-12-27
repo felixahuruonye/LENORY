@@ -143,16 +143,13 @@ export default function AdminDashboard() {
       return res.json();
     },
     onSuccess: (data) => {
-      toast({ title: "Daily credits topped up", description: `New balance: ${data.newBalance}` });
+      toast({ title: "Daily reset completed", description: "No credits were added; wallet balance is unchanged." });
       setCreditAction(null);
       refetchUsers();
     },
     onError: () => toast({ title: "Reset failed", variant: "destructive" }),
   });
 
-  const [selfTest, setSelfTest] = useState<any>(null);
-  const [selfTestBusy, setSelfTestBusy] = useState(false);
-  const runSelfTest = async () => { setSelfTestBusy(true); setSelfTest(null); try { const r = await apiRequest("GET", "/api/admin/self-test"); setSelfTest(await r.json()); } catch (e: any) { setSelfTest({ error: e?.message || "self-test failed" }); } finally { setSelfTestBusy(false); } };
   // ─── TIER CONFIG (daily/monthly credit amounts, DB-backed) ────────────────
   const { data: featureCostsData, isLoading: featureCostsLoading, refetch: refetchFeatureCosts } = useQuery({
     queryKey: ["/api/admin/feature-costs"],
