@@ -47,7 +47,7 @@ export default function ProjectWorkspace() {
   const [tasks, setTasks] = useState<any[]>([]);
   const [newProjectName, setNewProjectName] = useState("");
   const [newTaskTitle, setNewTaskTitle] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
+  const [, setIsLoading] = useState(true);
   const [showInstructions, setShowInstructions] = useState(false);
 
   useEffect(() => {
