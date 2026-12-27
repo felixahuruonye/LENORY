@@ -273,7 +273,7 @@ export default function LiveSession() {
   const [showScanPhotos, setShowScanPhotos] = useState(false);
 
   const [isTranscribing, setIsTranscribing] = useState(false);
-  const [isFormatting, setIsFormatting] = useState(false);
+  const [, setIsFormatting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
@@ -935,6 +935,8 @@ export default function LiveSession() {
     } finally { setIsFormatting(false); }
   }, [transcript, selectedNotebook, selectedTopic, photos, segments, toast]);
 
+  void formatNotes;
+
   const runSmartNote = useCallback(async (transcriptText: string) => {
     if (!transcriptText.trim()) return;
     if (recordingSource !== "lenory") {
@@ -1542,7 +1544,6 @@ export default function LiveSession() {
       const permanentPhotos: string[] = [];
       const photoBlobIds: string[] = [];
       const pageId = `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      let mediaUploadFailed = false;
       // Every captured board image is committed to IndexedDB before any network
       // upload. A failed fetch/upload leaves the durable local copy queued.
       for (let i = 0; i < photos.length; i++) {
@@ -1576,7 +1577,7 @@ export default function LiveSession() {
               else mediaUploadFailed = true;
             } catch (error) {
               console.warn("Board image saved locally; cloud upload will retry:", error);
-              mediaUploadFailed = true;
+
             }
           }
           continue;
@@ -1606,7 +1607,7 @@ export default function LiveSession() {
             else mediaUploadFailed = true;
           } catch (error) {
             console.warn("Board image saved locally; cloud upload will retry:", error);
-            mediaUploadFailed = true;
+
           }
         }
       }
@@ -1645,7 +1646,7 @@ export default function LiveSession() {
             } else mediaUploadFailed = true;
           } catch (error) {
             console.warn("Recording saved locally; cloud upload will retry:", error);
-            mediaUploadFailed = true;
+
           }
         }
       }
@@ -1822,26 +1823,6 @@ export default function LiveSession() {
     recordingDuration, photos, detectedLanguage, audioUrl, audioBlobs, topicPages,
     toast, refetchTopics, queryClient, applyTopicPage,
   ]);
-
-  const removeSmartNotePhoto = (index: number) => {
-    setPhotos((prev) => prev.filter((_, i) => i !== index));
-    setEnhancedNotes((prev) =>
-      prev
-        .replace(new RegExp(`\\[PHOTO\\s*${index + 1}\\]`, "gi"), "")
-        .replace(/\n{3,}/g, "\n\n")
-    );
-    toast({ title: "Photo removed", description: "Removed from this Smart Note page." });
-  };
-
-  const moveSmartNotePhoto = (index: number, dir: -1 | 1) => {
-    setPhotos((prev) => {
-      const next = [...prev];
-      const j = index + dir;
-      if (j < 0 || j >= next.length) return prev;
-      const tmp = next[index]; next[index] = next[j]; next[j] = tmp;
-      return next;
-    });
-  };
 
   const openShare = async (forcePublic?: boolean) => {
     if (!selectedNotebook) return;
