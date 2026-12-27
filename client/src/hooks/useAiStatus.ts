@@ -27,7 +27,17 @@ export function useAiStatus() {
   });
   const web = data?.webSearch;
   const webLeft = secondsLeft(web?.resetsAt || null);
-  return { profile: data?.profile, lanes, webExhausted: !!web?.exhausted && webLeft > 0, webLeft, laneOf: (id: string) => lanes.find((l) => l.lane === id.replace(/^lenory-/, "")) };
+  return {
+    profile: data?.profile,
+    lanes,
+    webExhausted: !!web?.exhausted && webLeft > 0,
+    webLeft,
+    laneOf: (id: string) => {
+      const requested = id.replace(/^lenory-/, "");
+      const lane = requested === "free" ? "fast" : requested === "paid" ? "vision" : requested;
+      return lanes.find((l) => l.lane === lane);
+    },
+  };
 }
 
 export const fmtCountdown = (s: number) => {
