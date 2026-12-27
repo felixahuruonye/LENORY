@@ -18,13 +18,13 @@ export default function AdvancedChat() {
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [showProjectSelector, setShowProjectSelector] = useState(false);
-  const [selectedProject, setSelectedProject] = useState<any>(null);
   const [projectContext, setProjectContext] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Use Supabase hooks for faster data loading
   const { data: sessions = [], isLoading: sessionsLoading } = useChatSessions();
   const { data: projects = [] } = useProjects();
+  const projectRows = projects as Array<{ id: string; name: string; description?: string | null }>;
   const createSessionMutation = useCreateChatSession();
 
   useEffect(() => {
@@ -62,7 +62,6 @@ export default function AdvancedChat() {
   };
 
   const handleSelectProject = async (project: any) => {
-    setSelectedProject(project);
     try {
       const response = await apiRequest("GET", `/api/projects/${project.id}/tasks`);
       const tasks = await response.json();
@@ -325,7 +324,7 @@ export default function AdvancedChat() {
             </div>
           ) : (
             <div className="space-y-2">
-              {projects.map((project) => (
+              {projectRows.map((project) => (
                 <Button
                   key={project.id}
                   variant="outline"
