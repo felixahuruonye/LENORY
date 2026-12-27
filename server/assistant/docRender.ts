@@ -213,7 +213,7 @@ export async function renderPptx(title: string, markdown: string, opts: { images
       frame(slide, ci === 0 ? sec.heading : `${sec.heading} (continued)`, label);
       const w = img && ci === 0 ? 7.4 : 12.1;
       slide.addText(chunk.map((x) => ({ text: x, options: { ...(/^\d+\.\s/.test(x) ? {} : { bullet: { code: "25CF", indent: 22 } }), breakLine: true, paraSpaceAfter: 12 } })), { x: 0.6, y: 2.0, w, h: 4.7, fontSize: chunk.join("").length > 420 ? 18 : 22, color: INK, fontFace: FONT, valign: "top", fit: "shrink" });
-      if (img && ci === 0) slide.addImage({ data: `data:image/png;base64,${img.toString("base64")}`, x: 8.4, y: 2.0, w: 4.3, h: 4.6, sizing: { type: "cover", w: 4.3, h: 4.6 } });
+      if (img && ci === 0) slide.addImage({ data: `data:image/png;base64,${Buffer.from(img).toString("base64")}`, x: 8.4, y: 2.0, w: 4.3, h: 4.6, sizing: { type: "cover", w: 4.3, h: 4.6 } });
     });
     if (!chunks.length && !tables.length && !codes.length) { const slide = pptx.addSlide(); frame(slide, sec.heading, label); }
     codes.forEach((c) => {

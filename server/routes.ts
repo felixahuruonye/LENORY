@@ -2850,7 +2850,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── COURSE ROUTES ──────────────────────────────────────────────────────────
 
-  app.get('/api/courses', supabaseAuth, async (_req: any, res: Response) => {
+  app.get('/api/courses', supabaseAuth, async (req: any, res: Response) => {
     try {
       const user = await storage.getUser(req.userId);
       res.json((user?.role === 'teacher' || user?.role === 'lecturer' || user?.role === 'school') ? await storage.getCoursesByTeacher(req.userId) : await storage.getAllCourses());
@@ -4902,7 +4902,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   app.post('/api/tts/openai', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { text } = req.body;
+      const { text, voice = "alloy" } = req.body;
       if (!text) return res.status(400).json({ error: "text is required" });
       const apiKey = process.env.OPENAI_API_KEY;
       if (!apiKey) return res.status(500).json({ error: "OpenAI TTS is not configured (missing OPENAI_API_KEY)" });

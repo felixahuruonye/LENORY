@@ -343,10 +343,9 @@ async function geminiExtractWithEscalation(
         const conf2 = scoreConfidenceFallback(parsed2.text, parsed2.confidence);
         const betterText = (parsed2.text?.length || 0) > (parsed.text?.length || 0) * 0.8;
         const betterConf =
-          (conf2 === "high") ||
           (conf2 === "medium" && confidence === "low") ||
           (conf2 !== "none" && confidence === "none");
-        if (parsed2.text && (betterText || betterConf || conf2 === "high")) {
+        if (parsed2.text && (betterText || betterConf)) {
           parsed = parsed2;
           confidence = conf2;
           modelUsed = second.model;

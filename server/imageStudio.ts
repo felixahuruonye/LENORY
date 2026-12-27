@@ -64,7 +64,10 @@ async function stabilityError(res: Response): Promise<Error> {
 /** One Stability call (handles the async services by polling /results/{id}). */
 /** Route to the right provider given the service definition. */
 export async function runImageService(svc: ImageService, input: ImgInput): Promise<ImgOut> {
-  if (svc.provider === "fal") return runFal(svc.model, input);
+  if (svc.provider === "fal") {
+    if (!svc.model) throw new Error(`Image service ${svc.id} has no fal model configured.`);
+    return runFal(svc.model, input);
+  }
   if (svc.provider === "gemini") return runNanoBanana(svc, input);
   if (svc.provider === "stability") return runStability(svc, input);
   throw new Error(`Unknown image provider: ${svc.provider}`);
