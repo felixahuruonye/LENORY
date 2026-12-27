@@ -138,7 +138,7 @@ export default function Courses() {
     data.append("price", formData.price.toString());
     data.append("duration", formData.duration);
     
-    uploadedFiles.forEach((file, _index) => {
+    uploadedFiles.forEach((file) => {
       data.append(`materials`, file);
     });
 
@@ -156,7 +156,7 @@ export default function Courses() {
     }
   };
 
-  const removeFile = (_index: number) => {
+  const removeFile = (index: number) => {
     setUploadedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
@@ -315,7 +315,7 @@ export default function Courses() {
 
                     {uploadedFiles.length > 0 && (
                       <div className="mt-4 space-y-2">
-                        {uploadedFiles.map((file, _index) => (
+                        {uploadedFiles.map((file, index) => (
                           <div key={index} className="flex items-center justify-between p-2 bg-muted rounded-lg">
                             <div className="flex items-center gap-2">
                               <FileText className="h-4 w-4 text-primary" />
