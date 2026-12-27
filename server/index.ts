@@ -13,7 +13,7 @@ app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
 // Baseline security headers (Phase 1 containment).
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -40,7 +40,7 @@ const envCorsOrigins = (process.env.CORS_ORIGINS || "")
   .map((o) => o.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 const allowedCorsOrigins = new Set(
-  [...DEFAULT_CORS_ORIGINS, ...envCorsOrigins].map((o) => o.replace(/\/+$/, ""))
+  [...DEFAULT_CORS_ORIGINS, appUrlOrigin, ...envCorsOrigins].filter(Boolean).map((o) => o.replace(/\/+$/, ""))
 );
 
 function isAllowedCorsOrigin(origin: string): boolean {
