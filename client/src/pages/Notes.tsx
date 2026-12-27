@@ -171,7 +171,7 @@ export default function KnowledgeBaseHome() {
   });
 
   // Get files for selected folder
-  const { data: files = [], isLoading: filesLoading, refetch: refetchFiles } = useQuery<KBFile[]>({
+  const { data: files = [], isLoading: filesLoading } = useQuery<KBFile[]>({
     queryKey: ["/api/kb/folders", selectedFolder?.id, "files"],
     queryFn: async () => {
       if (!selectedFolder) return [];
@@ -716,7 +716,6 @@ export default function KnowledgeBaseHome() {
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
   };
 
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [batchUploading, setBatchUploading] = useState(false);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
