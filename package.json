@@ -12,7 +12,9 @@
     "test:cost": "tsx server/actions/costControl.test.ts",
     "staging:verify": "npm run check && npm run test:cost && npm run build",
     "render-build": "npm install --legacy-peer-deps && npm run build",
-    "test:offline": "tsx --test client/src/lib/offlineDatabase.test.ts"
+    "test:offline": "tsx --test client/src/lib/offlineDatabase.test.ts",
+    "check:server": "tsc -p tsconfig.server.json --noEmit",
+    "test:file-storage": "tsx --test server/fileStorage/validation.test.ts server/fileStorage/cloudflareR2.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.0.0",
@@ -116,7 +118,9 @@
     "zod": "^3.25.76",
     "zod-validation-error": "^3.5.4",
     "livekit-server-sdk": "^2.13.3",
-    "dexie": "^4.0.11"
+    "dexie": "^4.0.11",
+    "@aws-sdk/client-s3": "^3.758.0",
+    "@aws-sdk/s3-request-presigner": "^3.758.0"
   },
   "devDependencies": {
     "@replit/vite-plugin-cartographer": "^0.4.4",
@@ -144,7 +148,8 @@
     "tsx": "^4.20.5",
     "typescript": "5.6.3",
     "vite": "^5.4.20",
-    "fake-indexeddb": "^6.2.4"
+    "fake-indexeddb": "^6.2.4",
+    "@types/multer": "^2.0.0"
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8"

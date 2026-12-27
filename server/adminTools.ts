@@ -11,6 +11,7 @@ export const ADMIN_EMAIL = "felixahuruonye@gmail.com";
 // ── Real API usage tracking ──────────────────────────────────────────────────
 export function logApiUsage(provider: string, userId?: string, endpoint?: string) {
   (async () => {
+    if (!supabaseDb) return;
     try {
       await supabaseDb
         .from("api_usage_events")
@@ -140,7 +141,7 @@ export async function getUserActivity(userId: string) {
 
     let totalHours = 0;
     let totalSessions = 0;
-    let lastSeen = null;
+    let lastSeen: string | null = null;
     
     if (sessions) {
       totalSessions = sessions.length;
@@ -353,13 +354,13 @@ export async function getModelUsageByTier() {
       byTier[tier][e.provider] = (byTier[tier][e.provider] || 0) + 1;
 
       const date = new Date(e.created_at);
-      if (date >= new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)) {
+      if (date >= new Date(since7d)) {
         byPeriod["7d"][e.provider] = (byPeriod["7d"][e.provider] || 0) + 1;
       }
-      if (date >= new Date(Date.now() - 14 * 24 * 60 * 60 * 1000)) {
+      if (date >= new Date(since14d)) {
         byPeriod["14d"][e.provider] = (byPeriod["14d"][e.provider] || 0) + 1;
       }
-      if (date >= new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)) {
+      if (date >= new Date(since30d)) {
         byPeriod["30d"][e.provider] = (byPeriod["30d"][e.provider] || 0) + 1;
       }
       if (date >= new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)) {

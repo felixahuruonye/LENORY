@@ -3,7 +3,6 @@
 
 import type { ModelRole, InvestigationResult, ReviewResult } from "./types";
 import {
-  callDeepSeekModel,
   runDeepSeekInvestigation,
   runDeepSeekCoder,
   runDeepSeekReviewer,
@@ -12,7 +11,7 @@ import {
   getUsageHistory,
   getTotalCost,
 } from "./deepseekRouter";
-import { emitModel, emitLog } from "./streaming";
+import { emitError, emitModel, emitLog } from "./streaming";
 
 interface ModelConfig {
   model: string;
@@ -50,6 +49,38 @@ const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "";
 interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+}
+
+async function callGroqModel(
+  role: ModelRole,
+  messages: ChatMessage[],
+  options: { temperature?: number; maxTokens?: number },
+  onModel: (model: string) => void
+): Promise<string> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new Error("GROQ_API_KEY is not configured");
+  const modelEnv = "GROQ_ENGINEERING_" + role.toUpperCase() + "_MODEL";
+  const model = process.env[modelEnv] || process.env.GROQ_ENGINEERING_MODEL || "llama-3.3-70b-versatile";
+  const config = DEFAULT_CONFIGS[role];
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: options.temperature ?? config.temperature,
+      max_tokens: options.maxTokens ?? config.maxTokens,
+    }),
+  });
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error("Groq HTTP " + response.status + ": " + details.slice(0, 200));
+  }
+  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+  const content = data.choices?.[0]?.message?.content;
+  if (!content || !content.trim()) throw new Error("Empty response from Groq");
+  onModel(model);
+  return content;
 }
 
 export async function callModel(
@@ -344,6 +375,12 @@ Review independently and return ONLY the JSON response.`;
       regressionRisks: [],
     };
   }
+}
+
+export function getModelConfig(): Record<ModelRole, ModelConfig> {
+  return Object.fromEntries(
+    Object.entries(DEFAULT_CONFIGS).map(([role, config]) => [role, { ...config }])
+  ) as Record<ModelRole, ModelConfig>;
 }
 
 // ─── Exports ─────────────────────────────────────────────────────────────

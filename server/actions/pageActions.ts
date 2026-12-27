@@ -4,7 +4,7 @@
  */
 import { getActiveRuntime } from "./sessionManager";
 import { getActionTask, appendEvent, setWorkflowState } from "./taskService";
-import { assertPublicHttpUrl, assertPublicHttpUrlResolved, browserRequestDecision } from "./security";
+import { assertPublicHttpUrlResolved, browserRequestDecision } from "./security";
 
 export type PageAction =
   | { op: "navigate"; url: string }
@@ -173,16 +173,18 @@ const observationActivity = new Map<string, number>();
 export async function observeBrowserPage(taskId: string, userId: string) {
   const task = await getActionTask(taskId, userId);
   if (!task) throw new Error("Browser task not found.");
-  if (!task.browserSessionId) throw new Error("This task has no active browser session.");
+  const browserSessionId = task.browserSessionId;
+  if (!browserSessionId) throw new Error("This task has no active browser session.");
   if (["failed", "cancelled", "timed_out", "completed"].includes(task.status)) {
     throw new Error("This browser session is no longer active.");
   }
 
-  return withCdpLock(task.browserSessionId, async () => {
+  return withCdpLock(browserSessionId, async () => {
   let browser: any = null;
   try {
     const runtime = await getActiveRuntime();
-    const connectUrl = await runtime.getConnectUrl(task.browserSessionId);
+    const connectUrl = await runtime.getConnectUrl(browserSessionId);
+    if (!connectUrl) throw new Error("The browser runtime did not provide a CDP connection URL.");
     const { chromium } = await import("playwright-core");
     browser = await chromium.connectOverCDP(connectUrl);
     const context = browser.contexts()[0] || (await browser.newContext());
@@ -265,23 +267,25 @@ export async function runPageActions(input: {
 }): Promise<PageActionResult> {
   const task = await getActionTask(input.taskId, input.userId);
   if (!task) return { success: false, summary: "Task not found", error: "not_found" };
-  if (!task.browserSessionId) {
+  const browserSessionId = task.browserSessionId;
+  if (!browserSessionId) {
     return {
       success: false,
       summary: "No browser session on this task. Call browser_open_session first.",
       error: "no_session",
     };
   }
-  if (["failed", "cancelled", "timed_out", "completed"].includes(task.status) && !task.browserSessionId) {
+  if (["failed", "cancelled", "timed_out", "completed"].includes(task.status)) {
     return { success: false, summary: `Task status is ${task.status}`, error: "bad_status" };
   }
 
-  return withCdpLock(task.browserSessionId, async () => {
+  return withCdpLock(browserSessionId, async () => {
   let browser: any = null;
   const screenshots: Array<{ base64: string; mimeType: string; step: number; action: string }> = [];
   try {
     const runtime = await getActiveRuntime();
-    const connectUrl = await runtime.getConnectUrl(task.browserSessionId);
+    const connectUrl = await runtime.getConnectUrl(browserSessionId);
+    if (!connectUrl) throw new Error("The browser runtime did not provide a CDP connection URL.");
     const { chromium } = await import("playwright-core");
     browser = await chromium.connectOverCDP(connectUrl);
     const context = browser.contexts()[0] || (await browser.newContext());

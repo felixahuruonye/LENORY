@@ -21,7 +21,7 @@ export interface BrowserRunResult {
 async function loadPlaywright(): Promise<any | null> {
   try {
     // Dynamic import so the web service can start without playwright installed
-    const pw = await import("playwright");
+    const pw = await import("playwright-core");
     return pw;
   } catch {
     return null;

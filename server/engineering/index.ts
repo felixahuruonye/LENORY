@@ -5,7 +5,7 @@ export * from "./modelRouter";
 export * from "./streaming";
 export * from "./deepseekRouter";
 export * from "./sandbox";
-export * from "./tools";
+export { executeTool, getAvailableTools } from "./tools";
 export {
   submitEngineeringRequest,
   approveTask,

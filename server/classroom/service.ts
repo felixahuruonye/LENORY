@@ -1639,7 +1639,7 @@ async function listUpcomingSessionsForClassroom(classroomId: string, limit = 5):
     .order("scheduled_at", { ascending: true })
     .limit(limit);
   if (error) throw new Error(error.message);
-  return ((data || []) as any[]).map(mapSession);
+  return ((data || []) as any[]).map((row) => mapSession(row));
 }
 
 export async function listPublicClassrooms(userId: string): Promise<any[]> {

@@ -181,7 +181,10 @@ export function getCurriculum(subject: string, exam: "jamb" | "waec" | "neco" | 
     },
   };
 
-  return curriculum[subject.toLowerCase()] || curriculum.mathematics;
+  const module = curriculum[subject.toLowerCase()] || curriculum.mathematics;
+  return exam === "all"
+    ? module
+    : { ...module, examBodies: module.examBodies.includes(exam) ? [exam] : [] };
 }
 
 /**

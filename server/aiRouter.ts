@@ -20,7 +20,6 @@
 // the next model until the cooldown expires. Use getProviderCooldownStatus()
 // to see what's currently down and when it resets.
 
-import { chatWithGemini } from "./gemini";
 
 import { laneContext } from "./laneContext";
 export type ChatMsg = { role: string; content: string };

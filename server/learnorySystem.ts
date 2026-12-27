@@ -3,11 +3,7 @@
 
 import { storage } from "./storage";
 import { getSubjectTutorPrompt } from "./advancedTutors";
-import { generateMotivationalMessage, generateDailyReminder, generateExamEncouragement } from "./motivationCoach";
-import { generateMockExam, markExam, predictFinalScore } from "./mockExamEngine";
-import { generateStudyPlan, getPaceRecommendation } from "./personalizedPlanning";
-import { getCurriculum, getTopicsByDifficulty, recommendStudyPath } from "./curriculumBrain";
-import { calculateXPReward, checkLevelUp, awardBadge, updateStreak } from "./gamificationSystem";
+import { generateMotivationalMessage } from "./motivationCoach";
 
 /**
  * LENORY Ultra-Advanced System Prompt
@@ -207,23 +203,6 @@ export async function processLearningInteraction(
   performance: number
 ): Promise<void> {
   try {
-    // Award XP
-    let xpReward = 0;
-    switch (interactionType) {
-      case "question":
-        xpReward = calculateXPReward("question_correct", performance / 100);
-        break;
-      case "quiz":
-        xpReward = calculateXPReward("quiz_completed", performance / 100);
-        break;
-      case "exam":
-        xpReward = calculateXPReward("exam_taken");
-        break;
-      case "lesson":
-        xpReward = calculateXPReward("lesson_finished");
-        break;
-    }
-
     // Track learning history
     await storage.createLearningHistory({
       userId,
@@ -247,11 +226,16 @@ export async function generatePersonalizedResponse(
   userMessage: string,
   userContext: any
 ): Promise<string> {
-  const systemPrompt = generateLENORYSystemPrompt(userContext);
-  
-  // You would call the AI here with the enriched system prompt
-  // For now, return the system prompt as example
-  return systemPrompt;
+  const user = await storage.getUser(userId);
+  const systemPrompt = generateLENORYSystemPrompt({
+    ...userContext,
+    studentName: user?.firstName || userContext?.studentName,
+  });
+  const request = userMessage.trim();
+  if (!request) throw new Error("A student message is required");
+
+  // Return the assembled prompt for the caller to pass to the selected AI provider.
+  return `${systemPrompt}\n\n## CURRENT STUDENT REQUEST\n${request}`;
 }
 
 /**

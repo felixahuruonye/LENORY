@@ -331,7 +331,7 @@ export function generatePptx(title: string, body: string): Buffer {
   const slides = sections.slice(0, 16);
   if (!slides.length) slides.push({ title: title || "LENORY", bullets: ["Content"] });
 
-  const slideXml = (sTitle: string, bullets: string[], idx: number) => {
+  const slideXml = (sTitle: string, bullets: string[]) => {
     const paras = [
       `<a:p><a:pPr/><a:r><a:rPr lang="en-US" sz="2800" b="1" dirty="0"/><a:t>${xmlEscape(sTitle)}</a:t></a:r></a:p>`,
       `<a:p><a:pPr/><a:endParaRPr lang="en-US"/></a:p>`,
@@ -409,7 +409,7 @@ ${slides.map((_, i) => `  <Relationship Id="rId${i + 1}" Type="http://schemas.op
   slides.forEach((s, i) => {
     files.push({
       name: `ppt/slides/slide${i + 1}.xml`,
-      data: Buffer.from(slideXml(s.title, s.bullets, i), "utf8"),
+      data: Buffer.from(slideXml(s.title, s.bullets), "utf8"),
     });
   });
   return zipStore(files);
@@ -443,10 +443,6 @@ export function generateXlsx(title: string, body: string): Buffer {
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
 </workbook>`;
-  const wbRels = `<?xml version="1.0" encoding="UTF-8"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>`;
   // Fix: workbook is the office document; structure like standard xlsx
   const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">

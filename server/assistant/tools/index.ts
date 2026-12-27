@@ -1,5 +1,4 @@
 import type { ToolContext, ToolResult, Citation, ArtifactRef } from "../types";
-import { generateFile, randomArtifactId } from "../fileFactory";
 import { saveLocalArtifact, readLocalArtifact } from "../artifactStore";
 import { renderDocx, renderPptx, renderXlsx, validateGenerated, parseMarkdown, stripInline } from "../docRender";
 import { ALL_FORMATS, FORMAT_INFO, normalizeFormat, renderOther, renderImage } from "../formats";
@@ -116,12 +115,12 @@ export async function toolWebSearch(ctx: ToolContext, query: string): Promise<To
   try {
     const { searchInternetWithGemini } = await import("../../gemini");
     const data = await searchInternetWithGemini(String(query));
-    const results = data?.results || data?.items || [];
+    const results = data.results || [];
     const citations: Citation[] = (results || [])
       .slice(0, 8)
       .map((r: any) => ({ title: r.title || "Source", url: r.link || r.url || "", snippet: String(r.snippet || r.content || "").slice(0, 400) }))
       .filter((c: Citation) => c.url);
-    const answer = data?.answer || "";
+    const answer = data.summary || "";
     if (!citations.length && !answer) {
       return { tool: "web_search", success: false, summary: "The search returned no results.", error: "NO_RESULTS" };
     }

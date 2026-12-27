@@ -366,7 +366,7 @@ export function registerClassroomRoutes(app: Express): void {
         return res.status(503).json({ message: "LiveKit credentials are not configured on the backend." });
       }
       const sessionId = req.params.sessionId;
-      const { session, membership } = await getSessionWithMembership(sessionId, req.userId!);
+      const { membership } = await getSessionWithMembership(sessionId, req.userId!);
       // getSessionWithMembership already requires active membership; double-check not removed via role presence
       if (!membership || !membership.role) {
         return res.status(403).json({ error: "You are not an active member of this classroom" });

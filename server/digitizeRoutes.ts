@@ -31,10 +31,10 @@ async function extractPlainDoc(buffer: Buffer, mime: string, name: string): Prom
   // DOCX is zip+xml — minimal text scrape without heavy deps
   if (/wordprocessingml|msword/i.test(mime) || /\.docx?$/i.test(name)) {
     try {
-      const { deflateRawSync, inflateRawSync } = await import("zlib");
-      // Fallback: strip tags from raw buffer if unzip fails
-      const raw = buffer.toString("utf8");
-      const texts = [...raw.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map((m) => m[1]);
+      const JSZip = (await import("jszip")).default;
+      const archive = await JSZip.loadAsync(buffer);
+      const documentXml = await archive.file("word/document.xml")?.async("string");
+      const texts = [...(documentXml || "").matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g)].map((m) => m[1]);
       if (texts.length) return texts.join(" ");
     } catch {}
     return "[Could not fully extract DOCX text — open the original file if needed]";
@@ -178,7 +178,7 @@ Output ONLY the cleaned note. No preamble.`;
           }
         }
 
-        let provider;
+        let provider: ReturnType<typeof getOcrProvider>;
         try {
           provider = getOcrProvider();
         } catch (e: any) {

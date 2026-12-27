@@ -4,29 +4,29 @@
 import {
   users, courses, lessons, liveSessions, transcripts, quizzes, quizAttempts,
   chatMessages, chatSessions, memoryEntries, purchases, analyticsEvents,
-  fileUploads, studentProfiles, schools, studyPlans, userProgress,
+  fileUploads, studyPlans, userProgress,
   codeSnippets, examResults, generatedWebsites, learningHistory,
   generatedImages, topicExplanations, notifications, voiceConversations,
   documentUploads, liveAiFeatures, cbtExams, cbtQuestions, cbtSessions,
   cbtAnswers, cbtExamHistory, cbtAnalytics, cbtQuestionLicensing,
-  recordings, generatedLessons,
+  generatedLessons,
   type User, type UpsertUser, type Course, type InsertCourse,
   type Lesson, type InsertLesson, type LiveSession, type InsertLiveSession,
   type Transcript, type InsertTranscript, type Quiz, type InsertQuiz,
   type QuizAttempt, type InsertQuizAttempt, type ChatMessage, type InsertChatMessage,
   type ChatSession, type InsertChatSession, type MemoryEntry, type InsertMemoryEntry,
   type Purchase, type InsertPurchase, type AnalyticsEvent, type InsertAnalyticsEvent,
-  type FileUpload, type InsertFileUpload, type StudentProfile, type InsertStudentProfile,
-  type School, type InsertSchool, type StudyPlan, type InsertStudyPlan,
+  type FileUpload, type InsertFileUpload,
+  type StudyPlan, type InsertStudyPlan,
   type UserProgress, type InsertUserProgress, type CodeSnippet, type InsertCodeSnippet,
   type ExamResult, type InsertExamResult, type GeneratedWebsite, type InsertGeneratedWebsite,
   type LearningHistory, type InsertLearningHistory, type GeneratedImage, type InsertGeneratedImage,
   type TopicExplanation, type InsertTopicExplanation, type Notification, type InsertNotification,
   type VoiceConversation, type InsertVoiceConversation, type DocumentUpload, type InsertDocumentUpload,
   type LiveAiFeature, type InsertLiveAiFeature, type CbtExam, type InsertCbtExam,
-  type CbtQuestion, type InsertCbtQuestion, type CbtSession, type InsertCbtSession,
-  type CbtAnswer, type InsertCbtAnswer, type CbtExamHistory, type InsertCbtExamHistory,
-  type CbtAnalytics, type InsertCbtAnalytics, type CbtQuestionLicensing, type InsertCbtQuestionLicensing,
+  type CbtQuestion, type CbtSession, type InsertCbtSession,
+  type CbtAnswer, type InsertCbtAnswer,
+  
   type Recording, type InsertRecording, type GeneratedLesson, type InsertGeneratedLesson,
 } from "@shared/schema";
 import { db, supabaseDb } from "./db";
@@ -42,6 +42,7 @@ export interface IntegrationToken {
   refreshToken?: string;
   expiresAt?: Date;
   scope?: string;
+  userLogin?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -1509,6 +1510,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getFavoriteAppProjects(userId: string): Promise<any[]> {
+    if (!userId.trim()) return [];
+    // The current app_projects schema has no per-user favorites relation yet.
     return [];
   }
 
@@ -1793,6 +1796,7 @@ class SupabaseStorage extends DatabaseStorage {
   }
 
   async upsertUser(userData: UpsertUser): Promise<User> {
+    if (!userData.id) throw new Error("Cannot upsert a user without an id");
     const now = new Date().toISOString();
     if (supabaseDb) {
       try {

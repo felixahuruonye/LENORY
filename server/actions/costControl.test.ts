@@ -5,7 +5,6 @@
 import {
   reserveBrowserUsage,
   trackSessionOpen,
-  trackSessionClose,
   releaseReservation,
   abandonSessionSlot,
   loadCostLimits,

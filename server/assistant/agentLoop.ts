@@ -223,7 +223,6 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
   if (webLimit.exhausted) caps.webSearch = false; // provider limit used up: web access is off until it resets
   const lastUser = [...input.history].reverse().find((m) => m.role === "user")?.content || "";
 
-  let lane = input.lane || 'fast';
   let defs = DEFS.filter((d) => {
     if (d.schema.function.name === "run_code" && !sandboxConfigured()) return false;
     if (!caps[d.cap]) return false;

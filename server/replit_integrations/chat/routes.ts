@@ -27,7 +27,7 @@ function getChatAiClient() {
 
 export function registerChatRoutes(app: Express): void {
   // Get all conversations
-  app.get("/api/replit-chat/conversations", async (req: Request, res: Response) => {
+  app.get("/api/replit-chat/conversations", async (_req: Request, res: Response) => {
     try {
       const conversations = await chatStorage.getAllConversations();
       res.json(conversations);

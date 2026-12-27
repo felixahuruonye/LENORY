@@ -101,7 +101,9 @@ export function generateMockExam(
   };
 
   const subjectQuestions = questionBank[subject.toLowerCase()] || [];
-  return subjectQuestions.slice(0, questionCount);
+  const matchingDifficulty = subjectQuestions.filter((question) => question.difficulty === difficulty);
+  const questionPool = matchingDifficulty.length > 0 ? matchingDifficulty : subjectQuestions;
+  return questionPool.slice(0, questionCount);
 }
 
 /**
@@ -152,13 +154,6 @@ export function markExam(
   });
 
   const score = (correctCount / (questions.length - skippedCount)) * 100;
-
-  // Calculate performance by difficulty
-  const byDifficulty = {
-    easy: questions.filter((q) => q.difficulty === "easy").length,
-    medium: questions.filter((q) => q.difficulty === "medium").length,
-    hard: questions.filter((q) => q.difficulty === "hard").length,
-  };
 
   return {
     examId: "exam-" + Date.now(),

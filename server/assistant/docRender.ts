@@ -5,7 +5,7 @@
  */
 import JSZipMod from "jszip";
 import {
-  Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, AlignmentType,
+  Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType,
 } from "docx";
 import { createRequire } from "module";
 import ExcelMod from "exceljs";
@@ -213,7 +213,7 @@ export async function renderPptx(title: string, markdown: string, opts: { images
       frame(slide, ci === 0 ? sec.heading : `${sec.heading} (continued)`, label);
       const w = img && ci === 0 ? 7.4 : 12.1;
       slide.addText(chunk.map((x) => ({ text: x, options: { ...(/^\d+\.\s/.test(x) ? {} : { bullet: { code: "25CF", indent: 22 } }), breakLine: true, paraSpaceAfter: 12 } })), { x: 0.6, y: 2.0, w, h: 4.7, fontSize: chunk.join("").length > 420 ? 18 : 22, color: INK, fontFace: FONT, valign: "top", fit: "shrink" });
-      if (img && ci === 0) slide.addImage({ data: `data:image/png;base64,${img.toString("base64")}`, x: 8.4, y: 2.0, w: 4.3, h: 4.6, sizing: { type: "cover", w: 4.3, h: 4.6 } });
+      if (img && ci === 0) slide.addImage({ data: `data:image/png;base64,${Buffer.from(img).toString("base64")}`, x: 8.4, y: 2.0, w: 4.3, h: 4.6, sizing: { type: "cover", w: 4.3, h: 4.6 } });
     });
     if (!chunks.length && !tables.length && !codes.length) { const slide = pptx.addSlide(); frame(slide, sec.heading, label); }
     codes.forEach((c) => {
@@ -229,7 +229,7 @@ export async function renderPptx(title: string, markdown: string, opts: { images
       slide.addTable(rows.map((r, ri) => r.map((c) => ({ text: c, options: ri === 0 ? { bold: true, color: "FFFFFF", fill: { color: NAVY }, fontSize: 16 } : { color: INK, fontSize: 15, fill: { color: rows.indexOf(r) % 2 ? "FFFFFF" : SOFT } } }))), { x: 0.6, y: 2.0, w: 12.1, fontFace: FONT, border: { type: "solid", color: "C9D6EA", pt: 0.75 }, valign: "middle", margin: 0.08 });
     });
   });
-  const out = await pptx.write({ outputType: "nodebuffer" } as any);
+  const out = await pptx.write();
   return Buffer.from(out as any);
 }
 
@@ -242,9 +242,9 @@ export async function renderXlsx(title: string, content: string): Promise<Buffer
     const ws = wb.addWorksheet(name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet");
     rows.forEach((r) => ws.addRow(r.map((c) => { const n = Number(String(c).replace(/,/g, "")); return c !== "" && !isNaN(n) && /^-?[\d,]*\.?\d+$/.test(String(c).trim()) ? n : stripInline(String(c)); })));
     if (ws.rowCount) { ws.getRow(1).font = { bold: true }; ws.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFDCE6F1" } }; }
-    ws.columns.forEach((col) => {
+    ws.columns.forEach((col: { eachCell?: (options: { includeEmpty: boolean }, callback: (cell: { value: unknown }) => void) => void; width?: number }) => {
       let max = 10;
-      col.eachCell?.({ includeEmpty: false }, (cell) => { max = Math.max(max, Math.min(60, String(cell.value ?? "").length + 2)); });
+      col.eachCell?.({ includeEmpty: false }, (cell: { value: unknown }) => { max = Math.max(max, Math.min(60, String(cell.value ?? "").length + 2)); });
       col.width = max;
     });
   };

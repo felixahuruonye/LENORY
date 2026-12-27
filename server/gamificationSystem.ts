@@ -66,6 +66,7 @@ export function awardBadge(
   profile: UserGameProfile,
   badgeType: string
 ): { badge: Badge | null; isNew: boolean } {
+  if (!userId.trim() || userId !== profile.userId) return { badge: null, isNew: false };
   const badgeDefinitions: Record<string, Omit<Badge, "unlockedAt">> = {
     math_wizard: {
       id: "math_wizard",

@@ -189,7 +189,7 @@ export const supabaseAuth: RequestHandler = async (
 
 export const optionalSupabaseAuth: RequestHandler = async (
   req: AuthenticatedRequest,
-  res: Response,
+  _res: Response,
   next: NextFunction
 ) => {
   try {

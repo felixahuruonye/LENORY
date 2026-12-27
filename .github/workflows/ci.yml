@@ -22,6 +22,10 @@ jobs:
         run: npm install --legacy-peer-deps
       - name: Strict TypeScript check (blocking)
         run: npm run check
+      - name: File-storage TypeScript check (blocking)
+        run: npm run check:server
+      - name: File-storage implementation tests (blocking)
+        run: npm run test:file-storage
       - name: Browser automation cost and concurrency tests
         run: npm run test:cost
       - name: Offline database migration tests
