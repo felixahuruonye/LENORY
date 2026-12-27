@@ -192,6 +192,12 @@ function getGitHubAuthUrl(userId: string): string {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // Every endpoint under /api/admin is privileged. Apply one shared guard
+  // before any route module registers handlers, so newly added admin routes
+  // cannot accidentally omit authorization. Individual handlers may retain
+  // supabaseAuth; it safely short-circuits after this mount-level auth pass.
+  app.use("/api/admin", supabaseAuth, requireAdmin);
+
   registerKbRoutes(app);
   registerDigitizeRoutes(app);
   registerVapiCustomTtsRoutes(app);
@@ -4924,7 +4930,11 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   // Phase 1 security: Vapi tool-call is retired / fail-closed.
   // Without VAPI_SERVER_SECRET the endpoint rejects all callers (no open webhook).
   // Even with a secret, user identity must not be taken from untrusted body alone for admin tools.
-  app.post('/api/vapi/tool-call', async (req: any, res: Response) => {
+  app.post('/api/vapi/tool-call', async (_req: any, res: Response) => {
+    // Vapi is not part of the approved V1 voice architecture. Disable the
+    // webhook unconditionally; a configured shared secret alone does not
+    // authenticate the userId embedded in a tool-call payload.
+    return res.status(410).json({ error: "Vapi tool integration has been retired" });
     try {
       const expectedSecret = process.env.VAPI_SERVER_SECRET;
       if (!expectedSecret) {
