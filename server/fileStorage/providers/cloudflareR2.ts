@@ -23,6 +23,7 @@ export interface R2Config {
   bucket: string;
   endpoint: string;
   signedUrlTtlSeconds: number;
+  publicBaseUrl?: string;
 }
 
 export function readR2Config(): R2Config | null {
@@ -36,13 +37,24 @@ export function readR2Config(): R2Config | null {
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket || !endpoint) {
     return null;
   }
+  const configuredTtl = Number(process.env.R2_SIGNED_URL_TTL_SECONDS || 300);
+  const signedUrlTtlSeconds = Number.isFinite(configuredTtl)
+    ? Math.min(604800, Math.max(60, Math.floor(configuredTtl)))
+    : 300;
+  const publicBaseUrl = String(process.env.R2_PUBLIC_BASE_URL || "").trim().replace(/\\/+$/, "");
+  if (publicBaseUrl) {
+    let parsed: URL;
+    try { parsed = new URL(publicBaseUrl); } catch { return null; }
+    if (parsed.protocol !== "https:") return null;
+  }
   return {
     accountId,
     accessKeyId,
     secretAccessKey,
     bucket,
     endpoint,
-    signedUrlTtlSeconds: Number(process.env.R2_SIGNED_URL_TTL_SECONDS || 300),
+    signedUrlTtlSeconds,
+    publicBaseUrl: publicBaseUrl || undefined,
   };
 }
 
@@ -116,6 +128,11 @@ export function createCloudflareR2Provider(cfg?: R2Config | null): FileStoragePr
       });
       assertSafeStorageKey(key);
       const visibility = input.visibility ?? "private";
+      // Public URLs are durable and are persisted by legacy KB pages. Never store
+      // a short-lived presigned URL as a permanent public media reference.
+      if (visibility === "public" && !config.publicBaseUrl) {
+        throw new FileStorageError("R2_PUBLIC_BASE_URL is required for public objects; keep legacy public media on Supabase until a public R2 domain is configured.", "NOT_CONFIGURED", 503);
+      }
 
       try {
         const client = await getS3(config);
@@ -132,19 +149,22 @@ export function createCloudflareR2Provider(cfg?: R2Config | null): FileStoragePr
             },
           }),
         );
-        // Private by default — signed URL for access
-        const signed = await this.getSignedDownloadUrl({
-          provider: "r2",
-          bucket,
-          key,
-          ownerUserId: input.ownerUserId,
-          ttlSeconds: config.signedUrlTtlSeconds,
-        });
+        // Public objects use a durable configured custom domain; private objects
+        // receive a short-lived URL intended only for immediate access.
+        const url = visibility === "public"
+          ? `${config.publicBaseUrl}/${key.split("/").map(encodeURIComponent).join("/")}`
+          : (await this.getSignedDownloadUrl({
+              provider: "r2",
+              bucket,
+              key,
+              ownerUserId: input.ownerUserId,
+              ttlSeconds: config.signedUrlTtlSeconds,
+            })).url;
         return {
           provider: "r2",
           bucket,
           key,
-          url: signed.url,
+          url,
           sizeBytes: input.buffer.length,
           contentType: input.contentType || "application/octet-stream",
           visibility,
@@ -201,6 +221,9 @@ export function createCloudflareR2Provider(cfg?: R2Config | null): FileStoragePr
       assertKeyOwnedByUser(input.key, input.ownerUserId);
       assertSafeStorageKey(input.key);
       const ttl = input.ttlSeconds ?? config.signedUrlTtlSeconds;
+      if (!Number.isInteger(ttl) || ttl < 1 || ttl > 604800) {
+        throw new FileStorageError("Signed URL lifetime must be between 1 second and 7 days", "VALIDATION", 400);
+      }
       try {
         const client = await getS3(config);
         const { GetObjectCommand } = await import("@aws-sdk/client-s3");
