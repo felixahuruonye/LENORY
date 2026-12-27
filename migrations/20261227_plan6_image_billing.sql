@@ -13,9 +13,17 @@ ALTER TABLE public.feature_trial_config
   ADD CONSTRAINT feature_trial_config_feature_check
   CHECK (feature IN ('image_generation', 'image_edit', 'image_full_generation', 'live_ai', 'cbt_generation', 'study_plan_generation'));
 
+-- The weekly Full FLUX free trial was proposed but not approved; keep it disabled.
 INSERT INTO public.feature_trial_config (feature, free_limit, window_days, enabled)
-VALUES ('image_full_generation', 1, 7, true)
-ON CONFLICT (feature) DO NOTHING;
+VALUES ('image_full_generation', 0, 7, false)
+ON CONFLICT (feature) DO UPDATE
+SET free_limit = 0, window_days = 7, enabled = false;
+
+-- Generated images are private. The backend uploads with service_role and
+-- returns short-lived signed URLs after checking the owning user.
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('generated-images', 'generated-images', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
 
 CREATE TABLE IF NOT EXISTS public.image_generation_reservations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
