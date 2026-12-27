@@ -24,10 +24,12 @@
       "@shared/*": [
         "./shared/*"
       ]
-    }
+    },
+    "skipLibCheck": true
   },
   "include": [
-    "server/fileStorage/**/*.ts"
+    "server/**/*.ts",
+    "shared/**/*.ts"
   ],
   "exclude": [
     "node_modules",
