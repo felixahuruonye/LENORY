@@ -352,7 +352,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const admin = await getSupabaseAdmin();
       if (!admin) return res.json({ valid: false });
       const { data: userData, error } = await admin.auth.admin.getUserById(payload.userId);
-      if (error || !userData?.user) return res.json({ valid: false });
+      if (error || !userData?.user || !(userData.user.email_confirmed_at || userData.user.confirmed_at)) return res.json({ valid: false, reason: 'email_not_verified' });
       const user = userData.user;
       const firstName = user.user_metadata?.full_name?.split(' ')[0] ||
                         user.user_metadata?.name?.split(' ')[0] ||
@@ -516,7 +516,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (u?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Admin only" });
     const { validateLaneModels } = await import("./aiRouter");
     const { imageSelfTest } = await import("./imageStudio");
-    res.json({ models: await validateLaneModels(), images: await imageSelfTest(), lanes: getLaneStatuses() });
+    const { paystackSelfTest } = await import("./paystack");
+    res.json({ models: await validateLaneModels(), images: await imageSelfTest(), payments: await paystackSelfTest(), lanes: getLaneStatuses() });
   });
   app.get("/api/admin/image-services", supabaseAuth, requireAdmin, async (_req, res) => {
     const { IMAGE_SERVICES, IMAGE_CAP_DEFAULTS, imageCostKey, imageOnKey } = await import("./imageDefaults");
@@ -3787,44 +3788,53 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   // ─── PRICING & PAYMENT ──────────────────────────────────────────────────────
 
+  const paymentEmailMatches = (expected: unknown, actual: unknown) => {
+    const left = String(expected || "").trim().toLowerCase();
+    const right = String(actual || "").trim().toLowerCase();
+    return Boolean(left && right && left === right);
+  };
+
   app.post('/api/admin/reconcile-payment', supabaseAuth, async (req: any, res: Response) => {
     try {
       const adminUser = await storage.getUser(req.userId);
-      if (adminUser?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Forbidden" });
-      const { reference } = req.body;
-      if (!reference) return res.status(400).json({ message: "reference is required" });
+      if (adminUser?.email?.trim().toLowerCase() !== REAL_ADMIN_EMAIL.trim().toLowerCase()) return res.status(403).json({ message: "Forbidden" });
+      const reference = String(req.body?.reference || "").trim();
+      if (!/^[A-Za-z0-9_-]{8,128}$/.test(reference)) return res.status(400).json({ message: "A valid payment reference is required" });
 
-      const paystackResponse = await verifyPayment(reference);
-      if (!paystackResponse.status || paystackResponse.data?.status !== "success") {
-        return res.status(400).json({ message: "Paystack does not show this payment as successful", detail: paystackResponse.message });
+      const verified = await verifyPayment(reference);
+      if (!verified.status || verified.data?.status !== "success") {
+        return res.status(400).json({ message: "Paystack does not show this payment as successful", detail: verified.message });
       }
-      const tierId = paystackResponse.data.metadata?.tierId;
-      const userId = paystackResponse.data.metadata?.userId;
-      if (!tierId || !userId) {
-        return res.status(400).json({ message: "This payment has no tier/user metadata attached — can't determine what to grant." });
+      const tierId = verified.data.metadata?.tierId;
+      const userId = verified.data.metadata?.userId;
+      if (tierId !== "pro" || !userId || verified.data.currency !== "NGN" || Number(verified.data.amount) !== 500000) {
+        return res.status(400).json({ message: "This reference does not match the approved LENORY Pro payment (₦5,000)." });
       }
       const targetUser = await storage.getUser(userId);
-      if (!targetUser) return res.status(404).json({ message: `No user found with id ${userId}` });
-
-      const expiresAt = new Date();
-      expiresAt.setMonth(expiresAt.getMonth() + 1);
-      const updated = await storage.updateUser(userId, {
-        subscriptionTier: tierId,
-        subscriptionExpiresAt: expiresAt,
-        paystackCustomerId: paystackResponse.data.customer.email,
-      });
-      await getOrCreateCredits(userId, tierId);
-      // Don't re-add credits if this reference was already reconciled before (avoid double top-up)
-      res.json({
+      if (!targetUser) return res.status(404).json({ message: "Account not found" });
+      if (!paymentEmailMatches(targetUser.email, verified.data.customer?.email) ||
+          (verified.data.metadata?.email && !paymentEmailMatches(targetUser.email, verified.data.metadata.email))) {
+        return res.status(400).json({ message: "Paystack customer email does not match the LENORY account." });
+      }
+      if (!supabaseAdmin) return res.status(503).json({ message: "Wallet service is unavailable" });
+      const { data, error } = await supabaseAdmin.rpc("apply_pro_purchase", { p_user_id: userId, p_reference: reference });
+      if (error) {
+        logAdminError("payments-admin-reconcile", error);
+        return res.status(503).json({ message: "Atomic subscription reconciliation failed" });
+      }
+      const result = Array.isArray(data) ? data[0] : data;
+      if (result !== "applied" && result !== "duplicate") return res.status(503).json({ message: "Subscription reconciliation did not complete" });
+      await storage.updateUser(userId, { paystackCustomerId: verified.data.customer?.customer_code || targetUser.paystackCustomerId } as any).catch(() => {});
+      return res.json({
         success: true,
         userEmail: targetUser.email,
-        appliedTier: tierId,
-        subscriptionTierNowSaved: (updated as any)?.subscriptionTier === tierId,
-        note: "Tier applied. Credits were NOT re-added here to avoid double-crediting — use Adjust User Credits if they still need a manual top-up.",
+        appliedTier: "pro",
+        duplicateReference: result === "duplicate",
+        note: "Subscription and payment idempotency were committed atomically; no recurring credits were added.",
       });
     } catch (error: any) {
       console.error("Reconcile payment error:", error);
-      res.status(500).json({ message: "Failed to reconcile payment", detail: error?.message });
+      res.status(500).json({ message: "Failed to reconcile payment" });
     }
   });
 
@@ -3859,6 +3869,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/payments/sync', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
+      const account = await storage.getUser(userId);
       const pend: any[] = await pendingPayments(userId);
       if (!pend.length) return res.json({ success: true, pending: 0, applied: null });
       let applied: string | null = null;
@@ -3867,7 +3878,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         const age = Date.now() - new Date(row.createdAt || row.data?.at || Date.now()).getTime();
         let v: any;
         try { v = await verifyPayment(ref); } catch { continue; }
-        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId === "pro" && v.data.currency === "NGN" && Number(v.data.amount) === 500000) {
+        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId === "pro" && v.data.currency === "NGN" && Number(v.data.amount) === 500000 && paymentEmailMatches(account?.email, v.data.customer?.email) && (!v.data.metadata?.email || paymentEmailMatches(account?.email, v.data.metadata.email))) {
           const ok = await applyTierUpgrade(userId, "pro", ref, v.data.customer?.email);
           if (ok) { applied = "pro"; await storage.deleteMemoryEntry(userId, row.id); }
         } else if (age > 3 * 86400_000 || v?.data?.status === "failed" || v?.data?.status === "abandoned") {
@@ -3934,6 +3945,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         if (paystackResponse.data.currency !== "NGN" || Number(paystackResponse.data.amount) !== 500000) {
           return res.status(400).json({ message: "The verified payment amount or currency does not match Pro (₦5,000)." });
         }
+        const account = await storage.getUser(userId);
+        if (!paymentEmailMatches(account?.email, paystackResponse.data.customer?.email) ||
+            (paystackResponse.data.metadata?.email && !paymentEmailMatches(account?.email, paystackResponse.data.metadata.email))) {
+          return res.status(403).json({ message: "Paystack customer email does not match your LENORY account." });
+        }
         const persisted = await applyTierUpgrade(userId, verifiedTierId, reference, paystackResponse.data.customer?.email);
         if (!persisted) return res.status(503).json({ message: "Payment verified, but the subscription could not be committed yet. Retry verification with your reference." });
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
@@ -3985,6 +4001,10 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           }
           const targetUser = await storage.getUser(userId);
           if (!targetUser) return res.status(404).send("Account not found");
+          if (!paymentEmailMatches(targetUser.email, data.customer?.email) || (meta.email && !paymentEmailMatches(targetUser.email, meta.email))) {
+            logAdminError("paystack-webhook", "Credit top-up customer email did not match the target account");
+            return res.status(400).send("Customer email mismatch");
+          }
           // The unique wallet-ledger reference is the idempotency guard. The balance
           // mutation and ledger row commit atomically in Postgres.
           await addCredits(userId, packCredits, targetUser.subscriptionTier || "free", true, {
@@ -4003,6 +4023,10 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         }
         const targetUser = await storage.getUser(userId);
         if (!targetUser) return res.status(404).send("Account not found");
+        if (!paymentEmailMatches(targetUser.email, data.customer?.email) || (meta.email && !paymentEmailMatches(targetUser.email, meta.email))) {
+          logAdminError("paystack-webhook", "Pro customer email did not match the target account");
+          return res.status(400).send("Customer email mismatch");
+        }
         const applied = await applyTierUpgrade(userId, "pro", reference, data.customer?.email);
         if (!applied) return res.status(503).send("Subscription application failed; retry webhook");
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
@@ -4154,7 +4178,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         user.email,
         await convertNairaToKobo(nairaAmount),
         reference,
-        { userId, creditAmount: credits, type: "credit_topup", amountNaira: nairaAmount },
+        { userId, email: user.email, creditAmount: credits, type: "credit_topup", amountNaira: nairaAmount },
         "/api/credits/topup/callback"
       );
       if (!initialized.status || !initialized.data?.authorization_url) {
@@ -4187,6 +4211,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
       const targetUser = await storage.getUser(userId);
       if (!targetUser) return res.redirect("/pricing?topup=account-error");
+      if (!paymentEmailMatches(targetUser.email, verification.data.customer?.email) ||
+          (meta.email && !paymentEmailMatches(targetUser.email, meta.email))) {
+        logAdminError("credit-topup-callback", "Paystack customer email did not match the target account");
+        return res.redirect("/pricing?topup=verification-error");
+      }
       await addCredits(userId, credits, targetUser.subscriptionTier || "free", true, {
         eventType: "credit_purchase",
         reference: `paystack:${reference}`,

@@ -1,6 +1,7 @@
 import type { Express, Response } from "express";
 import { nanoid } from "nanoid";
 import { supabaseAuth, optionalSupabaseAuth, type AuthenticatedRequest } from "../supabaseAuth";
+import { supabaseAdmin } from "../supabase";
 import { ADMIN_EMAIL as REAL_ADMIN_EMAIL } from "../adminTools";
 import { getOrCreateCredits, deductCredits } from "../creditsStore";
 import { storage } from "../storage";
@@ -77,7 +78,20 @@ async function resolveSessionActor(
   const bridgeHeader = String(req.headers["x-bridge-token"] || "").trim();
   const token = bridgeHeader || bearer;
   const verified = verifyBridgeToken(token, sessionId);
-  if (verified) return { userId: verified.userId, viaBridge: true };
+  if (verified) {
+    if (!supabaseAdmin) {
+      const unavailable: any = new Error("Authentication service unavailable");
+      unavailable.status = 503;
+      throw unavailable;
+    }
+    const { data, error } = await supabaseAdmin.auth.admin.getUserById(verified.userId);
+    if (error || !data?.user?.email_confirmed_at) {
+      const unverified: any = new Error("Email verification required");
+      unverified.status = 403;
+      throw unverified;
+    }
+    return { userId: verified.userId, viaBridge: true };
+  }
   const err: any = new Error("Unauthorized");
   err.status = 401;
   throw err;
