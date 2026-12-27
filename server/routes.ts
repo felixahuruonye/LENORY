@@ -439,6 +439,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       month,
     });
   });
+  // Admin-only image billing ledger and reconciliation view. Never expose provider cost data to students.
+  app.get("/api/admin/image-billing", supabaseAuth, requireAdmin, async (_req: any, res: Response) => {
+    if (!supabaseAdmin) return res.status(503).json({ message: "Billing records are unavailable." });
+    const { data, error } = await supabaseAdmin
+      .from("image_generation_reservations")
+      .select("request_id,service_id,model_id,requested_count,successful_count,charged_credits,provider_usd_estimate,status,created_at")
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) return res.status(503).json({ message: "Billing records are unavailable." });
+    const rows = data || [];
+    const summary = {
+      pending: rows.filter((r: any) => r.status === "reserved").length,
+      settled: rows.filter((r: any) => r.status === "settled").length,
+      refunded: rows.filter((r: any) => r.status === "refunded").length,
+      estimatedProviderSpendUsd: Number(rows.reduce((sum: number, r: any) => sum + Number(r.provider_usd_estimate || 0), 0).toFixed(4)),
+    };
+    res.json({ summary, recent: rows });
+  });
+
   app.get("/api/ai/status", supabaseAuth, async (req: any, res) => {
     const ws = isWebSearchExhausted();
     const profile = await getLaneProfile(req.userId);
