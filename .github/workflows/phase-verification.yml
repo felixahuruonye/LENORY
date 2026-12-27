@@ -33,9 +33,13 @@ jobs:
           cache: npm
       - name: Install dependencies (same peer-dependency mode as Render)
         run: npm install --legacy-peer-deps
-      - name: TypeScript check (existing repository-wide diagnostics are reported but do not block build tests)
+      - name: TypeScript check (existing client diagnostics are temporarily non-blocking)
         run: npm run check
         continue-on-error: true
+      - name: File-storage TypeScript check (blocking)
+        run: npm run check:server
+      - name: File-storage implementation tests (blocking)
+        run: npm run test:file-storage
       - name: Production build
         run: npm run build
       - name: Phase 1 security source tests
