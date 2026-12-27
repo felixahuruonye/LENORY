@@ -150,10 +150,6 @@ export default function AdminDashboard() {
     onError: () => toast({ title: "Reset failed", variant: "destructive" }),
   });
 
-  const { data: imgData, refetch: refetchImg } = useQuery({ queryKey: ["/api/admin/image-services"], queryFn: async () => (await apiRequest("GET", "/api/admin/image-services")).json(), enabled: !!user });
-  const [selfTest, setSelfTest] = useState<any>(null);
-  const [selfTestBusy, setSelfTestBusy] = useState(false);
-  const runSelfTest = async () => { setSelfTestBusy(true); setSelfTest(null); try { const r = await apiRequest("GET", "/api/admin/self-test"); setSelfTest(await r.json()); } catch (e: any) { setSelfTest({ error: e?.message || "self-test failed" }); } finally { setSelfTestBusy(false); } };
   const { data: stabBal, refetch: refetchStab } = useQuery({ queryKey: ["/api/admin/stability-balance"], queryFn: async () => (await apiRequest("GET", "/api/admin/stability-balance")).json(), enabled: !!user });
   const [imgCaps, setImgCaps] = useState<{ free: number; pro: number; premium: number }>({ free: 5, pro: 50, premium: 150 });
   const [capStatus, setCapStatus] = useState<{ state?: "saving"|"saved"|"error"; msg?: string }>({});
@@ -180,18 +176,6 @@ export default function AdminDashboard() {
     }
     setFeatureCostDraft(draft);
   }, [featureCostsData]);
-
-  const saveFeatureCostMutation = useMutation({
-    mutationFn: async ({ feature, cost }: { feature: string; cost: number }) => {
-      const res = await apiRequest("PUT", `/api/admin/feature-costs/${feature}`, { cost });
-      return res.json();
-    },
-    onSuccess: () => {
-      toast({ title: "Feature cost saved" });
-      refetchFeatureCosts();
-    },
-    onError: (e: any) => toast({ title: "Save failed", description: e.message, variant: "destructive" }),
-  });
 
   const { data: jobQueueStats } = useQuery({
     queryKey: ["/api/admin/job-queue", jobPeriod, jobFrom, jobTo],
@@ -381,12 +365,6 @@ export default function AdminDashboard() {
     !searchUser || u.email?.toLowerCase().includes(searchUser.toLowerCase())
   );
 
-  const totalRevenue = (users as any[]).reduce((acc: number, u: any) => {
-    if (u.subscriptionTier === 'pro') return acc + 500000;
-    if (u.subscriptionTier === 'premium') return acc + 1500000;
-    return acc;
-  }, 0);
-
   const proCount = (users as any[]).filter((u: any) => u.subscriptionTier === 'pro').length;
   const premiumCount = (users as any[]).filter((u: any) => u.subscriptionTier === 'premium').length;
 
@@ -451,7 +429,7 @@ export default function AdminDashboard() {
               <DollarSign className="h-4 w-4 text-emerald-500" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">₦{(stats?.realRevenueNaira || 0).toLocaleString()}</div>
+              <div className="text-2xl font-bold">₦{((stats as { realRevenueNaira?: number } | undefined)?.realRevenueNaira || 0).toLocaleString()}</div>
               <p className="text-xs text-muted-foreground mt-1">From subscriptions</p>
               <Button 
                 variant="outline" 
