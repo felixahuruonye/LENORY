@@ -10,13 +10,19 @@ export { readR2Config, setR2S3ClientFactory } from "./providers/cloudflareR2";
 let cached: FileStorageProvider | null = null;
 
 export function resolveStorageProviderId(): StorageProviderId {
-  const raw = String(process.env.FILE_STORAGE_PROVIDER || "supabase").toLowerCase().trim();
+  const raw = String(process.env.FILE_STORAGE_PROVIDER || "auto").toLowerCase().trim();
+  if (raw === "supabase") return "supabase";
+  if (raw === "auto" || raw === "") {
+    // Auto-enable R2 once every required server setting (including the HTTPS
+    // public media domain) is present. Until then, preserve Supabase storage.
+    return readR2Config() ? "r2" : "supabase";
+  }
   if (raw === "r2" || raw === "cloudflare" || raw === "cloudflare-r2") {
-    // Only activate R2 when credentials exist; otherwise fall back safely.
     if (readR2Config()) return "r2";
-    console.warn("[fileStorage] FILE_STORAGE_PROVIDER=r2 but R2 env is incomplete — using supabase");
+    console.warn("[fileStorage] R2 was requested but configuration is incomplete — using supabase");
     return "supabase";
   }
+  console.warn(`[fileStorage] Unknown FILE_STORAGE_PROVIDER="${raw}" — using supabase`);
   return "supabase";
 }
 
