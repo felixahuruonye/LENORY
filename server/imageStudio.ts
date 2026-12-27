@@ -103,23 +103,25 @@ export async function imageGate(userId: string, svc: ImageService, count: number
   const activePro = storedPlan === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
   const plan = admin || activePro ? "pro" : "free";
 
-  if (!(await serviceEnabled(svc.id))) return { ok: false, message: `${svc.label} is switched off by the admin right now.` };
+  if (!(await serviceEnabled(svc.id))) return { ok: false, message: "Image generation is unavailable right now. Please try again later." };
   if (svc.proOnly && !activePro && !admin) return { ok: false, message: `${svc.label} is a Pro-only image model.` };
   const unit = await getFeatureCost(imageCostKey(svc.id));
   if (admin) return { ok: true, unit, admin: true };
 
   // Only the two low-cost FLUX 2 Flash operations are included in Free trials.
   // Each has an independent three-use, rolling 28-day allowance.
-  const trialFeature: TrialFeature | null = svc.id === "flux_2_flash"
+  const trialFeature: TrialFeature | null = svc.id === "flux_3_klein"
     ? "image_generation"
-    : svc.id === "flux_2_flash_edit"
+    : svc.id === "flux_3_klein_edit"
       ? "image_edit"
-      : null;
+      : svc.id === "flux_3_image"
+        ? "image_full_generation"
+        : null;
   if (!activePro && trialFeature && count === 1) {
     const trial = await consumeFeatureTrial(userId, trialFeature);
     if (trial.allowed) return { ok: true, unit: 0, admin: false, trial: true, trialFeature, trialResetsAt: trial.resetsAt };
     if (trial.resetsAt && await claimTrialResetNotice(userId, trialFeature, trial.resetsAt)) {
-      const label = trialFeature === "image_generation" ? "image generation" : "image editing";
+      const label = trialFeature === "image_edit" ? "image editing" : "image generation";
       await storage.createNotification({
         userId,
         type: "system",
@@ -131,13 +133,13 @@ export async function imageGate(userId: string, svc: ImageService, count: number
     }
     const balance = await getOrCreateCredits(userId, plan);
     if (balance.balance < unit * count) {
-      return { ok: false, message: `Your free ${trialFeature === "image_generation" ? "image-generation" : "image-editing"} trials are used. They reset on ${trial.resetsAt ? new Date(trial.resetsAt).toLocaleDateString("en-NG") : "the next 28-day reset"}. Buy credits to continue.`, trialResetsAt: trial.resetsAt };
+      return { ok: false, message: `Your free image trial is used for now. You can try again after ${trial.resetsAt ? new Date(trial.resetsAt).toLocaleDateString("en-NG") : "the trial resets"}.`, trialResetsAt: trial.resetsAt };
     }
   }
 
   const balance = await getOrCreateCredits(userId, plan);
   if (balance.balance < unit * count) {
-    return { ok: false, message: `Not enough credits: ${count} image operation(s) cost ${unit * count} credits and you have ${balance.balance}.` };
+    return { ok: false, message: "You do not have enough credits for this image task. Top up your credits to continue." };
   }
   return { ok: true, unit, admin: false };
 }
