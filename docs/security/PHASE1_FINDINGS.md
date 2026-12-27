@@ -49,9 +49,9 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 3. **Admin routes without consistent admin check** — several `/api/admin/*` handlers relied on ordinary authentication or duplicated inline checks. Phase 1 follow-up now mounts `supabaseAuth` + `requireAdmin` on the entire `/api/admin` namespace before any route modules register, covering existing and future admin endpoints.
 
 ### High
-4. **Device token** — `SESSION_SECRET` fell back to hardcoded `lernory-device-secret`; no expiry enforcement.  
-5. **Admin email in model prompts** — `REAL_ADMIN_EMAIL` injected into system prompts (support copy + admin mode).  
-6. **No centralized `requireAdmin`** — Checks duplicated; easy to miss on new routes.  
+4. **Device token** — `SESSION_SECRET` previously fell back to a hardcoded secret and expiry was not enforced. Phase 1 follow-up now requires a strong configured secret and bounded mandatory expiry timestamps.  
+5. **Admin email in model prompts** — admin email was injected into model system prompts. Phase 1 follow-up removes the email from those prompt strings.  
+6. **No centralized `requireAdmin`** — now addressed by a global `/api/admin/*` authorization mount.  
 7. **Broad JSON body limit (~140mb)** — Large attack surface for DoS (document for Phase 1.1; not blindly reduced without media-path analysis).
 
 ### Medium
@@ -77,7 +77,7 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 | `upsertUser` preserves existing role + subscription | `server/storage.ts` |
 | Security headers + disable `X-Powered-By` | `server/index.ts` |
 | Light rate limit on auth/account-lookup paths | `server/index.ts` |
-| Soften support-email leakage in non-admin prompt text | `server/routes.ts` |
+| Remove admin email from AI system prompts | `server/routes.ts` |
 
 ## 5. Database changes proposed (NOT applied)
 
@@ -101,7 +101,7 @@ Target UX: **Login with LENORY** on `auth.lenory.ai` (OIDC-style, PKCE, state, n
 
 ## 7. Unresolved risks / external config still required
 
-- Set strong unique `SESSION_SECRET` and `VAPI_SERVER_SECRET` on Render (or leave Vapi disabled).  
+- Set a strong unique `SESSION_SECRET` (at least 32 random characters recommended) on Render. Vapi tool execution is disabled and does not require `VAPI_SERVER_SECRET`.  
 - Live Supabase policy dump + RLS review with backup.  
 - Confirm Social app table ownership.  
 - CAPTCHA on public auth (Turnstile) — integration point only.  
