@@ -79,16 +79,23 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 | Light rate limit on auth/account-lookup paths | `server/index.ts` |
 | Remove admin email from AI system prompts | `server/routes.ts` |
 
-## 5. Database changes proposed (NOT applied)
+## 5. Database hardening applied — 2026-12-27
 
-Do **not** run against production until approved + backup.
+The following migrations have been applied to the production shared Supabase project:
 
-1. Audit and restrict `execute_admin_sql` (SECURITY DEFINER) to service role only.  
-2. Review `user_credits` / wallet RPCs — revoke anon execute.  
-3. Tighten Storage policies on verification + private KB objects (signed URLs).  
-4. Map `active_users_view`, `video_jobs`, `withdrawal_requests` per product.
+- `20261227_phase1_database_hardening`
+- `20261227_phase1_function_hardening`
 
-Each change needs: migration SQL, rollback SQL, Classroom + Social smoke tests.
+They:
+1. Restrict `public.users` to self-read and safe profile-column updates; role, subscription, expiry and billing fields are server-managed.
+2. Make `user_credits` server-write-only, with self-read for authenticated users.
+3. Make `active_users_view` service-role-only and SECURITY INVOKER.
+4. Restrict `execute_admin_sql`, payment/reward callbacks, maintenance RPCs and balance helpers to service_role.
+5. Bind paid-view and classroom/chat helper functions to the authenticated user and validate content ownership/pricing.
+6. Remove anonymous execution from SECURITY DEFINER functions by default, restoring only approved public read/telemetry functions.
+7. Pin the 12 legacy helper/trigger functions flagged for mutable search_path.
+
+No existing users, UUIDs, balances, chats, or stored files were deleted or migrated.
 
 ## 6. Shared identity architecture (design for next phase)
 
@@ -99,18 +106,20 @@ Target UX: **Login with LENORY** on `auth.lenory.ai` (OIDC-style, PKCE, state, n
 - Account linking: only verified emails; never merge on unverified string match.  
 - Preserve UUIDs, tiers, credits, history.
 
-## 7. Unresolved risks / external config still required
+## 7. Remaining security items
 
-- Set a strong unique `SESSION_SECRET` (at least 32 random characters recommended) on Render. Vapi tool execution is disabled and does not require `VAPI_SERVER_SECRET`.  
-- Live Supabase policy dump + RLS review with backup.  
-- Confirm Social app table ownership.  
-- CAPTCHA on public auth (Turnstile) — integration point only.  
-- CI: enforce `tsc` + security unit tests on PR.  
-- Preview origin CORS narrowing.
+- Enable Supabase Auth leaked-password protection in the dashboard.
+- Reduce the email OTP expiry to under one hour in Supabase Auth settings.
+- Confirm the strength/uniqueness of Render's existing `SESSION_SECRET`; the variable is present, but its value was not exposed or inspected.
+- Finish product-by-product RLS and Storage policy review for Social/Classroom tables such as `video_jobs` and `withdrawal_requests`.
+- CAPTCHA/Cloudflare Turnstile remains an integration point, not yet active.
+- Keep a staged regression pass across LENORY AI, Classroom and Social before broad launch.
+
+The Supabase advisor now reports zero critical security findings and no mutable-search-path warnings. Six anonymous SECURITY DEFINER functions remain intentionally public for profile/task reads and telemetry. The remaining authenticated SECURITY DEFINER warnings are user-scoped or admin-gated; a post-migration query found no unguarded authenticated SECURITY DEFINER RPCs outside the approved public list.
 
 ## 8. Tests
 
-See `server/security/phase1.security.test.mjs` — source-contract tests that inspect the actual route, auth, and storage implementation. These are static regression checks, not a substitute for runtime integration tests or a production smoke test.
+Phase 1 now has source-contract, database-migration and function-hardening tests under `server/security/`. These are static regression checks; continue runtime integration tests across each shared product.
 
 
 ## Live database audit — 2026-12-27
@@ -143,3 +152,11 @@ A second read-only review found three additional SECURITY DEFINER helpers that a
 The database advisor's 12 mutable-search-path warnings were traced to legacy helper/trigger functions. The follow-up migration pins each to the public schema. The one non-trigger balance helper, `increment_checkin_balance`, is service_role-only.
 
 The remaining authenticated SECURITY DEFINER warnings are retained only for user-scoped or admin-gated RPCs; admin operations contain their own role checks. Six anonymous SECURITY DEFINER functions remain intentionally public for public profile/task reads and telemetry. Supabase Auth's leaked-password protection and OTP-expiry settings remain dashboard-level settings; the available project connector cannot change those Auth settings.
+
+
+## 9. Deployment status
+
+- Phase 1 security source changes merged to `main` and deployed through the Render backend.
+- Both database hardening migrations applied successfully to the shared Supabase project.
+- Critical Supabase security findings: 0 at the last post-migration check.
+- Remaining dashboard-level Auth settings and per-product policy smoke tests are listed above.
