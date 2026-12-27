@@ -138,8 +138,12 @@ self.addEventListener("fetch", (event) => {
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 4500);
-          const response = await fetch(request, { signal: controller.signal, cache: "no-store" });
-          clearTimeout(timer);
+          let response;
+          try {
+            response = await fetch(request, { signal: controller.signal, cache: "no-store" });
+          } finally {
+            clearTimeout(timer);
+          }
           if (response.ok) {
             await cache.put("/", response.clone()).catch(() => {});
             await cache.put("/index.html", response.clone()).catch(() => {});
