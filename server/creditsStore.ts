@@ -20,6 +20,7 @@
 //     ('premium', 150, 450)
 //   on conflict (tier) do nothing;
 
+import { randomUUID } from "node:crypto";
 import { supabaseAdmin } from "./supabase";
 import { imageFeatureDefaults } from "./imageDefaults";
 
@@ -289,34 +290,33 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
 // Deduct credits after a real, verified check that balance is sufficient.
 // Returns the new balance, or null if the write failed (caller should treat
 // this conservatively — we already checked balance was sufficient before acting).
-export async function deductCredits(userId: string, amount: number): Promise<number | null> {
-  if (!supabaseAdmin) {
-    const rec = emergencyFallbackStore.get(userId);
-    if (rec) { rec.balance -= amount; rec.monthlyUsed += amount; return rec.balance; }
-    return null;
-  }
+export async function deductCredits(
+  userId: string,
+  amount: number,
+  reference = `usage:${randomUUID()}`,
+  feature = "unspecified",
+): Promise<number> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("Invalid wallet debit amount");
+  if (!supabaseAdmin) throw new Error("Wallet is unavailable; no credits were charged");
   try {
-    const { data, error } = await supabaseAdmin
-      .from("user_credits")
-      .select("balance, monthly_used")
-      .eq("user_id", userId)
-      .single();
-    if (error) logSupabaseError("select before deductCredits", error);
-    if (!data) return null;
-
-    const newBalance = data.balance - amount;
-    const { data: updated, error: updateError } = await supabaseAdmin
-      .from("user_credits")
-      .update({ balance: newBalance, monthly_used: data.monthly_used + amount, updated_at: new Date().toISOString() })
-      .eq("user_id", userId)
-      .select()
-      .single();
-    if (updateError) logSupabaseError("update in deductCredits", updateError);
-
-    return updated?.balance ?? newBalance;
+    const { data, error } = await supabaseAdmin.rpc("apply_wallet_transaction", {
+      p_user_id: userId,
+      p_amount: -amount,
+      p_event_type: "usage_debit",
+      p_reference: reference,
+      p_metadata: { product: "lenory_ai", feature },
+    });
+    if (error) {
+      logSupabaseError("atomic wallet debit", error);
+      throw new Error("Wallet debit failed; the task must not continue");
+    }
+    if (data === null || data === undefined) throw new Error("Insufficient credits");
+    const balance = Number(data);
+    if (!Number.isSafeInteger(balance) || balance < 0) throw new Error("Wallet returned an invalid balance");
+    return balance;
   } catch (e) {
-    console.error("deductCredits Supabase error:", e);
-    return null;
+    console.error("[creditsStore] atomic wallet debit failed:", e);
+    throw e instanceof Error ? e : new Error("Wallet debit failed");
   }
 }
 
@@ -330,7 +330,8 @@ export async function checkCreditGate(
   cost: number,
   featureName: string,
 ): Promise<{ allowed: boolean; balance?: number; message?: string; error?: string }> {
-  if (userEmail === "felixahuruonye@gmail.com") return { allowed: true };
+  if (userEmail === "felixahuruonye@gmail.com" || cost === 0) return { allowed: true };
+  if (!Number.isSafeInteger(cost) || cost < 0) return { allowed: false, error: "INVALID_CREDIT_COST", message: "This service has an invalid credit price." };
   const credits = await getOrCreateCredits(userId, tier);
   if (credits.balance < cost) {
     return {
@@ -407,34 +408,53 @@ export async function resetMonthlyCredits(userId: string, _tier: string): Promis
 
 // Add credits (Paystack top-up, admin adjustment). Caps at the tier's maxBalance
 // unless uncapped is explicitly requested (e.g. an admin override).
-export async function addCredits(userId: string, amount: number, tier: string = "free", uncapped = false): Promise<number | null> {
-  const limits = await getTierLimits(tier);
-  if (!supabaseAdmin) {
-    const rec = emergencyFallbackStore.get(userId);
-    if (rec) { rec.balance = uncapped ? rec.balance + amount : Math.min(rec.balance + amount, limits.maxBalance); return rec.balance; }
-    return null;
-  }
+export interface WalletCreditOptions {
+  eventType?: "credit_purchase" | "admin_adjustment" | "refund" | "migration";
+  reference?: string;
+  feature?: string;
+  product?: string;
+  paymentReference?: string;
+  adminActor?: string;
+  metadata?: Record<string, unknown>;
+}
+
+// All credits enter through the same atomic wallet RPC and receive a ledger entry.
+// The legacy positional arguments remain accepted while callers are migrated.
+export async function addCredits(
+  userId: string,
+  amount: number,
+  _tier: string = "free",
+  _uncapped = false,
+  options: WalletCreditOptions = {},
+): Promise<number> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("Invalid wallet credit amount");
+  if (!supabaseAdmin) throw new Error("Wallet is unavailable; credits were not added");
+  const reference = options.reference || `admin-adjustment:${randomUUID()}`;
+  const eventType = options.eventType || "admin_adjustment";
   try {
-    const { data, error } = await supabaseAdmin
-      .from("user_credits")
-      .select("balance")
-      .eq("user_id", userId)
-      .single();
-    if (error && error.code !== "PGRST116") logSupabaseError("select before addCredits", error);
-
-    const current = data?.balance ?? 0;
-    const newBalance = uncapped ? current + amount : Math.min(current + amount, limits.maxBalance);
-    const { data: updated, error: upsertError } = await supabaseAdmin
-      .from("user_credits")
-      .upsert({ user_id: userId, balance: newBalance, updated_at: new Date().toISOString() })
-      .select()
-      .single();
-    if (upsertError) logSupabaseError("upsert in addCredits", upsertError);
-
-    return updated?.balance ?? newBalance;
+    const { data, error } = await supabaseAdmin.rpc("apply_wallet_transaction", {
+      p_user_id: userId,
+      p_amount: amount,
+      p_event_type: eventType,
+      p_reference: reference,
+      p_metadata: {
+        product: options.product || "lenory_ai",
+        feature: options.feature || "wallet_credit",
+        payment_reference: options.paymentReference || null,
+        admin_actor: options.adminActor || null,
+        ...(options.metadata || {}),
+      },
+    });
+    if (error) {
+      logSupabaseError("atomic wallet credit", error);
+      throw new Error("Wallet credit failed; no balance was changed");
+    }
+    const balance = Number(data);
+    if (!Number.isSafeInteger(balance) || balance < 0) throw new Error("Wallet returned an invalid balance");
+    return balance;
   } catch (e) {
-    console.error("addCredits Supabase error:", e);
-    return null;
+    console.error("[creditsStore] atomic wallet credit failed:", e);
+    throw e instanceof Error ? e : new Error("Wallet credit failed");
   }
 }
 // ─── Feature credit costs (admin-configurable) ─────────────────────────────
