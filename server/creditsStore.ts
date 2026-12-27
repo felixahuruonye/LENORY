@@ -40,10 +40,14 @@ export interface CreditRecord {
 // Credits → Tier Config), loaded via getTierLimits() below with a short cache.
 // If the table is empty, unreadable, or Supabase is down, these defaults are
 // used automatically — a bad or missing DB row can never break the app.
+const WALLET_MAX_BALANCE = 2_147_483_647;
+
 export const CREDIT_TIERS: Record<string, { dailyAdd: number; maxBalance: number }> = {
+  // Free keeps its legacy refill until the one-time welcome amount is approved.
   free: { dailyAdd: 10, maxBalance: 30 },
-  pro: { dailyAdd: 60, maxBalance: 180 },
-  premium: { dailyAdd: 150, maxBalance: 450 },
+  // Paid tiers unlock features; credits are purchased/granted separately.
+  pro: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE },
+  premium: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE }, // legacy tier only
 };
 
 type TierLimits = { dailyAdd: number; maxBalance: number };
@@ -79,6 +83,9 @@ async function loadTierConfigFromDb(): Promise<Record<string, TierLimits> | null
 // The ONLY function that should be used to read tier limits anywhere in the
 // app. DB-backed with a 30s cache, always falling back to CREDIT_TIERS.
 export async function getTierLimits(tier: string): Promise<TierLimits> {
+  // Pro (and grandfathered Premium) never receives automatic daily/monthly
+  // credit allowances. Ignore stale admin-config rows for these retired limits.
+  if (tier === "pro" || tier === "premium") return CREDIT_TIERS[tier];
   const now = Date.now();
   if (!tierConfigCache || now - tierConfigCacheAt > TIER_CONFIG_CACHE_MS) {
     const fromDb = await loadTierConfigFromDb();
@@ -92,6 +99,8 @@ export async function getTierLimits(tier: string): Promise<TierLimits> {
 // invalidates the cache immediately so the change is visible on the very next
 // request (not after the 30s window).
 export async function setTierLimits(tier: string, dailyAdd: number, maxBalance: number): Promise<boolean> {
+  // Paid-tier credit refills are retired. Pro access and credit balance are separate.
+  if (tier === "pro" || tier === "premium") return false;
   if (!supabaseAdmin) return false;
   try {
     const { error } = await supabaseAdmin
@@ -118,7 +127,12 @@ export async function getAllTierLimits(): Promise<Record<string, TierLimits>> {
     tierConfigCache = fromDb;
     tierConfigCacheAt = now;
   }
-  return { ...CREDIT_TIERS, ...(tierConfigCache || {}) };
+  return {
+    ...CREDIT_TIERS,
+    ...(tierConfigCache || {}),
+    pro: CREDIT_TIERS.pro,
+    premium: CREDIT_TIERS.premium,
+  };
 }
 
 function todayKey(): string {
@@ -370,7 +384,7 @@ export async function resetMonthlyCredits(userId: string, tier: string): Promise
     if (rec) {
       rec.monthlyUsed = 0;
       rec.lastMonthlyReset = currentMonth;
-      rec.balance = limits.dailyAdd;
+      rec.dailyGiven = 0;
       rec.lastDailyReset = today;
     }
     return rec || null;
@@ -378,7 +392,7 @@ export async function resetMonthlyCredits(userId: string, tier: string): Promise
   try {
     const { data, error } = await supabaseAdmin
       .from("user_credits")
-      .update({ monthly_used: 0, last_monthly_reset: currentMonth, balance: limits.dailyAdd, last_daily_reset: today, updated_at: new Date().toISOString() })
+      .update({ monthly_used: 0, last_monthly_reset: currentMonth, daily_given: 0, last_daily_reset: today, updated_at: new Date().toISOString() })
       .eq("user_id", userId)
       .select()
       .single();
