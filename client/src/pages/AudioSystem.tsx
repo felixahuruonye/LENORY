@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -8,44 +8,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
 import { ArrowLeft, Mic, MicOff, Play, Download, Trash2, Settings, Volume2, Languages, Clock } from "lucide-react";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
 export default function AudioSystem() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
   const [isRecording, setIsRecording] = useState(false);
-  const [currentTab, setCurrentTab] = useState("record");
 
   const { data: audioSessions = [] } = useQuery<any[]>({
     queryKey: ["/api/audio-sessions"],
     enabled: !!user,
-  });
-
-  const recordAudioMutation = useMutation({
-    mutationFn: async (duration: number) => {
-      const response = await apiRequest("POST", "/api/audio/start-session", {
-        duration,
-      });
-      return response.json();
-    },
-    onSuccess: () => {
-      toast({ title: "Recording started", description: "Recording audio..." });
-      queryClient.invalidateQueries({ queryKey: ["/api/audio-sessions"] });
-    },
-  });
-
-  const transcribeAudioMutation = useMutation({
-    mutationFn: async (audioId: string) => {
-      const response = await apiRequest("POST", "/api/audio/transcribe", {
-        audioId,
-      });
-      return response.json();
-    },
-    onSuccess: () => {
-      toast({ title: "Success", description: "Audio transcribed" });
-      queryClient.invalidateQueries({ queryKey: ["/api/audio-sessions"] });
-    },
   });
 
   if (authLoading || !user) {
