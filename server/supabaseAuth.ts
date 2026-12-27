@@ -1,6 +1,7 @@
 import type { RequestHandler, Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { inspectAndRedactAiPayload, isAiRequestPath } from "./security/sensitiveGateway";
 
 // Fail closed: device tokens must use a real secret. Never ship a hardcoded fallback.
 const DEVICE_SECRET = process.env.SESSION_SECRET || '';
@@ -97,6 +98,21 @@ const supabaseAdmin = supabaseUrl && supabaseServiceKey
 export interface AuthenticatedRequest extends Request {
   userId?: string;
   userEmail?: string;
+  aiPrivacyNotice?: { action: "redact"; redactions: string[] };
+}
+
+function applyAiPrivacyGateway(req: Request, res: Response): boolean {
+  if (!isAiRequestPath(req.path)) return true;
+  const inspection = inspectAndRedactAiPayload((req as any).body);
+  if (inspection.action === "block") {
+    res.status(422).json({ error: "SENSITIVE_INPUT_BLOCKED", message: inspection.blockedReason });
+    return false;
+  }
+  (req as any).body = inspection.value;
+  if (inspection.action === "redact") {
+    (req as any).aiPrivacyNotice = { action: "redact", redactions: inspection.redactions };
+  }
+  return true;
 }
 
 // ─── Cryptographic JWT verification via Supabase Auth ────────────────────────
@@ -177,7 +193,7 @@ export const supabaseAuth: RequestHandler = async (
   try {
     // The /api/admin router authenticates once at its mount point. Do not repeat
     // the expensive Supabase verification/user sync on each admin handler.
-    if (req.userId) return next();
+    if (req.userId) return applyAiPrivacyGateway(req, res) ? next() : undefined;
 
     const authHeader = req.headers.authorization;
 
@@ -197,8 +213,9 @@ export const supabaseAuth: RequestHandler = async (
 
     req.userId = user.userId;
     req.userEmail = user.email;
+    if (!applyAiPrivacyGateway(req, res)) return;
 
-    // Every AI call made while handling this request follows the student's mode (Ultra/Fast/Vision).
+    // Every AI call made while handling this request follows the student's mode (Free/Paid).
     try {
       const { getLaneProfile } = await import("./assistant/lanes");
       const { laneContext } = await import("./laneContext");
