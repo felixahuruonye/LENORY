@@ -54,10 +54,11 @@ export function useChatStream(options: UseChatStreamOptions = {}) {
           headers: { "Content-Type": "application/json", ...(await getAuthHeaders()) },
           credentials: "include",
           body: JSON.stringify({
-            message: content,
+            content,
             sessionId,
             context: extraContext,
             model: isAdvanced ? "paid" : "free",
+            stream: true,
           }),
           signal: controller.signal,
         });
