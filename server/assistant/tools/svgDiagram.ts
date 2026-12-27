@@ -6,7 +6,7 @@
 import type { ToolContext, ToolResult } from "../types";
 import { saveImage } from "../../imageStudio";
 
-const ESC = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const ESC = (s: string) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\'/g, "&#39;");
 
 /** Map 1–N data into screen coordinates. */
 function scale(val: number, min: number, max: number, lo: number, hi: number): number {
@@ -26,10 +26,54 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
   edges?: { from: string; to: string; label?: string }[];
   save?: boolean;
 }): Promise<ToolResult> {
+  const invalid = (message: string): ToolResult => ({ tool: "generate_diagram", success: false, summary: message, error: "INVALID_DATA" });
+  if (!args || !["line_graph", "bar_chart", "scatter", "table", "flowchart", "pie_chart"].includes(args.kind)) {
+    return invalid("Choose a supported diagram type and provide valid structured data.");
+  }
+  const seriesInput = Array.isArray(args.series) ? args.series : [];
+  if (args.title && String(args.title).length > 140) return invalid("Diagram title is too long.");
+  if (args.x_label && String(args.x_label).length > 80) return invalid("Horizontal axis label is too long.");
+  if (args.y_label && String(args.y_label).length > 80) return invalid("Vertical axis label is too long.");
+  if (seriesInput.length > 8) return invalid("A diagram can contain at most eight data series.");
+  if (args.kind === "line_graph" || args.kind === "scatter") {
+    const points = seriesInput.flatMap((item) => Array.isArray(item.points) ? item.points : []);
+    if (!points.length || points.length > 400 || points.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) {
+      return invalid("Graph data must contain between 1 and 400 finite coordinate pairs.");
+    }
+  }
+  if (args.kind === "bar_chart" || args.kind === "pie_chart") {
+    const categories = Array.isArray(args.x_categories) ? args.x_categories : [];
+    if (!categories.length || categories.length > 40 || categories.some((item) => typeof item !== "string" || item.length > 48)) {
+      return invalid("Chart categories must contain between 1 and 40 short labels.");
+    }
+    const values = seriesInput.flatMap((item) => Array.isArray(item.values) ? item.values : []);
+    if (!values.length || values.length > 320 || values.some((value) => !Number.isFinite(value))) {
+      return invalid("Chart values must be finite numeric data.");
+    }
+    if (args.kind === "pie_chart" && (values.some((value) => value < 0) || values.reduce((sum, value) => sum + value, 0) <= 0)) {
+      return invalid("Pie chart values must be non-negative and have a positive total.");
+    }
+  }
+  if (args.kind === "table") {
+    const rows = Array.isArray(args.rows) ? args.rows : [];
+    const columns = rows.length ? Math.max(...rows.map((row) => Array.isArray(row) ? row.length : 0)) : 0;
+    if (!rows.length || rows.length > 30 || columns < 1 || columns > 10 || rows.some((row) => !Array.isArray(row) || row.some((cell) => String(cell ?? "").length > 120))) {
+      return invalid("Tables must contain 1–30 rows and 1–10 columns with short text cells.");
+    }
+  }
+  if (args.kind === "flowchart") {
+    const nodes = Array.isArray(args.nodes) ? args.nodes : [];
+    const edges = Array.isArray(args.edges) ? args.edges : [];
+    const ids = new Set(nodes.map((node) => node.id));
+    if (!nodes.length || nodes.length > 20 || edges.length > 40 || nodes.some((node) => !node.id || !node.label || node.label.length > 80) ||
+        edges.some((edge) => !ids.has(edge.from) || !ids.has(edge.to) || (edge.label || "").length > 80)) {
+      return invalid("Flowcharts need 1–20 labelled nodes and valid connections between them.");
+    }
+  }
   const W = 700, H = 440, PAD = { top: 50, right: 30, bottom: 70, left: 70 };
   const BW = W - PAD.left - PAD.right, BH = H - PAD.top - PAD.bottom;
   const COLS = ["#5B6EFF","#FF5B72","#1EC991","#FFB340","#A259FF","#36B4FF","#FF7849"];
-  const col = (i: number, override?: string) => override || COLS[i % COLS.length];
+  const col = (i: number, override?: string) => (override && /^#[0-9a-fA-F]{6}$/.test(override)) ? override : COLS[i % COLS.length];
   const title = ESC(args.title || "");
 
   const header = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" font-family="system-ui,Arial,sans-serif">
