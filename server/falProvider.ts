@@ -78,20 +78,31 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
   const klein = modelId.startsWith("blackforestlabs/flux-3/klein/");
   const fullFlux = modelId.startsWith("blackforestlabs/flux-3/");
   const nano = modelId.startsWith("fal-ai/nano-banana-2");
-  const payload: Record<string, unknown> = {
+  const utility = modelId === "fal-ai/birefnet" || modelId === "fal-ai/aura-sr";
+  const payload: Record<string, unknown> = utility ? {} : {
     prompt: input.prompt || "An image",
     ...(input.seed !== undefined ? { seed: input.seed } : {}),
     ...(input.negativePrompt ? { negative_prompt: input.negativePrompt } : {}),
   };
 
-  if (klein || fullFlux) {
+  if (klein) {
     payload.image_size = falImageSize(input.aspectRatio);
     payload.num_images = 1;
     payload.enable_safety_checker = true;
+    payload.enable_prompt_expansion = true;
+    payload.output_format = "png";
+  } else if (fullFlux) {
+    payload.resolution = "1k";
+    payload.aspect_ratio = input.aspectRatio || "auto";
+    payload.num_images = 1;
+    payload.enable_prompt_expansion = true;
+    payload.safety_tolerance = 2;
+    payload.output_format = "png";
   } else if (nano) {
     if (input.aspectRatio) payload.aspect_ratio = input.aspectRatio;
     payload.resolution = "1K";
-  } else if (input.aspectRatio) {
+    payload.output_format = "png";
+  } else if (!utility && input.aspectRatio) {
     payload.aspect_ratio = input.aspectRatio;
   }
 
@@ -118,7 +129,6 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
     const result = await fal.subscribe(modelId, {
       input: payload,
       headers: {
-        "X-Fal-Store-IO": "0",
         "X-Fal-Object-Lifecycle-Preference": lifecycle,
       },
     }) as { data: FalResult };

@@ -76,7 +76,7 @@ export async function toolGenerateImage(ctx: ToolContext, args: { prompt: string
   };
 }
 
-export async function toolEditImage(ctx: ToolContext, args: { operation: string; source?: string; prompt?: string; search_prompt?: string; select_prompt?: string; background_prompt?: string; left?: number; right?: number; up?: number; down?: number }): Promise<ToolResult> {
+export async function toolEditImage(ctx: ToolContext, args: { operation: string; source?: string; prompt?: string; quality?: string; search_prompt?: string; select_prompt?: string; background_prompt?: string; left?: number; right?: number; up?: number; down?: number }): Promise<ToolResult> {
   const selectedLane = lane(ctx);
   if (selectedLane === "ultra") return fail("edit_image", "LENORY Ultra is disabled in V1.", "MODE_DISABLED");
   const img = await source(ctx, args?.source);
@@ -84,15 +84,13 @@ export async function toolEditImage(ctx: ToolContext, args: { operation: string;
   if (!args?.prompt && !args?.search_prompt && !args?.background_prompt) return fail("edit_image", "Tell me what to change in the picture.", "EMPTY");
 
   const operation = String(args?.operation || "edit");
-  const id = selectedLane === "fast" ? "flux_3_klein_edit" : ({
-    remove_background: "flux_remove_bg",
-    inpaint: "flux_inpaint",
-    search_replace: "nano_banana_2_edit",
-    search_recolor: "nano_banana_2_edit",
-    replace_background: "nano_banana_2_edit",
-    outpaint: "nano_banana_2_edit",
-    edit: "nano_banana_2_edit",
-  } as Record<string, string>)[operation] || "nano_banana_2_edit";
+  const id = selectedLane === "fast"
+    ? "flux_3_klein_edit"
+    : operation === "remove_background"
+      ? "flux_remove_bg"
+      : args.quality === "best"
+        ? "flux_3_image_edit"
+        : "nano_banana_2_edit";
   const service = getService(id);
   if (!service) return fail("edit_image", "That image-editing operation is not enabled in V1.", "UNAVAILABLE");
   const gate = await imageGate(ctx.userId, service, 1);
@@ -167,7 +165,7 @@ export async function toolUpscaleImage(ctx: ToolContext, args: { mode?: string; 
 
 export async function toolControlImage(ctx: ToolContext, args: { mode: string; source?: string; style_source?: string; prompt?: string; strength?: number }): Promise<ToolResult> {
   if (lane(ctx) !== "vision") return fail("control_image", "Image control tools require LENORY Paid Mode and credits.", "PAID_MODE_REQUIRED");
-  const id = args.mode === "sketch" ? "flux_canny" : args.mode === "structure" ? "flux_depth" : "nano_banana_2_edit";
+  const id = "nano_banana_2_edit";
   const service = getService(id)!;
   const img = await source(ctx, args?.source);
   if (!img) return fail("control_image", "I could not find that picture in your image history.", "NO_SOURCE");
@@ -178,8 +176,10 @@ export async function toolControlImage(ctx: ToolContext, args: { mode: string; s
   catch (error: any) { return fail("control_image", error?.message || "Image billing could not be confirmed.", "BILLING"); }
   ctx.onStatus?.("generating_image", "Applying image control");
   try {
+    const guide = args.mode === "sketch" ? "Use the supplied sketch as the composition guide. " : args.mode === "structure" ? "Preserve the supplied image structure and spatial layout. " : "";
     const out = await runImageService(service, {
-      prompt: args.prompt,
+      ownerId: ctx.userId,
+      prompt: guide + (args.prompt || "Improve the image while preserving its main subject."),
       image: { buffer: img.buffer, mime: img.mime },
       params: { control_strength: args.strength },
     });

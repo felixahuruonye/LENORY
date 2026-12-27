@@ -32,7 +32,7 @@ import {
 import { db, supabaseDb } from "./db";
 import { eq, desc, and, gt } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { parsePrivateImageRef, createPrivateImageSignedUrl } from "./privateImageStorage";
+import { parsePrivateImageRef, createPrivateImageSignedUrl, removePrivateImage } from "./privateImageStorage";
 
 // ─── NEW: INTEGRATION TYPES ───────────────────────────────────────────────
 export interface IntegrationToken {
@@ -749,6 +749,16 @@ export class DatabaseStorage implements IStorage {
   }
 
   async deleteGeneratedImage(userId: string, imageId: string): Promise<void> {
+    if (supabaseDb) {
+      const { data: row, error: lookupError } = await supabaseDb.from("generated_images")
+        .select("image_url").eq("user_id", userId).eq("id", imageId).maybeSingle();
+      if (lookupError) throw new Error("Could not verify image ownership.");
+      const { error } = await supabaseDb.from("generated_images").delete().eq("user_id", userId).eq("id", imageId);
+      if (error) throw new Error("Could not delete image history.");
+      const path = parsePrivateImageRef(row?.image_url);
+      if (path) await removePrivateImage(path);
+      return;
+    }
     await db.delete(generatedImages).where(and(eq(generatedImages.userId, userId), eq(generatedImages.id, imageId)));
   }
 

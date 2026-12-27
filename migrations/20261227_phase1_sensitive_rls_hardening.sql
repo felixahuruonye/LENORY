@@ -196,10 +196,10 @@ DECLARE
 BEGIN
   v_keyword := left(trim(regexp_replace(coalesce(search_keyword, ''), '[[:cntrl:]]', '', 'g')), 120);
   IF v_keyword = '' THEN RETURN; END IF;
-  INSERT INTO public.search_trends (keyword, search_count, last_search_at)
+  INSERT INTO public.search_trends AS existing (keyword, search_count, last_search_at)
   VALUES (v_keyword, 1, now())
   ON CONFLICT (keyword) DO UPDATE
-    SET search_count = public.search_trends.search_count + 1,
+    SET search_count = existing.search_count + 1,
         last_search_at = now();
 END;
 $function$;
@@ -228,3 +228,51 @@ COMMENT ON FUNCTION public.get_public_profile_preview(text) IS
   'Intentional anonymous read-only endpoint: UUID prefix must be at least 8 characters; returns public profile fields only.';
 COMMENT ON FUNCTION public.resolve_referrer(text) IS
   'Intentional anonymous read-only referral lookup: UUID prefix must be at least 8 characters; returns public profile fields only.';
+
+-- Keep the two remaining anonymous SECURITY DEFINER functions read-only and
+-- schema-qualified; they intentionally expose only public display metadata.
+CREATE OR REPLACE FUNCTION public.get_available_tasks()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_result jsonb;
+BEGIN
+  SELECT COALESCE(jsonb_agg(row_to_json(t)), '[]'::jsonb) INTO v_result
+  FROM (
+    SELECT
+      provider_id, display_name, category, featured, min_age, country_availability,
+      api_credentials ->> 'launch_url_template' AS launch_url_template,
+      COALESCE(api_credentials ->> 'embed_type', 'link') AS embed_type,
+      api_credentials ->> 'site_id' AS site_id
+    FROM public.task_provider_config
+    WHERE enabled = true AND maintenance_mode = false AND category <> 'advertising'
+      AND api_credentials ->> 'launch_url_template' IS NOT NULL
+    ORDER BY sort_order ASC
+  ) AS t;
+  RETURN v_result;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.resolve_founder_account()
+RETURNS TABLE(id uuid, username text, avatar_url text, bio text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+  SELECT up.id, up.username, up.avatar_url, up.bio
+  FROM public.user_profiles AS up
+  WHERE lower(replace(up.username, ' ', '')) IN (
+    'felixahuruonye', 'lenorysocial', 'lenory_social', 'lenory'
+  )
+  ORDER BY CASE lower(replace(up.username, ' ', ''))
+    WHEN 'lenorysocial' THEN 0
+    WHEN 'lenory_social' THEN 0
+    WHEN 'felixahuruonye' THEN 1
+    ELSE 2
+  END
+  LIMIT 1;
+$function$;
