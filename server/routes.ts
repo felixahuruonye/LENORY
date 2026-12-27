@@ -797,7 +797,7 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
     res.on("close", () => { stopHeartbeat(); });
     try {
       const userId = req.userId;
-      let { content, sessionId, context: extraContext, isAdvanced, overrideResponse, isLongPaste } = req.body;
+      let { content, sessionId, context: extraContext, overrideResponse, isLongPaste } = req.body;
       if (!content?.trim()) {
         return res.status(400).json({ message: "Message content is required" });
       }
@@ -1197,7 +1197,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             aiResponse = laneUnavailableMessage(laneId);
           } else if (/^LANE_TEMPORARY/i.test(msg)) {
             aiResponse = `I couldn't finish that reply just now (temporary model glitch in ${laneId}). This is not a long cooldown — please send the message again. If you were generating an image, try once more or switch to Vision mode.`;
-          } else if (/image|picture|nano banana|provider account is out of credits|No image was made//i.test(msg)) {
+          } else if (/image|picture|nano banana|provider account is out of credits|No image was made/i.test(msg)) {
             aiResponse = `I couldn't complete the image request. ${msg.replace(/^LANE_[A-Z]+:[^:]+:/, "").slice(0, 280)}
 
 This is an image-provider issue, not your chat mode being offline. Try again, or use Vision mode (Gemini images).`;
@@ -1349,7 +1349,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     }
     try {
       const userId = req.userId;
-      const { content, sessionId, isAdvanced } = req.body || {};
+      const { content, sessionId } = req.body || {};
       if (!content?.trim()) {
         if (wantsStream) {
           res.write(`data: ${JSON.stringify({ type: "error", message: "Message content is required" })}\n\n`);
