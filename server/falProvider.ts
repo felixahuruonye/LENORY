@@ -19,7 +19,6 @@ async function uploadInput(image: NonNullable<ImgInput["image"]>): Promise<strin
   // Reference images are private by default and expire after inference has completed.
   return fal.storage.upload(file, {
     lifecycle: {
-      expirationDurationSeconds: 3600,
       initialAcl: { default: "forbid", rules: [] },
     },
   });
