@@ -246,7 +246,18 @@ export interface ChatMessageWithAttachments {
     }>;
     artifacts?: any[];
     sources?: any[];
+    confirmations?: Array<{
+      token: string;
+      kind: string;
+      name: string;
+      warning: string;
+    }>;
   } | null;
+  /** Streamed / denormalized image list used by the chat UI */
+  images?: Array<{
+    url: string;
+    title?: string;
+  }>;
   createdAt: Date;
 }
 

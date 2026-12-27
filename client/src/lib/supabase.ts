@@ -1,5 +1,6 @@
 // client/src/lib/supabase.ts
 import { createClient } from '@supabase/supabase-js';
+import type { Database } from './database.types';
 
 // These are PUBLIC keys - safe to expose in client
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
@@ -23,9 +24,9 @@ const mockClient: any = {
 };
 
 // This is the CLIENT-SIDE instance - uses ANON key only
-export const supabase: ReturnType<typeof createClient> = (supabaseUrl && supabaseAnonKey)
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : mockClient;
+export const supabase = (supabaseUrl && supabaseAnonKey)
+  ? createClient<Database>(supabaseUrl, supabaseAnonKey)
+  : (mockClient as ReturnType<typeof createClient<Database>>);
 
 // ─── Auth Functions ──────────────────────────────────────────
 
