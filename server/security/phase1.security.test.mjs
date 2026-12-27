@@ -27,7 +27,7 @@ describe("Phase 1 security source contracts", () => {
       assert.notEqual(start, -1, `missing explicit retirement response for ${route}`);
       const end = routeSource.indexOf(String.fromCharCode(10) + "  app.", start + route.length);
       const handler = routeSource.slice(start, end);
-      assert.match(handler, /status\\(410\\)/, `${route} must return HTTP 410`);
+      assert.match(handler, /status[(]410[)]/, `${route} must return HTTP 410`);
     }
   });
 
