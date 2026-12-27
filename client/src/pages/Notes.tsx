@@ -22,6 +22,7 @@ import { BookOpen, Upload, Trash2, Loader2, FileText, Brain, MessageCircle, Laye
 import { formatDistanceToNow, format } from "date-fns";
 
 // ─── KB COMPONENT IMPORTS ────────────────────────────────────────────────────
+import {
   FolderCard,
   FileItem,
   AIActions,
