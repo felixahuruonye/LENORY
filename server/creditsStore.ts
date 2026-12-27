@@ -375,8 +375,7 @@ export async function resetDailyCredits(userId: string, tier: string): Promise<C
   }
 }
 
-export async function resetMonthlyCredits(userId: string, tier: string): Promise<CreditRecord | null> {
-  const limits = await getTierLimits(tier);
+export async function resetMonthlyCredits(userId: string, _tier: string): Promise<CreditRecord | null> {
   const today = todayKey();
   const currentMonth = monthKey();
   if (!supabaseAdmin) {
