@@ -1,6 +1,6 @@
 // client/src/hooks/useChatStream.ts
 import { useState, useCallback, useRef } from "react";
-import { getAuthHeaders } from "@/lib/supabase";
+import { getAuthHeaders } from "@/lib/queryClient";
 
 interface StreamEvent {
   type: "status" | "token" | "done" | "error";
