@@ -142,7 +142,7 @@ export default function AdminDashboard() {
       const res = await apiRequest("POST", `/api/admin/credits/${userId}/reset-daily`, {});
       return res.json();
     },
-    onSuccess: (data) => {
+    onSuccess: () => {
       toast({ title: "Daily reset completed", description: "No credits were added; wallet balance is unchanged." });
       setCreditAction(null);
       refetchUsers();
