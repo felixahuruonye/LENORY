@@ -109,6 +109,8 @@ export default function LiveAI() {
   const [whisperStatus, setWhisperStatus] = useState<"online" | "offline">("online");
   const [showUploadMode, setShowUploadMode] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [, setUploadProgress] = useState(0);
+  const [, setIsCallActive] = useState(true);
   const [showPromptInput, setShowPromptInput] = useState(false);
   const [fileDescription, setFileDescription] = useState("");
   const [isMuted, setIsMuted] = useState(true);
