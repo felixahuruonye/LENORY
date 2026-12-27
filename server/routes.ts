@@ -41,7 +41,6 @@ import {
   explainCodeForBeginners,
   debugCodeWithLENORY,
   explainTopicWithLENORY,
-  generateImageWithLENORY,
   generateSmartChatTitle,
   analyzeFileWithGeminiVision,
   searchInternetWithGemini,
@@ -507,8 +506,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.status(out.ok ? 200 : 400).json(out);
   });
   app.get("/api/images/history", supabaseAuth, async (req: any, res: Response) => {
-    try { const imgs = await storage.getGeneratedImagesByUser(req.userId); res.json({ images: imgs || [] }); }
-    catch (e: any) { res.status(500).json({ message: "Could not load image history" }); }
+    try {
+      const imgs: any[] = await storage.getGeneratedImagesByUser(req.userId);
+      const { getSignedImageUrlForUser } = await import("./imageStudio");
+      const images = (await Promise.all((imgs || []).map(async (row) => {
+        const imageUrl = await getSignedImageUrlForUser(req.userId, row);
+        return imageUrl ? { ...row, imageUrl } : null;
+      }))).filter(Boolean);
+      res.json({ images });
+    } catch (e: any) { res.status(500).json({ message: "Could not load image history" }); }
   });
   // One button: checks every lane model id against the providers' own lists and runs a real image test.
   app.get("/api/admin/self-test", supabaseAuth, async (req: any, res: Response) => {
@@ -2963,28 +2969,16 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const existing = await storage.getTopicExplanation(userId, subject, topic);
       if (existing) return res.json(existing);
       const explanation = await explainTopicWithLENORY(subject, topic, difficulty);
-      const imagePrompt = `${subject} - ${topic}`;
-      // Previously not wrapped: an image-generation failure here would have
-      // killed the whole response even though the explanation itself
-      // already succeeded. Image generation now throws real errors instead
-      // of silently masking failures with a fake placeholder — making this
-      // gap more likely to actually surface — so it's now a soft failure,
-      // matching the existing pattern used for auto-illustration in chat.
-      let imageUrl: string | null = null;
-      let imageProvider: string | undefined;
-      try {
-        const image = await generateImageWithLENORY(imagePrompt);
-        imageUrl = image.url;
-        imageProvider = image.provider;
-      } catch (imgErr) {
-        console.warn("Topic explanation image generation failed (non-fatal):", imgErr instanceof Error ? imgErr.message : imgErr);
-      }
+      const imagePrompt = `${subject} - ${topic}. Create a clear, accurate educational illustration that supports the explanation.`;
+      // Optional illustration uses the same fal allowlist, private storage,
+      // trial/credit gate and reservation/settlement path as chat image generation.
+      const { generateBillableImage } = await import("./imageStudio");
+      const generatedImage = await generateBillableImage(
+        userId, "flux_3_klein", { prompt: imagePrompt, aspectRatio: "16:9" }, { prompt: imagePrompt, topic }
+      );
       const stored = await storage.createTopicExplanation({ userId, subject, topic, explanation: explanation.explanation, examples: explanation.examples, relatedTopics: explanation.relatedTopics });
-      if (imageUrl) {
-        await storage.createGeneratedImage({ userId, prompt: imagePrompt, imageUrl, relatedTopic: topic, provider: imageProvider } as any);
-      }
       await storage.createLearningHistory({ userId, subject, topic });
-      res.json(stored);
+      res.json({ ...stored, imageUrl: generatedImage?.url || null, imageId: generatedImage?.id || null });
     } catch (error) {
       console.error("Error explaining topic:", error);
       res.status(500).json({ message: "Failed to explain topic" });
@@ -2997,12 +2991,22 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/generate-image', supabaseAuth, (_req: any, res: Response) => res.status(410).json({ message: 'Image generation now happens in chat. Ask LENORY to make the picture.' }));
 
   app.get('/api/generated-images', supabaseAuth, async (req: any, res: Response) => {
-    try { res.json(await storage.getGeneratedImagesByUser(req.userId)); } catch (error) { res.status(500).json({ message: "Failed to fetch generated images" }); }
+    try {
+      const rows: any[] = await storage.getGeneratedImagesByUser(req.userId);
+      const { getSignedImageUrlForUser } = await import("./imageStudio");
+      const images = (await Promise.all((rows || []).map(async (row) => {
+        const imageUrl = await getSignedImageUrlForUser(req.userId, row);
+        return imageUrl ? { ...row, imageUrl } : null;
+      }))).filter(Boolean);
+      res.json(images);
+    } catch (error) { res.status(500).json({ message: "Failed to fetch generated images" }); }
   });
 
   app.delete('/api/generated-images/:id', supabaseAuth, async (req: any, res: Response) => {
     try {
-      await storage.deleteGeneratedImage(req.userId, req.params.id);
+      const { deleteOwnImage } = await import("./imageStudio");
+      const deleted = await deleteOwnImage(req.userId, String(req.params.id || ""));
+      if (!deleted) return res.status(404).json({ message: "Image not found" });
       res.json({ message: "Image deleted successfully", id: req.params.id });
     } catch (error) { res.status(500).json({ message: "Failed to delete image" }); }
   });
