@@ -1,3 +1,4 @@
+import { supabaseDb } from "../../db";
 import type {
   DeleteInput,
   DownloadInput,
@@ -18,11 +19,7 @@ import {
 
 const DEFAULT_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "lenory-kb-media";
 
-async function getSupabase(): Promise<any> {
-  // Dynamic import keeps provider testable without compiling the full DB module graph.
-  const importer = new Function('s', 'return import(s)') as (s: string) => Promise<any>;
-  const mod: any = await importer('../../db');
-  const supabaseDb = mod.supabaseDb;
+async function getSupabase() {
   if (!supabaseDb?.storage) {
     throw new FileStorageError("Supabase storage is not configured", "NOT_CONFIGURED", 503);
   }
