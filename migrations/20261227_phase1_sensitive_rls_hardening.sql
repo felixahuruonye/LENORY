@@ -45,11 +45,6 @@ CREATE POLICY "Admins can manage all disputes"
   USING (public.has_role(auth.uid(), 'admin'::public.app_role))
   WITH CHECK (public.has_role(auth.uid(), 'admin'::public.app_role));
 
-CREATE POLICY "Admins can manage all post reports"
-  ON public.post_reports FOR ALL TO authenticated
-  USING (public.has_role(auth.uid(), 'admin'::public.app_role))
-  WITH CHECK (public.has_role(auth.uid(), 'admin'::public.app_role));
-
 CREATE POLICY "Admins can manage review requests"
   ON public.review_requests FOR ALL TO authenticated
   USING (public.has_role(auth.uid(), 'admin'::public.app_role))
