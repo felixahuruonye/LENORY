@@ -14,7 +14,7 @@ const kbUpload = multer({
 });
 
 const REAL_ADMIN_EMAIL = "felixahuruonye@gmail.com";
-const KB_MEDIA_BUCKET = "lenory-kb-media";
+const KB_MEDIA_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "lenory-kb-media";
 let kbMediaBucketReady = false;
 
 async function ensureKbMediaBucket() {
