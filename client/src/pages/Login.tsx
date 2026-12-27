@@ -15,19 +15,6 @@ import { captureClassroomReturnFromUrl, getSavedClassroomReturn, navigateAfterAu
 const DEVICE_TOKEN_KEY = "lernory_device_token";
 const LENORY_ID_KEY = "lernory_user_id";
 
-function postLoginPath(): string {
-  // Kept for any legacy relative-only callers; prefer navigateAfterAuth().
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const next = params.get("next") || sessionStorage.getItem("lenory_return_after_login");
-    if (next && next.startsWith("/") && !next.startsWith("//")) {
-      sessionStorage.removeItem("lenory_return_after_login");
-      return next;
-    }
-  } catch {}
-  return "/dashboard";
-}
-
 function getDeviceInfo() {
   return {
     userAgent: navigator.userAgent,
