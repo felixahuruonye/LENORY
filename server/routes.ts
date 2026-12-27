@@ -188,6 +188,25 @@ function getGitHubAuthUrl(userId: string): string {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  const requireProEntitlement = async (req: any, res: Response, next: NextFunction) => {
+    try {
+      const user: any = await storage.getUser(req.userId);
+      if (user?.email === REAL_ADMIN_EMAIL) return next();
+      const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const active = tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+      if (!active) return res.status(403).json({
+        error: "PRO_REQUIRED",
+        message: "This feature is included with LENORY Pro. Subscribe for ₦5,000 / 30 days.",
+        requiredTier: "pro",
+      });
+      return next();
+    } catch (error) {
+      logAdminError("pro-entitlement-check", error);
+      return res.status(503).json({ error: "ENTITLEMENT_UNAVAILABLE", message: "Could not verify your Pro entitlement." });
+    }
+  };
+
   // Every endpoint under /api/admin is privileged. Apply one shared guard
   // before any route module registers handlers, so newly added admin routes
   // cannot accidentally omit authorization. Existing per-route supabaseAuth
@@ -487,7 +506,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ─── LENORY ACTIONS ───────────────────────────────────────────────────────
   // Secure one-shot browser workflow API. Authentication and capability checks
   // are enforced here; provider credentials never reach the client.
-  app.post("/api/actions/execute", supabaseAuth, async (req: any, res: Response) => {
+  app.post("/api/actions/execute", supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     let clientDisconnected = false;
     res.on("close", () => { if (!res.writableEnded) clientDisconnected = true; });
     try {
@@ -2446,7 +2465,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── NEW WEBSITE BUILDER ENDPOINTS ─────────────────────────────────────────
 
-  app.get('/api/website/apps', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/apps', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const apps = await storage.getAppProjects(userId);
@@ -2457,7 +2476,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.get('/api/website/apps/:id', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/apps/:id', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const app = await storage.getAppProject(req.params.id);
@@ -2470,7 +2489,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.post('/api/website/generate', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/website/generate', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { prompt, mode = 'plan' } = req.body;
@@ -2513,7 +2532,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.patch('/api/website/apps/:id', supabaseAuth, async (req: any, res: Response) => {
+  app.patch('/api/website/apps/:id', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { id } = req.params;
@@ -2529,7 +2548,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.delete('/api/website/apps/:id', supabaseAuth, async (req: any, res: Response) => {
+  app.delete('/api/website/apps/:id', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { id } = req.params;
@@ -2544,7 +2563,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.get('/api/website/favorites', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/favorites', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const favorites = await storage.getFavoriteAppProjects(userId);
@@ -2557,7 +2576,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── TEMPLATES ──────────────────────────────────────────────────────────────
 
-  app.get('/api/website/templates', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/templates', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const { category } = req.query;
       const templates = await storage.getTemplates(category as string);
@@ -2568,7 +2587,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.post('/api/website/templates', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/website/templates', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { appId, title, description, category, isPublic } = req.body;
@@ -2598,7 +2617,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── DEPLOYMENT ─────────────────────────────────────────────────────────────
 
-  app.post('/api/website/deploy/:appId', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/website/deploy/:appId', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { appId } = req.params;
@@ -2624,7 +2643,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.get('/api/website/deployments/:appId', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/deployments/:appId', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { appId } = req.params;
@@ -3655,10 +3674,17 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   app.post('/api/projects', supabaseAuth, async (req: any, res: Response) => {
     try {
       const { name, description } = req.body;
+      const user: any = await storage.getUser(req.userId);
+      const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const projectLimit = user?.email === REAL_ADMIN_EMAIL || tier === "pro" ? 20 : 5;
+      const existingProjects = await storage.getProjectsByUser(req.userId);
       const clientOperationId = String(req.headers['idempotency-key'] || req.headers['x-lenory-offline-operation'] || '');
       if (clientOperationId) {
-        const existing = (await storage.getProjectsByUser(req.userId)).find((item: any) => item.clientOperationId === clientOperationId);
+        const existing = existingProjects.find((item: any) => item.clientOperationId === clientOperationId);
         if (existing) return res.json(existing);
+      }
+      if (existingProjects.length >= projectLimit) {
+        return res.status(403).json({ error: "PROJECT_LIMIT_REACHED", message: `Your ${tier === "pro" ? "Pro" : "Free"} account allows ${projectLimit} projects. Upgrade to Pro for 20 projects.`, limit: projectLimit });
       }
       const project = await storage.createProject({ userId: req.userId, name, description, clientOperationId: clientOperationId || undefined } as any);
       res.json(project);
