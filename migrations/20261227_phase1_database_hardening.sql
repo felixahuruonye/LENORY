@@ -138,7 +138,7 @@ BEGIN
     v_definition := replace(
       v_definition,
       '  v_viewer_balance integer;',
-      '  v_viewer_balance integer;\n  v_actual_uploader uuid;\n  v_actual_price integer;'
+      E'  v_viewer_balance integer;\\n  v_actual_uploader uuid;\\n  v_actual_price integer;'
     );
     v_definition := replace(
       v_definition,
