@@ -442,7 +442,9 @@ export function registerKbRoutes(app: Express) {
       if (!(await isOwnedKbFolder(req.params.id, req.userId))) return res.status(404).json({ message: "Folder not found" });
       if (!req.file) return res.status(400).json({ message: "No file uploaded" });
       const uploader = await storage.getUser(req.userId);
-      const uploaderTier = (uploader as any)?.subscriptionTier || 'free';
+      const storedTier = (uploader as any)?.subscriptionTier === "premium" ? "pro" : ((uploader as any)?.subscriptionTier || "free");
+      const expiry = (uploader as any)?.subscriptionExpiresAt ? new Date((uploader as any).subscriptionExpiresAt).getTime() : null;
+      const uploaderTier = storedTier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now())) ? "pro" : "free";
       if (uploader?.email !== REAL_ADMIN_EMAIL) {
         const rate = await checkUploadRateLimit(req.userId, uploaderTier);
         if (!rate.allowed) {
