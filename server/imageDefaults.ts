@@ -9,13 +9,14 @@ export interface ImageService {
   id: string;
   label: string;
   kind: ImageKind;
-  provider: "gemini" | "fal" | "svg";
+  provider: "stability" | "gemini" | "fal" | "svg";
   path?: string;
   model?: string;
   async?: boolean;
   providerUsd: number;
   credits: number;
   proOnly?: boolean;
+  premiumOnly?: boolean; // legacy field accepted during migration; no new catalogue entry uses it
   help: string;
 }
 
@@ -39,6 +40,7 @@ export const IMAGE_SERVICES: ImageService[] = [
   { id: "nano_banana_pro", label: "Nano Banana Pro", kind: "generate", provider: "fal", model: "fal-ai/nano-banana-pro", providerUsd: 0.15, credits: 8, proOnly: true, help: "Highest-quality image generation and editing" },
   { id: "svg_diagram", label: "SVG Diagram", kind: "generate", provider: "svg", model: "local", providerUsd: 0, credits: 0, help: "Free locally rendered charts, graphs and diagrams" },
 ];
+export const IMAGE_CAP_DEFAULTS = { image_cap_free: 3, image_cap_pro: 999999, image_cap_premium: 0 };
 export const imageCostKey = (id: string) => `img_${id}`;
 export const imageOnKey = (id: string) => `img_on_${id}`;
 /** Everything the credits store should know about by default. */
@@ -47,4 +49,4 @@ export function imageFeatureDefaults(): Record<string, number> {
   for (const s of IMAGE_SERVICES) { d[imageCostKey(s.id)] = s.credits; d[imageOnKey(s.id)] = 1; }
   return d;
 }
-export const MAX_IMAGES_AT_ONCE = { free: 2, paid: 4 } as const;
+export const MAX_IMAGES_AT_ONCE = { free: 2, paid: 4, fast: 2, vision: 4, ultra: 0 } as const;
