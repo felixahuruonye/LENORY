@@ -354,9 +354,9 @@ export function getLaneStatuses(): LaneStatus[] {
     : { available: false, until: (() => { const v = [tav.until, gem.until].filter((x): x is number => !!x); return v.length ? Math.min(...v) : null; })(), reason: tav.until || gem.until ? "Search provider limit reached" : "Search is not configured on the server" };
   const searchAll = !searchWeb.available ? searchWeb : fast.available ? searchWeb : fast;
   return [
-    mk("ultra", "LENORY Ultra", chainStatus(LANE_ORDER.ultra.heavy)),
-    mk("fast", "LENORY Fast", fast),
-    mk("vision", "LENORY Vision", chainStatus(LANE_ORDER.vision.heavy)),
+    mk("ultra", "LENORY Ultra (disabled)", chainStatus(LANE_ORDER.ultra.heavy)),
+    mk("fast", "LENORY Free Mode", fast),
+    mk("vision", "LENORY Paid Mode", chainStatus(LANE_ORDER.vision.heavy)),
     mk("search", "LENORY Search", searchAll),
   ];
 }
