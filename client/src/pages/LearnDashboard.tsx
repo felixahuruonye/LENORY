@@ -235,7 +235,6 @@ export default function LearnDashboard() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const { credits } = useCredits();
-  const [selectedPath, setSelectedPath] = useState<LearningPath | null>(null);
   const [filter, setFilter] = useState<"all" | "beginner" | "intermediate" | "advanced">("all");
   const [category, setCategory] = useState<"all" | "frontend" | "backend" | "fullstack">("all");
   const [showPremiumOnly, setShowPremiumOnly] = useState(false);
@@ -283,10 +282,6 @@ export default function LearnDashboard() {
 
   const handleContinuePath = (path: LearningPath) => {
     setLocation(`/learn/path/${path.id}`);
-  };
-
-  const handleUpdateProgress = (pathId: string, stepId: string, completed: boolean) => {
-    updateProgressMutation.mutate({ pathId, stepId, completed });
   };
 
   const getFilteredPaths = () => {
