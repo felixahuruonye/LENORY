@@ -130,11 +130,11 @@ export function computeEquationSeries(
   samples = 51,
   constants: Record<string, number> = {},
 ): { name: string; points: [number, number][] }[] {
-  if (!Array.isArray(equations) || equations.length < 1 || equations.length > 8) throw new Error("Provide between one and eight equations.");
+  if (!Array.isArray(equations) || equations.length < 1 || equations.length > 6) throw new Error("Provide between one and six equations.");
   if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMin >= xMax || Math.abs(xMin) > 1e9 || Math.abs(xMax) > 1e9) {
     throw new Error("Equation graph range must contain finite increasing x_min and x_max values.");
   }
-  if (!Number.isInteger(samples) || samples < 2 || samples > 201) throw new Error("Equation graphs support 2–201 samples.");
+  if (!Number.isInteger(samples) || samples < 2 || samples > 201 || equations.length * samples > 400) throw new Error("Equation graphs support 2–201 samples per equation and 400 total plotted points.");
   const entries = Object.entries(constants || {});
   if (entries.length > 16) throw new Error("Use no more than 16 numeric constants.");
   const safeConstants: Record<string, number> = {};

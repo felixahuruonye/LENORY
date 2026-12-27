@@ -92,3 +92,17 @@ test("tool can render a graph directly from an equation", async () => {
   assert.equal(result.success, true);
   assert.match(String(result.data?.svg), /polyline/);
 });
+
+test("rejects mismatched chart series and duplicate flowchart node IDs", async () => {
+  const chart = await toolGenerateDiagram(ctx, {
+    kind: "bar_chart", x_categories: ["A", "B"],
+    series: [{ name: "bad", values: [1] }],
+  });
+  const flowchart = await toolGenerateDiagram(ctx, {
+    kind: "flowchart",
+    nodes: [{ id: "same", label: "A" }, { id: "same", label: "B" }],
+    edges: [],
+  });
+  assert.equal(chart.success, false);
+  assert.equal(flowchart.success, false);
+});

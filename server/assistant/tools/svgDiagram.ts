@@ -47,8 +47,8 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
   if (args.y_label && String(args.y_label).length > 80) return invalid("Vertical axis label is too long.");
   if (seriesInput.length > 8) return invalid("A diagram can contain at most eight data series.");
   if (args.kind === "line_graph" || args.kind === "scatter") {
-    const points = seriesInput.flatMap((item) => Array.isArray(item.points) ? item.points : []);
-    if (!points.length || points.length > 400 || seriesInput.some((item) => !Array.isArray(item.points) || !item.points.length) || points.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) {
+    const points = seriesInput.flatMap((item: any) => item && Array.isArray(item.points) ? item.points : []);
+    if (!points.length || points.length > 400 || seriesInput.some((item: any) => !item || !Array.isArray(item.points) || !item.points.length) || points.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) {
       return invalid("Graph data must contain between 1 and 400 finite coordinate pairs.");
     }
   }
@@ -57,9 +57,9 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
     if (!categories.length || categories.length > 40 || categories.some((item) => typeof item !== "string" || item.length > 48)) {
       return invalid("Chart categories must contain between 1 and 40 short labels.");
     }
-    if (!seriesInput.length || seriesInput.some((item) => !Array.isArray(item.values) || item.values.length !== categories.length)) return invalid("Each chart series must have one value for every category.");
+    if (!seriesInput.length || seriesInput.some((item: any) => !item || !Array.isArray(item.values) || item.values.length !== categories.length)) return invalid("Each chart series must have one value for every category.");
     if (args.kind === "pie_chart" && seriesInput.length !== 1) return invalid("Pie charts support exactly one data series.");
-    const values = seriesInput.flatMap((item) => Array.isArray(item.values) ? item.values : []);
+    const values = seriesInput.flatMap((item: any) => item && Array.isArray(item.values) ? item.values : []);
     if (!values.length || values.length > 320 || values.some((value) => !Number.isFinite(value))) {
       return invalid("Chart values must be finite numeric data.");
     }
@@ -77,10 +77,10 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
   if (args.kind === "flowchart") {
     const nodes = Array.isArray(args.nodes) ? args.nodes : [];
     const edges = Array.isArray(args.edges) ? args.edges : [];
-    const ids = new Set(nodes.map((node) => node.id));
+    const ids = new Set((nodes || []).filter(Boolean).map((node: any) => node.id));
     if (ids.size !== nodes.length) return invalid("Flowchart node IDs must be unique.");
-    if (!nodes.length || nodes.length > 20 || edges.length > 40 || nodes.some((node) => !node.id || !node.label || node.label.length > 80) ||
-        edges.some((edge) => !ids.has(edge.from) || !ids.has(edge.to) || edge.from === edge.to || (edge.label || "").length > 80)) {
+    if (!nodes.length || nodes.length > 20 || edges.length > 40 || nodes.some((node: any) => !node || typeof node.id !== "string" || !node.id || typeof node.label !== "string" || !node.label || node.label.length > 80) ||
+        edges.some((edge: any) => !edge || typeof edge.from !== "string" || typeof edge.to !== "string" || !ids.has(edge.from) || !ids.has(edge.to) || edge.from === edge.to || String(edge.label || "").length > 80)) {
       return invalid("Flowcharts need 1–20 labelled nodes and valid connections between them.");
     }
   }
