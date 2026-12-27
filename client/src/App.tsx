@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { VoiceCallProvider } from "@/contexts/VoiceCallContext";
 import VoiceOrb from "@/components/VoiceOrb";
+import EmailVerificationGate from "@/components/EmailVerificationGate";
 import UpdateAvailableBanner from "@/components/UpdateAvailableBanner";
 import OfflineStatusBanner from "@/components/OfflineStatusBanner";
 import { useAuth } from "@/hooks/useAuth";
@@ -62,7 +63,8 @@ import ComplaintsPage from "@/pages/admin/ComplaintsPage";
 import HistoryPage from "@/pages/admin/HistoryPage";
 
 function Router() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isEmailVerified, isLoading } = useAuth();
+  const [location] = useLocation();
 
   // Show loading state while checking auth
   if (isLoading) {
@@ -74,6 +76,11 @@ function Router() {
         </div>
       </div>
     );
+  }
+
+  // Signed-in users must verify their email before accessing protected routes.
+  if (isAuthenticated && !isEmailVerified && location.split('?')[0] !== "/auth/callback") {
+    return <EmailVerificationGate />;
   }
 
   // Not authenticated - show public routes (including shared notebook previews)
@@ -174,9 +181,9 @@ function Router() {
 }
 
 function GlobalVoiceButton() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isEmailVerified } = useAuth();
   const [, navigate] = useLocation();
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated || !isEmailVerified) return null;
   return (
     <HeyLenoryButton
       onTranscript={(text) => {

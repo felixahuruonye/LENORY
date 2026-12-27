@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { PhoneOff, ChevronUp, ChevronDown } from "lucide-react";
 import { useVoiceCall } from "@/contexts/VoiceCallContext";
+import { useAuth } from "@/hooks/useAuth";
 
 function formatDuration(s: number) {
   const m = Math.floor(s / 60);
@@ -16,10 +17,11 @@ function formatDuration(s: number) {
 }
 
 export default function VoiceOrb() {
+  const { isEmailVerified } = useAuth();
   const { status, isSpeaking, callDurationSeconds, transcript, endVoiceCall } = useVoiceCall();
   const [showTranscript, setShowTranscript] = useState(false);
 
-  if (status === "idle") return null;
+  if (!isEmailVerified || status === "idle") return null;
 
   return (
     <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2" data-testid="voice-orb">
