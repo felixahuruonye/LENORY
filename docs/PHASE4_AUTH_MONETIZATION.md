@@ -12,16 +12,16 @@
 
 ## Shared wallet foundation
 
-Apply `migrations/20261227_phase4_shared_wallet.sql` in the existing shared Supabase project's SQL Editor.
+`migrations/20261227_phase4_shared_wallet.sql` was applied to the existing shared Supabase project on 2026-12-27.
 
 The migration adds:
-- `wallet_ledger`: append-only wallet event history with a unique idempotency reference.
+- `wallet_ledger`: wallet event history with a unique idempotency reference.
 - `welcome_grants`: one grant per Supabase user UUID.
 - `wallet_settings`: server-owned settings, including `welcome_credit_grant_amount`.
 - `processed_payment_references`: shared Paystack webhook/callback idempotency.
 - A database trigger that grants welcome credits only when a new `public.users` profile row is inserted.
 
-The welcome amount is deliberately seeded as **0**. No arbitrary amount is being chosen. After the amount is agreed, set it in Supabase SQL Editor:
+The welcome amount is deliberately seeded as **0**; the table and new-user trigger are installed, but no welcome credits are issued until the amount is approved. No arbitrary amount is being chosen. After the amount is agreed, set it in Supabase SQL Editor:
 
 ```sql
 UPDATE public.wallet_settings
