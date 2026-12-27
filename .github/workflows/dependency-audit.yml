@@ -4,6 +4,9 @@ on:
   push:
     branches: [chore/dependency-audit-baseline]
 
+permissions:
+  contents: write
+
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -14,6 +17,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Apply non-breaking security fixes to lockfile
+        run: |
+          npm audit fix --package-lock-only --ignore-scripts
+          if ! git diff --quiet -- package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "fix(deps): apply semver-compatible security patches"
+            git push
+          fi
       - name: Audit locked dependency tree
         run: |
           npm audit --json > npm-audit.json || true
