@@ -33,7 +33,7 @@ R2_SIGNED_URL_TTL_SECONDS=300
 
 ## One-time Supabase preparation
 
-Before enabling R2, apply this additive SQL migration in the existing Supabase project's SQL Editor:
+**Applied and verified on 2026-12-27.** The `file_storage_objects` table exists in the production shared Supabase project and RLS is enabled with no client policies. This migration is additive and did not move, rewrite, or delete existing Supabase Storage objects:
 
 `migrations/20261227_file_storage_objects.sql`
 
@@ -42,10 +42,9 @@ It creates the server-owned `file_storage_objects` metadata table with RLS enabl
 ## What will happen after setup
 
 1. Create the R2 bucket and attach the HTTPS custom media domain.
-2. Apply the one-time SQL migration above.
-3. Add the required Render environment variables and set `FILE_STORAGE_PROVIDER=auto`.
-4. Render restarts the backend; startup selection detects the complete R2 configuration automatically.
-5. New Knowledge Base media uses R2. Existing Supabase files and unrelated media flows remain unchanged.
+2. Add the required Render environment variables and set `FILE_STORAGE_PROVIDER=auto` (this is already the default when the variable is absent).
+3. Render restarts the backend; startup selection detects the complete R2 configuration automatically.
+4. New Knowledge Base media uses R2. Existing Supabase files and unrelated media flows remain unchanged.
 
 No Vercel frontend or separate Render frontend service is involved. No Cloudflare paid Worker is required by this integration.
 
