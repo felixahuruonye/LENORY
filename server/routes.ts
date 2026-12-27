@@ -400,7 +400,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/ai/status", supabaseAuth, async (req: any, res) => {
     const ws = isWebSearchExhausted();
     const profile = await getLaneProfile(req.userId);
-    res.json({ lanes: getLaneStatuses().filter((l) => (l.lane as string) !== "search"), profile, webSearch: { exhausted: ws.exhausted, resetsAt: ws.resetsAt }, serverTime: new Date().toISOString() });
+    res.json({ lanes: getLaneStatuses().filter((l) => l.lane !== "search" && l.lane !== "ultra"), profile, webSearch: { exhausted: ws.exhausted, resetsAt: ws.resetsAt }, serverTime: new Date().toISOString() });
   });
   // The student's chosen mode lives on the server, so it survives restarts and new devices.
   app.put("/api/ai/lane", supabaseAuth, async (req: any, res) => {
