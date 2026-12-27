@@ -58,7 +58,7 @@ export const signUpWithEmail = async (email: string, password: string, metadata?
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { data: metadata },
+    options: { data: metadata, emailRedirectTo: `${window.location.origin}/auth/callback` },
   });
   return { data, error };
 };

@@ -98,6 +98,7 @@ const supabaseAdmin = supabaseUrl && supabaseServiceKey
 export interface AuthenticatedRequest extends Request {
   userId?: string;
   userEmail?: string;
+  emailVerified?: boolean;
   aiPrivacyNotice?: { action: "redact"; redactions: string[] };
 }
 
@@ -119,7 +120,7 @@ function applyAiPrivacyGateway(req: Request, res: Response): boolean {
 // Fail closed: never trust unverified JWT claims.
 async function verifyToken(
   token: string
-): Promise<{ userId: string; email: string; userMetadata?: Record<string, any> } | null> {
+): Promise<{ userId: string; email: string; emailConfirmedAt: string | null; userMetadata?: Record<string, any> } | null> {
   if (!token || !supabaseAdmin) {
     return null;
   }
@@ -132,6 +133,7 @@ async function verifyToken(
     return {
       userId: data.user.id,
       email: data.user.email || '',
+      emailConfirmedAt: data.user.email_confirmed_at || data.user.confirmed_at || null,
       userMetadata: data.user.user_metadata || undefined,
     };
   } catch {
@@ -208,11 +210,16 @@ export const supabaseAuth: RequestHandler = async (
       return res.status(401).json({ message: 'Unauthorized - Invalid or expired token' });
     }
 
-    // Sync user to storage (await to avoid race condition on first request)
+    if (!user.emailConfirmedAt) {
+      return res.status(403).json({ code: 'EMAIL_NOT_VERIFIED', message: 'Please verify your email address to continue using LENORY.' });
+    }
+
+    // Sync only verified users to storage (await to avoid race condition on first request)
     await ensureUserExists(user.userId, user.email, user.userMetadata);
 
     req.userId = user.userId;
     req.userEmail = user.email;
+    req.emailVerified = true;
     if (!applyAiPrivacyGateway(req, res)) return;
 
     // Every AI call made while handling this request follows the student's mode (Free/Paid).
@@ -232,7 +239,7 @@ export const supabaseAuth: RequestHandler = async (
 
 export const optionalSupabaseAuth: RequestHandler = async (
   req: AuthenticatedRequest,
-  _res: Response,
+  res: Response,
   next: NextFunction
 ) => {
   try {
@@ -246,9 +253,13 @@ export const optionalSupabaseAuth: RequestHandler = async (
     const user = await verifyToken(token);
 
     if (user) {
+      if (!user.emailConfirmedAt) {
+        return res.status(403).json({ code: 'EMAIL_NOT_VERIFIED', message: 'Please verify your email address to continue using LENORY.' });
+      }
       ensureUserExists(user.userId, user.email, user.userMetadata).catch(() => {});
       req.userId = user.userId;
       req.userEmail = user.email;
+      req.emailVerified = true;
     }
 
     next();

@@ -13,6 +13,18 @@ export default function AuthCallback() {
   useEffect(() => {
     const handleAuthCallback = async () => {
       try {
+        const queryParams = new URLSearchParams(window.location.search);
+        const authCode = queryParams.get('code');
+        if (authCode) {
+          const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(authCode);
+          if (exchangeError) { setError(exchangeError.message); setStatus('error'); return; }
+        }
+        const tokenHash = queryParams.get('token_hash');
+        const tokenType = queryParams.get('type');
+        if (tokenHash && tokenType) {
+          const { error: verifyError } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: tokenType as any });
+          if (verifyError) { setError(verifyError.message); setStatus('error'); return; }
+        }
         const hashParams = new URLSearchParams(window.location.hash.substring(1));
         const accessToken = hashParams.get('access_token');
         const refreshToken = hashParams.get('refresh_token');
@@ -41,6 +53,12 @@ export default function AuthCallback() {
         }
 
         if (session) {
+          const { data: { user: verifiedUser }, error: userError } = await supabase.auth.getUser();
+          if (userError || !verifiedUser || !(verifiedUser.email_confirmed_at || verifiedUser.confirmed_at)) {
+            setError('Your email has not been verified yet. Open the confirmation email and try again.');
+            setStatus('error');
+            return;
+          }
           // Save device session for future auto-login
           try {
             const resp = await fetch("/api/auth/save-device", {

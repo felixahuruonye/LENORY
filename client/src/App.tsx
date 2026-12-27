@@ -8,6 +8,7 @@ import { VoiceCallProvider } from "@/contexts/VoiceCallContext";
 import VoiceOrb from "@/components/VoiceOrb";
 import UpdateAvailableBanner from "@/components/UpdateAvailableBanner";
 import OfflineStatusBanner from "@/components/OfflineStatusBanner";
+import EmailVerificationGate from "@/components/EmailVerificationGate";
 import { useAuth } from "@/hooks/useAuth";
 import HeyLenoryButton from "@/components/HeyLenoryButton";
 import Landing from "@/pages/Landing";
@@ -62,7 +63,8 @@ import ComplaintsPage from "@/pages/admin/ComplaintsPage";
 import HistoryPage from "@/pages/admin/HistoryPage";
 
 function Router() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, emailVerified, user, resendVerificationEmail, refreshEmailVerification, signOut } = useAuth();
+  const [location] = useLocation();
 
   // Show loading state while checking auth
   if (isLoading) {
@@ -73,6 +75,19 @@ function Router() {
           <p className="text-muted-foreground">Loading...</p>
         </div>
       </div>
+    );
+  }
+
+  // A signed-in but unverified account cannot enter any product area. Keep the
+  // callback route accessible so Supabase can complete the verification flow.
+  if (isAuthenticated && !emailVerified && location !== "/auth/callback") {
+    return (
+      <EmailVerificationGate
+        email={user?.email || "your email address"}
+        onResend={resendVerificationEmail}
+        onRefresh={refreshEmailVerification}
+        onSignOut={signOut}
+      />
     );
   }
 
@@ -174,9 +189,9 @@ function Router() {
 }
 
 function GlobalVoiceButton() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, emailVerified } = useAuth();
   const [, navigate] = useLocation();
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated || !emailVerified) return null;
   return (
     <HeyLenoryButton
       onTranscript={(text) => {

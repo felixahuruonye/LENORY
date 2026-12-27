@@ -223,7 +223,7 @@ export default function Login() {
   const handleResendConfirmation = async () => {
     if (!unconfirmedEmail) return;
     try {
-      const { error } = await supabase.auth.resend({ type: 'signup', email: unconfirmedEmail });
+      const { error } = await supabase.auth.resend({ type: 'signup', email: unconfirmedEmail, options: { emailRedirectTo: `${window.location.origin}/auth/callback` } });
       if (error) {
         toast({ title: "Could not resend", description: error.message, variant: "destructive" });
       } else {

@@ -90,8 +90,8 @@ export default function Signup() {
       toast({ title: "Missing Fields", description: "Please fill in all fields.", variant: "destructive" });
       return;
     }
-    if (password.length < 6) {
-      toast({ title: "Password Too Short", description: "Password must be at least 6 characters.", variant: "destructive" });
+    if (password.length < 8) {
+      toast({ title: "Password Too Short", description: "Password must be at least 8 characters.", variant: "destructive" });
       return;
     }
     if (password !== confirmPassword) {
@@ -144,6 +144,7 @@ export default function Signup() {
       const { error } = await supabase.auth.resend({
         type: 'signup',
         email: signupEmail,
+        options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
       });
       if (error) {
         toast({ title: "Could not resend", description: error.message, variant: "destructive" });
@@ -172,7 +173,7 @@ export default function Signup() {
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Click the link in that email to confirm your account, then come back here to log in.
+              Open the link in that email to confirm your account. LENORY will finish signing you in.
             </p>
             <Button
               size="lg"
