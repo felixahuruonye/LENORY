@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
-import { ArrowLeft, Check, Zap, Crown, Coins, RefreshCcw, Star } from "lucide-react";
+import { ArrowLeft, Check, Zap, Coins, RefreshCcw, Star } from "lucide-react";
 
 const PRICING_TIERS = [
   {
@@ -20,7 +20,8 @@ const PRICING_TIERS = [
       "LENORY Free Mode for ordinary simple chat",
       "5 projects",
       "Basic Knowledge Base and learning workspace",
-      "Limited CBT and Study Plan generation",
+      "5 CBT and 5 Study Plan generations every 28 days",
+      "3 Knowledge Base uploads per minute",
       "3 image generations every 28 days",
       "3 image edits every 28 days",
       "3 Live AI sessions every 28 days",
@@ -258,7 +259,6 @@ export default function Pricing() {
 
               <CardHeader className="pb-4">
                 <div className="flex items-center gap-2 mb-2">
-                  {tier.id === "premium" && <Crown className="h-5 w-5 text-purple-500" />}
                   {tier.id === "pro" && <Zap className="h-5 w-5 text-blue-500" />}
                   {tier.id === "free" && <Coins className="h-5 w-5 text-muted-foreground" />}
                   <CardTitle className="text-2xl">{tier.name}</CardTitle>
