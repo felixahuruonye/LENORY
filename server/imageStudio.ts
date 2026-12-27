@@ -7,7 +7,7 @@ import { runFal } from "./falProvider";
 import { supabaseDb } from "./db";
 import { storage } from "./storage";
 import {
-  getFeatureCost, getOrCreateCredits, deductCredits,
+  getFeatureCost, getOrCreateCredits, reserveImageGeneration, settleImageGeneration,
   consumeFeatureTrial, claimTrialResetNotice, releaseFeatureTrial,
   type TrialFeature,
 } from "./creditsStore";
@@ -150,10 +150,23 @@ export async function releaseImageTrial(userId: string, gate: ImageGateSuccess):
   }
 }
 
-export async function chargeImages(userId: string, unit: number, n: number, serviceId = "image_operation"): Promise<void> {
-  if (n > 0 && unit > 0) {
-    await deductCredits(userId, unit * n, `image:${randomUUID()}`, `image:${serviceId}`);
-  }
+export async function reserveImageBilling(
+  userId: string, svc: ImageService, gate: ImageGateSuccess, count: number,
+): Promise<string | null> {
+  if (gate.admin || gate.trial || gate.unit <= 0) return null;
+  const requestId = randomUUID();
+  await reserveImageGeneration({
+    requestId, userId, serviceId: svc.id, modelId: svc.model || svc.id,
+    count, unitCredits: gate.unit, providerUsdEstimate: svc.providerUsd * count,
+  });
+  return requestId;
+}
+
+export async function settleImageBilling(
+  requestId: string | null, successfulCount: number, failureReason?: string,
+): Promise<void> {
+  if (!requestId) return;
+  await settleImageGeneration(requestId, successfulCount, failureReason);
 }
 
 export async function falKeyPresent(): Promise<boolean> {
