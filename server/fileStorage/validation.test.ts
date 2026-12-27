@@ -46,7 +46,7 @@ describe("actual file-storage validation implementation", () => {
       stableKey: "mutation-789",
     });
     assert.equal(first, second);
-    assert.match(first, /^user-123\\/folder-456\\/offline-mutation-789\\.png$/);
+    assert.match(first, /^user-123\/folder-456\/offline-mutation-789\.png$/);
   });
 
   it("rejects cross-user access using the actual owner-prefix guard", () => {
