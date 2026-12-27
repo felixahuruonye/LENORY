@@ -23,6 +23,7 @@ R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
 R2_BUCKET_NAME=
 R2_ENDPOINT=
+R2_PUBLIC_BASE_URL=
 R2_SIGNED_URL_TTL_SECONDS=300
 SUPABASE_STORAGE_BUCKET=lenory-kb-media
 ```
@@ -34,7 +35,7 @@ R2 stays inactive until these are set and approved. Default behaviour remains Su
 - Keys are owner-prefixed: `{userId}/{namespace}/...`
 - Ownership checks on download/delete/signed URL
 - MIME + extension validation, size limits, path traversal rejection
-- Private by default for new R2 objects; legacy KB media stays public-compatible
+- Private by default for new R2 objects. Public objects require an HTTPS `R2_PUBLIC_BASE_URL`; without it, public KB media stays on the legacy Supabase path. Never persist short-lived presigned URLs as permanent media links.
 
 ## Migration
 
