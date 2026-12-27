@@ -2,20 +2,11 @@ import type { RequestHandler, Request, Response, NextFunction } from 'express';
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 
-export function generateLenoryId(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let id = 'LRN-';
-  for (let i = 0; i < 6; i++) {
-    id += chars.charAt(crypto.randomInt(chars.length));
-  }
-  return id;
-}
-
 // Fail closed: device tokens must use a real secret. Never ship a hardcoded fallback.
 const DEVICE_SECRET = process.env.SESSION_SECRET || '';
 const DEVICE_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 
-export function createDeviceToken(payload: { userId: string; lenoryId: string; email: string }): string {
+export function createDeviceToken(payload: { userId: string; lenoryId?: string; email: string }): string {
   if (!DEVICE_SECRET || DEVICE_SECRET.length < 16) {
     throw new Error('SESSION_SECRET is required for device tokens (min 16 chars)');
   }
