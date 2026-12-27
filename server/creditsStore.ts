@@ -197,8 +197,6 @@ function logSupabaseError(context: string, error: any) {
 // day has started. This is the ONLY function that should read credit state.
 export async function getOrCreateCredits(userId: string, tier: string = "free"): Promise<CreditRecord> {
   const today = todayKey();
-  const limits = await getTierLimits(tier);
-
   if (!supabaseAdmin) {
     console.warn("⚠️ Supabase unavailable — using emergency in-memory credits fallback");
     return fallbackGetOrCreate(userId, tier);
@@ -334,7 +332,7 @@ export async function checkCreditGate(
 // Reset a user's monthly credit usage + restore their daily allowance (admin action).
 // Manually force a user's daily top-up right now (admin action), independent
 // of whether their calendar daily-reset window has actually elapsed.
-export async function resetDailyCredits(userId: string, tier: string): Promise<CreditRecord | null> {
+export async function resetDailyCredits(userId: string, _tier: string): Promise<CreditRecord | null> {
   const today = todayKey();
   if (!supabaseAdmin) {
     const rec = emergencyFallbackStore.get(userId);
@@ -577,8 +575,6 @@ export const DEFAULT_FEATURE_COSTS: Record<string, number> = {
   "live_ai_voice_gate": 0,
   "live_ai_turn_simple": 1,
   "live_ai_turn_tool": 5,
-  "voice_transcription_gate": 0,
-  "voice_transcription_per_5min": 0,
   "kb_folder_chat": 2,
   "kb_quiz": 3,
   "kb_flashcards": 2,
