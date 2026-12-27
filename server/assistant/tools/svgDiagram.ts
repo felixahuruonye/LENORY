@@ -5,6 +5,7 @@
  */
 import type { ToolContext, ToolResult } from "../types";
 import { saveImage } from "../../imageStudio";
+import { computeEquationSeries, type EquationInput } from "./mathExpression";
 
 const ESC = (s: string) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\'/g, "&#39;");
 
@@ -20,6 +21,11 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
   x_label?: string;
   y_label?: string;
   series?: { name: string; color?: string; points?: [number, number][]; values?: number[] }[];
+  equations?: EquationInput[];
+  x_min?: number;
+  x_max?: number;
+  samples?: number;
+  constants?: Record<string, number>;
   x_categories?: string[];
   rows?: string[][];         // for table
   nodes?: { id: string; label: string }[];  // for flowchart
@@ -30,6 +36,11 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
   if (!args || !["line_graph", "bar_chart", "scatter", "table", "flowchart", "pie_chart"].includes(args.kind)) {
     return invalid("Choose a supported diagram type and provide valid structured data.");
   }
+  if (args.equations && args.kind !== "line_graph") return invalid("Equations can only be used to generate line graphs.");
+  if (args.equations) {
+    try { args.series = computeEquationSeries(args.equations, args.x_min, args.x_max, args.samples, args.constants); }
+    catch (error: any) { return invalid(error?.message || "Equation could not be graphed."); }
+  }
   const seriesInput = Array.isArray(args.series) ? args.series : [];
   if (args.title && String(args.title).length > 140) return invalid("Diagram title is too long.");
   if (args.x_label && String(args.x_label).length > 80) return invalid("Horizontal axis label is too long.");
@@ -37,7 +48,7 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
   if (seriesInput.length > 8) return invalid("A diagram can contain at most eight data series.");
   if (args.kind === "line_graph" || args.kind === "scatter") {
     const points = seriesInput.flatMap((item) => Array.isArray(item.points) ? item.points : []);
-    if (!points.length || points.length > 400 || points.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) {
+    if (!points.length || points.length > 400 || seriesInput.some((item) => !Array.isArray(item.points) || !item.points.length) || points.some((p) => !Array.isArray(p) || p.length !== 2 || !Number.isFinite(p[0]) || !Number.isFinite(p[1]))) {
       return invalid("Graph data must contain between 1 and 400 finite coordinate pairs.");
     }
   }
@@ -46,6 +57,8 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
     if (!categories.length || categories.length > 40 || categories.some((item) => typeof item !== "string" || item.length > 48)) {
       return invalid("Chart categories must contain between 1 and 40 short labels.");
     }
+    if (!seriesInput.length || seriesInput.some((item) => !Array.isArray(item.values) || item.values.length !== categories.length)) return invalid("Each chart series must have one value for every category.");
+    if (args.kind === "pie_chart" && seriesInput.length !== 1) return invalid("Pie charts support exactly one data series.");
     const values = seriesInput.flatMap((item) => Array.isArray(item.values) ? item.values : []);
     if (!values.length || values.length > 320 || values.some((value) => !Number.isFinite(value))) {
       return invalid("Chart values must be finite numeric data.");
@@ -65,8 +78,9 @@ export async function toolGenerateDiagram(ctx: ToolContext, args: {
     const nodes = Array.isArray(args.nodes) ? args.nodes : [];
     const edges = Array.isArray(args.edges) ? args.edges : [];
     const ids = new Set(nodes.map((node) => node.id));
+    if (ids.size !== nodes.length) return invalid("Flowchart node IDs must be unique.");
     if (!nodes.length || nodes.length > 20 || edges.length > 40 || nodes.some((node) => !node.id || !node.label || node.label.length > 80) ||
-        edges.some((edge) => !ids.has(edge.from) || !ids.has(edge.to) || (edge.label || "").length > 80)) {
+        edges.some((edge) => !ids.has(edge.from) || !ids.has(edge.to) || edge.from === edge.to || (edge.label || "").length > 80)) {
       return invalid("Flowcharts need 1–20 labelled nodes and valid connections between them.");
     }
   }

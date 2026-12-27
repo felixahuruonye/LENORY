@@ -41,6 +41,8 @@ jobs:
         run: npm run check:server
       - name: File-storage implementation tests (blocking)
         run: npm run test:file-storage
+      - name: Deterministic SVG and equation-engine tests
+        run: npm run test:svg
       - name: Production build
         run: npm run build
       - name: Phase 1 function hardening migration contracts

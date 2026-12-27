@@ -60,3 +60,35 @@ test("rejects oversized tables and malformed flowcharts", async () => {
   assert.equal(table.success, false);
   assert.equal(flowchart.success, false);
 });
+
+import { computeEquationSeries } from "./mathExpression";
+
+test("computes exact line graph samples from a safe equation", () => {
+  const [line] = computeEquationSeries([{ name: "y = 2*x + 1", expression: "2*x+1" }], -2, 2, 5);
+  assert.deepEqual(line.points, [[-2, -3], [-1, -1], [0, 1], [1, 3], [2, 5]]);
+});
+
+test("computes physics equations with explicit constants and radians", () => {
+  const [trajectory] = computeEquationSeries(
+    [{ name: "vertical position", expression: "v0*sin(theta)*x - 0.5*g*x^2" }],
+    0, 2, 3, { v0: 20, theta: Math.PI / 4, g: 9.81 },
+  );
+  assert.equal(trajectory.points.length, 3);
+  assert.equal(trajectory.points[0][1], 0);
+  assert.ok(Math.abs(trajectory.points[1][1] - 9.2371) < 0.001);
+});
+
+test("rejects unsafe expressions, unknown variables and excessive samples", () => {
+  assert.throws(() => computeEquationSeries([{ name: "unsafe", expression: "globalThis.process" }]));
+  assert.throws(() => computeEquationSeries([{ name: "unknown", expression: "mystery*x" }]));
+  assert.throws(() => computeEquationSeries([{ name: "too many", expression: "x" }], -1, 1, 202));
+});
+
+test("tool can render a graph directly from an equation", async () => {
+  const result = await toolGenerateDiagram(ctx, {
+    kind: "line_graph", equations: [{ name: "linear", expression: "2*x+1" }],
+    x_min: -2, x_max: 2, samples: 5, title: "Equation graph",
+  });
+  assert.equal(result.success, true);
+  assert.match(String(result.data?.svg), /polyline/);
+});
