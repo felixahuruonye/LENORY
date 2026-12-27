@@ -931,7 +931,7 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
 When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
 `;
       if (isAdminUser && adminName) {
-        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${adminName} (${REAL_ADMIN_EMAIL}).`;
+        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${adminName} (authenticated admin account).`;
         // This import existed but was never actually called anywhere in
         // this file — meaning ADMIN MODE said "you're talking to the
         // admin" but injected ZERO real data. Faced with a request like
@@ -969,7 +969,7 @@ When a structured UI would help (comparisons, stats, study plans, checklists, mu
       if (isAdminUser) {
         systemMessage += `
 
-## 🔐 ADMIN-ONLY CAPABILITIES (ACTIVE — verified as ${REAL_ADMIN_EMAIL}):
+## 🔐 ADMIN-ONLY CAPABILITIES (ACTIVE — verified as an authorized administrator):
 You have FULL access to the system. You can:
 - View and manage all users, credits, and subscriptions
 - Access the Admin Panel at /admin
