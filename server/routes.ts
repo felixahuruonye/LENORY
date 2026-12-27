@@ -27,7 +27,7 @@ import { getLaneStatuses, isWebSearchExhausted, chatCompletionWithFailover } fro
 import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
-import { tryClaimReference } from "./paymentLedger";
+import { tryClaimReference, releasePaymentReference } from "./paymentLedger";
 import { supabaseAuth, requireAdmin, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
 import {
   chatWithAI,
@@ -3842,7 +3842,10 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
     const updated = await storage.updateUser(userId, { subscriptionTier: tierId, subscriptionExpiresAt: expiresAt, ...(customerEmail ? { paystackCustomerId: customerEmail } : {}) } as any);
     const persisted = !!updated && (updated as any).subscriptionTier === tierId;
-    if (!persisted) logAdminError("payments", `subscriptionTier did NOT persist for user ${userId} -> ${tierId} (ref ${reference})`);
+    if (!persisted) {
+      await releasePaymentReference(reference, "tier_upgrade", userId);
+      logAdminError("payments", `subscriptionTier did NOT persist for user ${userId} -> ${tierId} (ref ${reference})`);
+    }
     // Pro is a feature subscription, not a credit bundle. The shared wallet
     // remains separate and only receives credits through explicit purchases/grants.
     return persisted;
