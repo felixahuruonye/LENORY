@@ -54,6 +54,7 @@ import {
 import { analyzeFilesWithOpenRouterVision } from "./imageProviders";
 import { nanoid } from "nanoid";
 import { initializePayment, verifyPayment, convertNairaToKobo } from "./paystack";
+import { applyProPurchaseAtomic } from "./paymentLedger";
 import { nanoid as generateId } from "nanoid";
 
 import { registerChatRoutes } from "./replit_integrations/chat";
@@ -3789,42 +3790,32 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   app.post('/api/admin/reconcile-payment', supabaseAuth, async (req: any, res: Response) => {
     try {
-      const adminUser = await storage.getUser(req.userId);
-      if (adminUser?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Forbidden" });
       const { reference } = req.body;
-      if (!reference) return res.status(400).json({ message: "reference is required" });
-
-      const paystackResponse = await verifyPayment(reference);
-      if (!paystackResponse.status || paystackResponse.data?.status !== "success") {
-        return res.status(400).json({ message: "Paystack does not show this payment as successful", detail: paystackResponse.message });
+      if (!reference || typeof reference !== "string" || reference.length > 120) {
+        return res.status(400).json({ message: "A valid payment reference is required." });
       }
-      const tierId = paystackResponse.data.metadata?.tierId;
-      const userId = paystackResponse.data.metadata?.userId;
-      if (!tierId || !userId) {
-        return res.status(400).json({ message: "This payment has no tier/user metadata attached — can't determine what to grant." });
+      const verified = await verifyPayment(reference);
+      if (!verified.status || verified.data?.status !== "success" || verified.data.currency !== "NGN" || Number(verified.data.amount) !== 500000) {
+        return res.status(400).json({ message: "Only a successful ₦5,000 NGN LENORY Pro payment can be reconciled." });
+      }
+      const userId = String(verified.data.metadata?.userId || "");
+      const tierId = String(verified.data.metadata?.tierId || "");
+      if (!userId || tierId !== "pro") {
+        return res.status(400).json({ message: "Payment metadata does not match the LENORY Pro plan." });
       }
       const targetUser = await storage.getUser(userId);
-      if (!targetUser) return res.status(404).json({ message: `No user found with id ${userId}` });
-
-      const expiresAt = new Date();
-      expiresAt.setMonth(expiresAt.getMonth() + 1);
-      const updated = await storage.updateUser(userId, {
-        subscriptionTier: tierId,
-        subscriptionExpiresAt: expiresAt,
-        paystackCustomerId: paystackResponse.data.customer.email,
-      });
-      await getOrCreateCredits(userId, tierId);
-      // Don't re-add credits if this reference was already reconciled before (avoid double top-up)
-      res.json({
-        success: true,
-        userEmail: targetUser.email,
-        appliedTier: tierId,
-        subscriptionTierNowSaved: (updated as any)?.subscriptionTier === tierId,
-        note: "Tier applied. Credits were NOT re-added here to avoid double-crediting — use Adjust User Credits if they still need a manual top-up.",
-      });
+      if (!targetUser) return res.status(404).json({ message: "Account not found." });
+      const applied = await applyProPurchaseAtomic(userId, reference);
+      if (applied === "unavailable") {
+        return res.status(503).json({ message: "Payment verified, but the atomic subscription update could not be completed. Retry reconciliation." });
+      }
+      if (verified.data.customer?.email) {
+        await storage.updateUser(userId, { paystackCustomerId: verified.data.customer.email } as any).catch(() => {});
+      }
+      return res.json({ success: true, userEmail: targetUser.email, appliedTier: "pro", result: applied });
     } catch (error: any) {
       console.error("Reconcile payment error:", error);
-      res.status(500).json({ message: "Failed to reconcile payment", detail: error?.message });
+      return res.status(500).json({ message: "Failed to reconcile payment." });
     }
   });
 
@@ -3833,15 +3824,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   const applyTierUpgrade = async (userId: string, tierId: string, reference: string, customerEmail?: string): Promise<boolean> => {
     if (tierId !== "pro" || !supabaseAdmin) return false;
     try {
-      const { data, error } = await supabaseAdmin.rpc("apply_pro_purchase", {
-        p_user_id: userId,
-        p_reference: reference,
-      });
-      if (error) {
-        logAdminError("payments-pro-atomic-apply", error);
-        return false;
-      }
-      const result = Array.isArray(data) ? data[0] : data;
+      const result = await applyProPurchaseAtomic(userId, reference);
       const applied = result === "applied" || result === "duplicate";
       if (applied && customerEmail) {
         // Customer email is ancillary; the Pro entitlement and idempotency row

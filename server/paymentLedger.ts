@@ -2,6 +2,23 @@
 // wallet_ledger reference directly, so payment and wallet credit commit atomically.
 import { supabaseAdmin } from "./supabase";
 
+export async function applyProPurchaseAtomic(userId: string, reference: string): Promise<"applied" | "duplicate" | "unavailable"> {
+  if (!supabaseAdmin) return "unavailable";
+  try {
+    const { data, error } = await supabaseAdmin.rpc("apply_pro_purchase", { p_user_id: userId, p_reference: reference });
+    if (error) {
+      console.error("[paymentLedger] Atomic Pro purchase failed:", error.message);
+      return "unavailable";
+    }
+    const result = Array.isArray(data) ? data[0] : data;
+    return result === "applied" || result === "duplicate" ? result : "unavailable";
+  } catch (error: any) {
+    console.error("[paymentLedger] Atomic Pro purchase failed:", error?.message);
+    return "unavailable";
+  }
+}
+
+
 export type PaymentClaimResult = "claimed" | "duplicate" | "unavailable";
 
 export async function tryClaimReference(

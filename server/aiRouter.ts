@@ -31,34 +31,36 @@ interface ModelSpec {
 }
 
 // V1 has two user-facing modes. Ultra/OpenRouter remains deliberately disabled.
-// Free mode: Groq first, then only Gemini models with published free-tier availability.
+// Free mode: Groq only. It must never spill into a potentially billable Gemini model.
+// Paid mode: Gemini first, with Groq Qwen as fallback.
 // Paid mode: Gemini reasoning first, with Groq's vision-capable Qwen model as fallback.
 const M = (provider: ModelSpec["provider"], model: string, label: string): ModelSpec => ({ provider, model, label });
 const OSS120 = M("groq", "openai/gpt-oss-120b", "GPT-OSS 120B");
 const QWEN = M("groq", "qwen/qwen3.8-27b", "Qwen3.8 27B");
 const OSS20 = M("groq", "openai/gpt-oss-20b", "GPT-OSS 20B");
 const G38 = M("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash");
-const G36 = M("gemini", "gemini-3.6-flash", "Gemini 3.6 Flash");
 const G35L = M("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite");
 const G31L = M("gemini", "gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite");
 export type ChatLane = "ultra" | "fast" | "vision";
 export const LANE_ORDER: Record<ChatLane, { heavy: ModelSpec[]; simple: ModelSpec[] }> = {
   ultra: { heavy: [], simple: [] },
   fast: {
-    heavy: [OSS120, QWEN, OSS20, G35L, G31L, G38, G36],
-    simple: [OSS20, QWEN, OSS120, G35L, G31L, G38, G36],
+    heavy: [OSS120, QWEN, OSS20],
+    simple: [OSS20, QWEN, OSS120],
   },
   vision: {
-    heavy: [G38, G36, G35L, G31L, QWEN],
-    simple: [G35L, G38, G31L, G36, QWEN],
+    heavy: [G38, G35L, G31L, QWEN],
+    simple: [G35L, G38, G31L, QWEN],
   },
 };
 
 /** Ordered Gemini model ids for vision/files/video (env override first). */
 export function geminiModelCandidates(heavy = false): string[] {
-  const env = [process.env.GEMINI_VISION_MODEL, process.env.GEMINI_CHAT_MODEL, process.env.GEMINI_MODEL].filter(Boolean) as string[];
+  const retiredGeminiModel = /^(gemini-2\\.0-|gemini-2\\.5-|gemini-3\\.6-|gemini-3\\.7-)/i;
+  const env = [process.env.GEMINI_VISION_MODEL, process.env.GEMINI_CHAT_MODEL, process.env.GEMINI_MODEL]
+    .filter((id): id is string => !!id && !retiredGeminiModel.test(id));
   const chain = laneChain("vision", heavy).filter((s) => s.provider === "gemini").map((s) => s.model);
-  const extras = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+  const extras = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
   const out: string[] = [];
   for (const id of [...env, ...chain, ...extras]) {
     if (id && !out.includes(id)) out.push(id);

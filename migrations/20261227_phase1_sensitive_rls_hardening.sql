@@ -144,3 +144,87 @@ CREATE POLICY "Admins can access verification documents"
     bucket_id = 'verification-documents'
     AND public.has_role(auth.uid(), 'admin'::public.app_role)
   );
+
+
+-- SECURITY DEFINER RPC review:
+-- These two functions do not need anonymous callers. Their callers are
+-- authenticated LENORY users; remove inherited PUBLIC/anon execution.
+REVOKE EXECUTE ON FUNCTION public.track_search(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.track_search(text) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.record_public_post_view(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.record_public_post_view(text) TO authenticated;
+
+-- Public profile previews/referral lookup intentionally remain anonymous,
+-- but accept only a meaningful UUID prefix to prevent wildcard/short-prefix
+-- enumeration of profile records.
+CREATE OR REPLACE FUNCTION public.get_public_profile_preview(p_id_prefix text)
+RETURNS TABLE(username text, avatar_url text, bio text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+  SELECT up.username, up.avatar_url, up.bio
+  FROM public.user_profiles AS up
+  WHERE p_id_prefix ~ '^[0-9a-fA-F-]{8,36}$'
+    AND lower(up.id::text) LIKE lower(p_id_prefix) || '%'
+  LIMIT 1;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.resolve_referrer(p_id_prefix text)
+RETURNS TABLE(id uuid, username text, avatar_url text, bio text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+  SELECT up.id, up.username, up.avatar_url, up.bio
+  FROM public.user_profiles AS up
+  WHERE p_id_prefix ~ '^[0-9a-fA-F-]{8,36}$'
+    AND lower(up.id::text) LIKE lower(p_id_prefix) || '%'
+  LIMIT 1;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.track_search(search_keyword text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+DECLARE
+  v_keyword text;
+BEGIN
+  v_keyword := left(trim(regexp_replace(coalesce(search_keyword, ''), '[[:cntrl:]]', '', 'g')), 120);
+  IF v_keyword = '' THEN RETURN; END IF;
+  INSERT INTO public.search_trends (keyword, search_count, last_search_at)
+  VALUES (v_keyword, 1, now())
+  ON CONFLICT (keyword) DO UPDATE
+    SET search_count = public.search_trends.search_count + 1,
+        last_search_at = now();
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.record_public_post_view(p_post_id text)
+RETURNS json
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $function$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.posts WHERE id = p_post_id AND status = 'approved'
+  ) THEN
+    RETURN json_build_object('success', false, 'error', 'Post not found');
+  END IF;
+  RETURN json_build_object('success', true, 'counted', false, 'reason', 'login_required_for_profile_view_count');
+END;
+$function$;
+
+COMMENT ON FUNCTION public.get_available_tasks() IS
+  'Intentional anonymous read-only endpoint: returns only enabled public task-provider display configuration, never provider secrets.';
+COMMENT ON FUNCTION public.resolve_founder_account() IS
+  'Intentional anonymous read-only endpoint: returns the public founder profile only.';
+COMMENT ON FUNCTION public.get_public_profile_preview(text) IS
+  'Intentional anonymous read-only endpoint: UUID prefix must be at least 8 characters; returns public profile fields only.';
+COMMENT ON FUNCTION public.resolve_referrer(text) IS
+  'Intentional anonymous read-only referral lookup: UUID prefix must be at least 8 characters; returns public profile fields only.';
