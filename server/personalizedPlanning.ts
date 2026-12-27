@@ -28,7 +28,7 @@ export interface StudyTask {
   topic: string;
   activity: "lesson" | "practice" | "quiz" | "revision" | "mockexam";
   durationMinutes: number;
-  difficulty: difficultyFor("easy") | "medium" | "hard";
+  difficulty: "easy" | "medium" | "hard";
   priority: "high" | "medium" | "low";
   completed: boolean;
 }
