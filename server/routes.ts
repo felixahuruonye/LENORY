@@ -19,7 +19,7 @@ import { laneUnavailableMessage } from "./laneContext";
 import { IMAGE_SERVICES, imageCostKey, imageOnKey } from "./imageDefaults";
 import { stabilityBalance } from "./imageStudio";
 import { getJobStats, trackJob } from "./jobStats";
-import { getLaneProfile, saveLane, laneCost, isHeavyJob } from "./assistant/lanes";
+import { getLaneProfile, saveLane, classifyChatTask } from "./assistant/lanes";
 import { prefsBlockFor, loadMemoryPrefs, saveMemoryPrefs, PREF_FIELDS, buildPrefsBlock } from "./assistant/memoryPrefs";
 import { loadUserCapabilities, saveUserCapabilities, DEFAULT_CAPABILITIES, sanitizeCapabilities, capabilityAvailability } from "./assistant/capabilities";
 import { runToolAgent } from "./assistant/agentLoop";
@@ -939,6 +939,9 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       // inside try, then read after the catch → ReferenceError on EVERY message
       // ("Failed to send message") even when the model answered successfully.
       let agentRes: any = null;
+      let chargedCost = 0;
+      const chargeReference = `chat:${requestId}`;
+      let providerCompleted = false;
 
       if (examResults.length > 0) {
         const lastExam = examResults[0];
@@ -952,58 +955,67 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       if (extraContext) {
         systemMessage += `\n\n## ADDITIONAL CONTEXT:\n${extraContext}`;
       }
-      const realUserTier = (user as any)?.subscriptionTier || 'free';
-      // Only Premium (or admin) unlocks Ultra-mode models (Claude Sonnet 5, GPT-5.1,
-      // DeepSeek V4, Grok 4 — the most expensive models in the stack). Pro is
-      // capped at Fast (Groq). This used to also allow 'pro', letting any Pro
-      // user use the most expensive models for the price of the cheapest paid plan.
-      const canUseAdvanced = realUserTier === 'premium' || isAdminUser;
-      isAdvanced = !!isAdvanced && canUseAdvanced;
-      if (isAdvanced) {
-        systemMessage += `\n\n## ADVANCED MODE:\nYou are acting as a Technical/Project Specialist. Provide deep analysis, accurate solutions, and help with complex technical tasks.`;
-      }
-
-      // ─── Tier-aware credit check ──────────────────────────────────────────
-      // Previously a flat 1 credit (2nd doc §3b): a cheap Fast/Groq message and
-      // an expensive Ultra/OpenRouter message — especially with several
-      // thousand extra tokens of Knowledge Base folder context injected —
-      // cost the same 1 credit even though their real API cost differs by
-      // 10-100x. Ultra messages now cost more, and a linked KB folder adds a
-      // surcharge on top since it injects extra tokens into every message in
-      // that session, not just this one.
+      const realUserTier = (user as any)?.subscriptionTier || "free";
       systemMessage += NIGERIAN_WRITING_POLICY + (await prefsBlockFor(userId));
 
-      // --- Model lane: the student's exact choice (Ultra / Fast / Vision / Search) ---
-      // Nobody bypasses provider limits, admins included: if the chosen lane is resting
-      // we say exactly when it works again and charge nothing.
+      // The browser may request either legacy lane ID or the new user-facing mode.
       const laneProfile = (req as any).laneProfile || (await getLaneProfile(userId, user));
-      const wantedLane = String(req.body?.model || "").replace(/^lenory-/, "");
-      // The student's plan decides which modes they may use (free: Vision, pro: +Fast, premium/admin: +Ultra).
-      let laneId: "ultra" | "fast" | "vision" = (["ultra", "fast", "vision"].includes(wantedLane) && laneProfile.allowed.includes(wantedLane as any) ? wantedLane : laneProfile.lane) as any;
+      const wantedLane = String(req.body?.model || "").replace(/^lenory-/i, "").trim().toLowerCase();
+      if (wantedLane === "ultra") {
+        return res.status(403).json({ success: false, code: "MODE_DISABLED", message: "LENORY Ultra is disabled in V1." });
+      }
+      const requestedPaid = ["paid", "paid mode", "paid_mode", "vision"].includes(wantedLane);
+      const requestedFree = ["free", "free mode", "free_mode", "fast"].includes(wantedLane);
+      if (requestedPaid && !laneProfile.allowed.includes("vision")) {
+        return res.status(403).json({ success: false, code: "PAID_MODE_REQUIRED", message: "LENORY Paid Mode requires an active Pro subscription or a positive credit balance. Free Mode is still available." });
+      }
+      const laneId: "fast" | "vision" = requestedPaid ? "vision" : requestedFree ? "fast" : (laneProfile.lane === "vision" && laneProfile.allowed.includes("vision") ? "vision" : "fast");
+      const hasMedia = !!(req.body?.attachments?.length);
+      const hasKbContext = !!kbFolderContext;
+      const taskLevel = classifyChatTask({
+        question: content,
+        hasMedia,
+        hasKbContext,
+        isLongPaste: !!isLongPaste,
+        extraContext: extraContext || "",
+      });
+
+      if (laneId === "fast" && taskLevel !== "simple") {
+        return res.status(402).json({
+          success: false,
+          code: "PAID_MODE_REQUIRED",
+          taskLevel,
+          message: "This is a " + taskLevel + " task. LENORY Free Mode is for ordinary chat; switch to LENORY Paid Mode and use credits for heavier work.",
+        });
+      }
+
       const laneInfo = getLaneStatuses().find((l) => l.lane === laneId)!;
       const resting = laneUnavailableMessage(laneId);
-      // Provider limits apply to everyone, admins included. Nothing is charged while a mode rests.
-      // Answer with a real HTTP status before the stream opens, so the chat client can
-      // show the lane error instead of treating a half-open stream as a dead Send button.
       if (!laneInfo?.available) {
         return res.status(429).json({ success: false, code: "LANE_UNAVAILABLE", lane: laneId, label: laneInfo?.label || laneId, reason: laneInfo?.reason, resetsAt: laneInfo?.resetsAt, resetsInSeconds: laneInfo?.resetsInSeconds, message: resting });
       }
-      // Bind THIS message's lane into ALS so nested AI calls (Gemini/Groq/OpenRouter)
-      // follow the selector, not a stale saved profile from auth middleware.
       try {
         const { laneContext } = await import("./laneContext");
         laneContext.enterWith({ lane: laneId, userId });
       } catch {}
-      const [simpleCost, heavyCost, kbExtra, pasteExtra] = await Promise.all([laneCost(laneId, false), laneCost(laneId, true), getFeatureCost("chat_kb_context_extra"), getFeatureCost("chat_long_paste_extra")]);
 
-      const hasKbContext = !!kbFolderContext;
-      const totalCost = simpleCost + (hasKbContext ? kbExtra : 0) + (isLongPaste ? pasteExtra : 0);
-      if (user?.email !== REAL_ADMIN_EMAIL) {
+      // One charge per paid-mode task. KB/paste context is included in the task
+      // classification, so the user is never hit with surprise stacked surcharges.
+      const totalCost = laneId === "vision" ? await getFeatureCost(`chat_vision_${taskLevel}`) : 0;
+      if (user?.email !== REAL_ADMIN_EMAIL && totalCost > 0) {
         const credits = await getOrCreateCredits(userId, realUserTier);
         if (credits.balance < totalCost) {
-          return res.status(402).json({ message: "Insufficient credits", error: "INSUFFICIENT_CREDITS", balance: credits.balance });
+          return res.status(402).json({ success: false, message: "Insufficient credits", error: "INSUFFICIENT_CREDITS", balance: credits.balance, cost: totalCost, taskLevel });
         }
-        await deductCredits(userId, totalCost);
+        try {
+          await deductCredits(userId, totalCost, chargeReference, `chat_paid_${taskLevel}`);
+          chargedCost = totalCost;
+        } catch (debitError: any) {
+          if (/insufficient credits/i.test(String(debitError?.message || ""))) {
+            return res.status(402).json({ success: false, message: "Your balance changed before this task started. Top up to continue.", error: "INSUFFICIENT_CREDITS" });
+          }
+          return res.status(503).json({ success: false, message: "Wallet temporarily unavailable. No AI task was started.", error: "WALLET_UNAVAILABLE" });
+        }
       }
       openStream();
       sendStatus("thinking", 5);
@@ -1057,7 +1069,12 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             tier,
             lane: laneId,
             strictLane: true,
-            capabilities: sanitizeCapabilities(req.body?.capabilities),
+            capabilities: laneId === "fast" ? {
+              webSearch: false, fileCreation: false, artifacts: false, memory: false,
+              knowledgeBase: false, toolAccess: "on_demand", kbWrite: false,
+              codeExecution: false, projects: false, imageGeneration: false,
+              lenoryActions: false, browserAutomation: false, requireApprovalForSensitive: true,
+            } : sanitizeCapabilities(req.body?.capabilities),
             sessionId,
             onStatus: (st, d) => sendStatus(st, 6, d),
             // Defer painting for answer-sensitive turns until after verification.
@@ -1074,6 +1091,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           });
           try { res.off?.("close", onClientClose); } catch {}
           perf.generationDone = Date.now();
+          providerCompleted = !!String(agentRes?.answer || "").trim() && !agentRes?.cancelled;
           endJob(true);
           } catch (agentErr) { endJob(false); throw agentErr; }
           const result = { text: agentRes.answer, modelUsed: agentRes.modelUsed };
@@ -1083,10 +1101,6 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           searchSources = agentRes.citations.map((c: { title: string; url: string; snippet?: string }) => ({ title: c.title, link: c.url, snippet: c.snippet || "" }));
           aiResponse = result.text;
           modelUsedForLog = result.modelUsed;
-          // Charge by what the job really was: tools / several steps / long work = heavy price.
-          if (user?.email !== REAL_ADMIN_EMAIL && isHeavyJob({ toolsUsed: agentRes.toolsUsed, steps: agentRes.steps, question: content, answer: aiResponse, hasMedia: !!(req.body?.attachments?.length) }) && heavyCost > simpleCost) {
-            try { await deductCredits(userId, heavyCost - simpleCost); } catch {}
-          }
           if (!aiResponse || aiResponse.trim() === "") aiResponse = "I received your message but had trouble formulating a response. Please try again.";
 
           // PASS 2 — independent verification, same model tier the user
@@ -1153,6 +1167,20 @@ Please try again. Your selected mode is still available unless Admin → Provide
           }
         }
       }
+      if (chargedCost > 0 && !providerCompleted) {
+        try {
+          await addCredits(userId, chargedCost, realUserTier, true, {
+            eventType: "refund",
+            reference: `refund:${chargeReference}`,
+            feature: "chat_paid_task_failure_refund",
+            metadata: { originalReference: chargeReference, taskLevel: "paid", reason: "provider_failed_or_empty" },
+          });
+          chargedCost = 0;
+        } catch (refundError) {
+          logAdminError("chat-wallet-refund", refundError);
+        }
+      }
+
       // If verification deferred streaming, deliver the verified final answer now.
       // If native tokens already painted, do not re-emit (would duplicate / contradict).
       if (wantsStream && streamOpen && !clientGone) {
