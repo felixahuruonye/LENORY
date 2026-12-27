@@ -162,10 +162,11 @@ GRANT EXECUTE ON FUNCTION public.apply_wallet_transaction(text, integer, text, t
 -- Three separate rolling 28-day Free trial counters: generation, editing and Live AI.
 CREATE TABLE IF NOT EXISTS public.feature_trial_usage (
   user_id text NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  feature text NOT NULL CHECK (feature IN ('image_generation', 'image_edit', 'live_ai')),
+  feature text NOT NULL CHECK (feature IN ('image_generation', 'image_edit', 'live_ai', 'cbt_generation', 'study_plan_generation')),
   used_count integer NOT NULL DEFAULT 0 CHECK (used_count >= 0),
   window_started_at timestamptz NOT NULL DEFAULT now(),
   resets_at timestamptz NOT NULL DEFAULT (now() + interval '28 days'),
+  reset_notice_sent_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, feature)
 );
@@ -173,11 +174,30 @@ ALTER TABLE public.feature_trial_usage ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.feature_trial_usage FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.feature_trial_usage TO service_role;
 
+-- Trial policy is admin-configurable; the initial Free allowance is three
+-- generations, three edits and three Live AI sessions per rolling 28 days.
+CREATE TABLE IF NOT EXISTS public.feature_trial_config (
+  feature text PRIMARY KEY CHECK (feature IN ('image_generation', 'image_edit', 'live_ai', 'cbt_generation', 'study_plan_generation')),
+  free_limit integer NOT NULL CHECK (free_limit >= 0),
+  window_days integer NOT NULL CHECK (window_days >= 1),
+  enabled boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.feature_trial_config ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.feature_trial_config FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.feature_trial_config TO service_role;
+
+INSERT INTO public.feature_trial_config (feature, free_limit, window_days, enabled) VALUES
+  ('image_generation', 3, 28, true),
+  ('image_edit', 3, 28, true),
+  ('live_ai', 3, 28, true),
+  ('cbt_generation', 5, 28, true),
+  ('study_plan_generation', 5, 28, true)
+ON CONFLICT (feature) DO NOTHING;
+
 CREATE OR REPLACE FUNCTION public.consume_feature_trial(
   p_user_id text,
-  p_feature text,
-  p_limit integer DEFAULT 3,
-  p_window_days integer DEFAULT 28
+  p_feature text
 )
 RETURNS TABLE (allowed boolean, used_count integer, resets_at timestamptz)
 LANGUAGE plpgsql
@@ -185,18 +205,30 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
+  v_limit integer;
+  v_window_days integer;
+  v_enabled boolean;
   v_used integer;
   v_resets timestamptz;
 BEGIN
   IF p_user_id IS NULL OR btrim(p_user_id) = '' THEN RAISE EXCEPTION 'user_id is required'; END IF;
-  IF p_feature NOT IN ('image_generation', 'image_edit', 'live_ai') THEN RAISE EXCEPTION 'unsupported trial feature'; END IF;
-  IF p_limit < 1 OR p_window_days < 1 THEN RAISE EXCEPTION 'trial limit and window must be positive'; END IF;
+  IF p_feature NOT IN ('image_generation', 'image_edit', 'live_ai', 'cbt_generation', 'study_plan_generation') THEN RAISE EXCEPTION 'unsupported trial feature'; END IF;
+
+  SELECT free_limit, window_days, enabled
+  INTO v_limit, v_window_days, v_enabled
+  FROM public.feature_trial_config
+  WHERE feature = p_feature;
+
+  IF NOT FOUND OR NOT v_enabled OR v_limit = 0 THEN
+    RETURN QUERY SELECT false, 0, NULL::timestamptz;
+    RETURN;
+  END IF;
 
   INSERT INTO public.feature_trial_usage (user_id, feature)
   VALUES (p_user_id, p_feature)
   ON CONFLICT (user_id, feature) DO NOTHING;
 
-  SELECT used_count, feature_trial_usage.resets_at
+  SELECT feature_trial_usage.used_count, feature_trial_usage.resets_at
   INTO v_used, v_resets
   FROM public.feature_trial_usage
   WHERE user_id = p_user_id AND feature = p_feature
@@ -204,13 +236,14 @@ BEGIN
 
   IF v_resets <= now() THEN
     v_used := 0;
-    v_resets := now() + make_interval(days => p_window_days);
+    v_resets := now() + make_interval(days => v_window_days);
     UPDATE public.feature_trial_usage
-    SET used_count = 0, window_started_at = now(), resets_at = v_resets, updated_at = now()
+    SET used_count = 0, window_started_at = now(), resets_at = v_resets,
+        reset_notice_sent_at = NULL, updated_at = now()
     WHERE user_id = p_user_id AND feature = p_feature;
   END IF;
 
-  IF v_used >= p_limit THEN
+  IF v_used >= v_limit THEN
     RETURN QUERY SELECT false, v_used, v_resets;
     RETURN;
   END IF;
@@ -224,5 +257,49 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.consume_feature_trial(text, text, integer, integer) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.consume_feature_trial(text, text, integer, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.consume_feature_trial(text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.consume_feature_trial(text, text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.release_feature_trial(
+  p_user_id text,
+  p_feature text,
+  p_resets_at timestamptz
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  UPDATE public.feature_trial_usage
+  SET used_count = GREATEST(0, used_count - 1), updated_at = now()
+  WHERE user_id = p_user_id AND feature = p_feature
+    AND resets_at = p_resets_at AND used_count > 0;
+  RETURN FOUND;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.release_feature_trial(text, text, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.release_feature_trial(text, text, timestamptz) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_trial_reset_notice(
+  p_user_id text,
+  p_feature text,
+  p_resets_at timestamptz
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  UPDATE public.feature_trial_usage
+  SET reset_notice_sent_at = now(), updated_at = now()
+  WHERE user_id = p_user_id AND feature = p_feature
+    AND resets_at = p_resets_at AND reset_notice_sent_at IS NULL;
+  RETURN FOUND;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.claim_trial_reset_notice(text, text, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_trial_reset_notice(text, text, timestamptz) TO service_role;
