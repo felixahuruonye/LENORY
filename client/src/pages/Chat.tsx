@@ -1580,7 +1580,7 @@ export default function Chat() {
     if (!allowed) return null;
     const selected = modelId.replace("lenory-", "");
     const lane = selected === "free" ? "fast" : selected === "paid" ? "vision" : selected;
-    if (allowed.includes(lane)) return null;
+    if (allowed.some((allowedLane) => allowedLane === lane)) return null;
     return lane === "vision" ? "Requires Pro or purchased credits" : "Unavailable";
   };
 
