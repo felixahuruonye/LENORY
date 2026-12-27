@@ -24,7 +24,7 @@ export default function AdvancedChat() {
   // Use Supabase hooks for faster data loading
   const { data: sessions = [], isLoading: sessionsLoading } = useChatSessions();
   const { data: projects = [] } = useProjects();
-  const projectRows = projects as Array<{ id: string; name: string; description?: string | null }>;
+  const projectRows = projects as unknown as Array<{ id: string; name: string; description?: string | null }>;
   const createSessionMutation = useCreateChatSession();
 
   useEffect(() => {
