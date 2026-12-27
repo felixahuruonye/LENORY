@@ -111,3 +111,26 @@ Target UX: **Login with LENORY** on `auth.lenory.ai` (OIDC-style, PKCE, state, n
 ## 8. Tests
 
 See `server/security/phase1.security.test.mjs` — source-contract tests that inspect the actual route, auth, and storage implementation. These are static regression checks, not a substitute for runtime integration tests or a production smoke test.
+
+
+## Live database audit — 2026-12-27
+
+The production Supabase project was inspected read-only before preparing the final migration.
+
+Confirmed issues:
+- `public.user_credits` had a policy named `Service role can do anything` whose role was actually `public` and whose predicate was `true`; it allowed client writes. A second policy allowed users to update their own balance.
+- `public.users` had an `ALL` policy for the current user, allowing a user to modify their own `role`, `subscription_tier`, and other protected fields.
+- `public.active_users_view` used SECURITY DEFINER semantics and exposed active user fields without applying the caller's base-table RLS.
+- `public.execute_admin_sql(text)` was executable by anonymous and authenticated roles and did not verify an admin identity.
+- Several SECURITY DEFINER functions that move balances or process external reward callbacks were executable by client roles.
+- The Supabase advisor reported 99 SECURITY DEFINER functions. The count includes trigger functions; the migration applies a role allowlist rather than treating every function as an exposed RPC.
+
+The accompanying migration:
+- Changes `users` to self-read plus limited profile-column updates; service role retains server writes.
+- Makes `user_credits` server-write-only, with self-read for authenticated users.
+- Sets `active_users_view` to SECURITY INVOKER.
+- Restricts admin SQL, maintenance, payment and reward callbacks to service_role.
+- Adds authenticated viewer checks and ownership/price validation to paid-view functions.
+- Removes anonymous execution from SECURITY DEFINER functions by default, then explicitly restores only approved public read/telemetry RPCs.
+
+The migration is additive to user data; it changes policies, grants and function guards only. It must pass the migration and Phase 1 verification checks before deployment.
