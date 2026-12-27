@@ -457,13 +457,14 @@ export async function hasPurchasedCreditPack(userId: string, minimumCredits: num
   }
 }
 
-export type TrialFeature = "image_generation" | "image_edit" | "live_ai" | "cbt_generation" | "study_plan_generation";
+export type TrialFeature = "image_generation" | "image_edit" | "image_full_generation" | "live_ai" | "cbt_generation" | "study_plan_generation";
 export interface TrialUsageResult { allowed: boolean; usedCount: number; resetsAt: string | null }
 export interface TrialConfig { feature: TrialFeature; freeLimit: number; windowDays: number; enabled: boolean }
 
 export const DEFAULT_TRIAL_CONFIG: TrialConfig[] = [
   { feature: "image_generation", freeLimit: 3, windowDays: 28, enabled: true },
   { feature: "image_edit", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "image_full_generation", freeLimit: 1, windowDays: 7, enabled: true },
   { feature: "live_ai", freeLimit: 3, windowDays: 28, enabled: true },
   { feature: "cbt_generation", freeLimit: 5, windowDays: 28, enabled: true },
   { feature: "study_plan_generation", freeLimit: 5, windowDays: 28, enabled: true },
