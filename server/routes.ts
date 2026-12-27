@@ -193,8 +193,8 @@ function getGitHubAuthUrl(userId: string): string {
 export async function registerRoutes(app: Express): Promise<Server> {
   // Every endpoint under /api/admin is privileged. Apply one shared guard
   // before any route module registers handlers, so newly added admin routes
-  // cannot accidentally omit authorization. Individual handlers may retain
-  // supabaseAuth; it safely short-circuits after this mount-level auth pass.
+  // cannot accidentally omit authorization. Existing per-route authentication
+  // remains in place as defense in depth (it performs its own token check).
   app.use("/api/admin", supabaseAuth, requireAdmin);
 
   registerKbRoutes(app);
