@@ -27,7 +27,7 @@ import { getLaneStatuses, isWebSearchExhausted, chatCompletionWithFailover } fro
 import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
-import { tryClaimReference, releasePaymentReference } from "./paymentLedger";
+import { supabaseAdmin } from "./supabase";
 import { supabaseAuth, requireAdmin, createDeviceToken, verifyDeviceToken, createWebSocketTicket, verifyWebSocketTicket } from "./supabaseAuth";
 import {
   chatWithAI,
@@ -3874,23 +3874,28 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   // One place that applies a paid plan. Safe to call from the redirect check, the webhook and the
   // background sync: the plan is always (re)applied, credits are added only ONCE per payment reference.
   const applyTierUpgrade = async (userId: string, tierId: string, reference: string, customerEmail?: string): Promise<boolean> => {
-    if (tierId !== "pro") return false; // Premium is retired for new V1 purchases.
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    const claim = await tryClaimReference(reference, "tier_upgrade", userId, 0);
-    if (claim === "unavailable") return false;
-    if (claim === "duplicate") {
-      // A repeated callback/webhook must never extend the same 30-day purchase again.
-      return true;
+    if (tierId !== "pro" || !supabaseAdmin) return false;
+    try {
+      const { data, error } = await supabaseAdmin.rpc("apply_pro_purchase", {
+        p_user_id: userId,
+        p_reference: reference,
+      });
+      if (error) {
+        logAdminError("payments-pro-atomic-apply", error);
+        return false;
+      }
+      const result = Array.isArray(data) ? data[0] : data;
+      const applied = result === "applied" || result === "duplicate";
+      if (applied && customerEmail) {
+        // Customer email is ancillary; the Pro entitlement and idempotency row
+        // have already committed atomically in Postgres.
+        await storage.updateUser(userId, { paystackCustomerId: customerEmail } as any).catch(() => {});
+      }
+      return applied;
+    } catch (error) {
+      logAdminError("payments-pro-atomic-apply", error);
+      return false;
     }
-    const updated = await storage.updateUser(userId, { subscriptionTier: tierId, subscriptionExpiresAt: expiresAt, ...(customerEmail ? { paystackCustomerId: customerEmail } : {}) } as any);
-    const persisted = !!updated && (updated as any).subscriptionTier === tierId;
-    if (!persisted) {
-      await releasePaymentReference(reference, "tier_upgrade", userId);
-      logAdminError("payments", `subscriptionTier did NOT persist for user ${userId} -> ${tierId} (ref ${reference})`);
-    }
-    // Pro is a feature subscription, not a credit bundle. The shared wallet
-    // remains separate and only receives credits through explicit purchases/grants.
-    return persisted;
   };
   // Payments we started but have not confirmed yet (covers a missed webhook or a broken redirect)
   const pendingPayments = async (userId: string) => (await storage.getMemoryEntriesByUser(userId)).filter((r: any) => r.type === "payment_pending");
@@ -3905,9 +3910,9 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         const age = Date.now() - new Date(row.createdAt || row.data?.at || Date.now()).getTime();
         let v: any;
         try { v = await verifyPayment(ref); } catch { continue; }
-        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId) {
-          const ok = await applyTierUpgrade(userId, v.data.metadata.tierId, ref, v.data.customer?.email);
-          if (ok) { applied = v.data.metadata.tierId; await storage.deleteMemoryEntry(userId, row.id); }
+        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId === "pro" && v.data.currency === "NGN" && Number(v.data.amount) === 500000) {
+          const ok = await applyTierUpgrade(userId, "pro", ref, v.data.customer?.email);
+          if (ok) { applied = "pro"; await storage.deleteMemoryEntry(userId, row.id); }
         } else if (age > 3 * 86400_000 || v?.data?.status === "failed" || v?.data?.status === "abandoned") {
           await storage.deleteMemoryEntry(userId, row.id);
         }
