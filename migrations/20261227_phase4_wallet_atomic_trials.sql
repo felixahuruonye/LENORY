@@ -48,6 +48,56 @@ UPDATE public.users
 SET subscription_tier = 'pro', updated_at = now()
 WHERE lower(coalesce(subscription_tier, '')) = 'premium';
 
+-- Pro payment idempotency and entitlement update commit in one transaction.
+-- A duplicate verified reference never adds another 30 days.
+CREATE OR REPLACE FUNCTION public.apply_pro_purchase(
+  p_user_id text,
+  p_reference text
+)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $
+DECLARE
+  v_existing public.processed_payment_references%ROWTYPE;
+  v_inserted integer;
+BEGIN
+  IF p_user_id IS NULL OR btrim(p_user_id) = '' OR p_reference IS NULL OR btrim(p_reference) = '' THEN
+    RAISE EXCEPTION 'user_id and payment reference are required';
+  END IF;
+
+  INSERT INTO public.processed_payment_references (reference, purpose, user_id, amount)
+  VALUES (p_reference, 'tier_upgrade', p_user_id, 500000)
+  ON CONFLICT (reference) DO NOTHING;
+  GET DIAGNOSTICS v_inserted = ROW_COUNT;
+
+  IF v_inserted = 0 THEN
+    SELECT * INTO v_existing
+    FROM public.processed_payment_references
+    WHERE reference = p_reference;
+    IF v_existing.purpose = 'tier_upgrade'
+       AND v_existing.user_id = p_user_id
+       AND v_existing.amount = 500000 THEN
+      RETURN 'duplicate';
+    END IF;
+    RAISE EXCEPTION 'Paystack reference is already associated with a different transaction';
+  END IF;
+
+  UPDATE public.users
+  SET subscription_tier = 'pro',
+      subscription_expires_at = GREATEST(COALESCE(subscription_expires_at, now()), now()) + interval '30 days',
+      updated_at = now()
+  WHERE id = p_user_id;
+
+  IF NOT FOUND THEN RAISE EXCEPTION 'User account not found'; END IF;
+  RETURN 'applied';
+END;
+$;
+
+REVOKE ALL ON FUNCTION public.apply_pro_purchase(text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.apply_pro_purchase(text, text) TO service_role;
+
 -- Server-owned price catalogue used by Admin > Credit Usage.
 CREATE TABLE IF NOT EXISTS public.feature_costs (
   feature text PRIMARY KEY,
