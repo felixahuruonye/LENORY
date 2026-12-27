@@ -34,9 +34,9 @@ describe("Phase 4 Free, Pro and wallet policy", () => {
     assert.match(migration, /wallet idempotency reference conflict/);
   });
 
-  it("keeps monthly bookkeeping from replacing purchased balances", () => {
-    assert.doesNotMatch(source, /monthly_used: 0, last_monthly_reset: currentMonth, balance: limits\.dailyAdd/);
-    assert.match(source, /balance: newBalance/);
+  it("keeps daily/monthly bookkeeping from overwriting purchased balances", () => {
+    assert.match(source, /Daily reset is bookkeeping only/);
+    assert.doesNotMatch(source, /update\(\{\s*balance:\s*newBalance/);
   });
 
   it("uses separate configurable 28-day counters for the approved free trials", () => {
