@@ -101,7 +101,7 @@ export async function getTierLimits(tier: string): Promise<TierLimits> {
 export async function setTierLimits(tier: string, dailyAdd: number, maxBalance: number): Promise<boolean> {
   // Automatic refills are retired for every tier. Keep the admin API for compatibility,
   // but reject any attempt to configure a non-zero daily allowance.
-  if (!CREDIT_TIERS[tier] || dailyAdd !== 0) return false;
+  if (!CREDIT_TIERS[tier] || dailyAdd !== 0 || !Number.isSafeInteger(maxBalance) || maxBalance < 0) return false;
   if (!supabaseAdmin) return false;
   try {
     const { error } = await supabaseAdmin
@@ -239,27 +239,16 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
       if (!data) throw new Error("Failed to create credit record: insert returned no data");
     }
 
-    // Daily reset
+    // Daily reset is bookkeeping only. It must never write the balance column:
+    // a stale read here could otherwise overwrite a concurrent Paystack purchase
+    // or usage debit. All wallet balance changes happen through the atomic RPC.
     if (data.last_daily_reset !== today) {
       const currentMonth = monthKey();
       const isNewMonth = data.last_monthly_reset !== currentMonth;
-      const monthlyUsedSoFar = isNewMonth ? 0 : data.monthly_used;
-      // The daily top-up used to run unconditionally, every day, forever —
-      // so a free user could draw far more than their monthly allotment
-      // (e.g. 10/day × 30 days = 300 credits/month on a "30 credit" tier)
-      // at zero cost to them and real cost to us. Once they've used their
-      // tier's monthly allotment, stop topping up until the calendar month
-      // actually rolls over — balance settles at whatever's left (usually
-      // 0) instead of being silently refilled.
-      const hasHitMonthlyQuota = !isNewMonth && monthlyUsedSoFar >= limits.maxBalance;
-      const newBalance = hasHitMonthlyQuota
-        ? data.balance
-        : Math.min(data.balance + limits.dailyAdd, limits.maxBalance);
       const updated = await supabaseAdmin
         .from("user_credits")
         .update({
-          balance: newBalance,
-          daily_given: hasHitMonthlyQuota ? 0 : limits.dailyAdd,
+          daily_given: 0,
           last_daily_reset: today,
           monthly_used: isNewMonth ? 0 : data.monthly_used,
           last_monthly_reset: isNewMonth ? currentMonth : data.last_monthly_reset,
@@ -268,9 +257,7 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
         .select()
         .single();
 
-      if (updated.error) {
-        logSupabaseError("daily reset update user_credits", updated.error);
-      }
+      if (updated.error) logSupabaseError("daily bookkeeping reset user_credits", updated.error);
       data = updated.data || data;
     }
 
@@ -348,23 +335,19 @@ export async function checkCreditGate(
 // Manually force a user's daily top-up right now (admin action), independent
 // of whether their calendar daily-reset window has actually elapsed.
 export async function resetDailyCredits(userId: string, tier: string): Promise<CreditRecord | null> {
-  const limits = await getTierLimits(tier);
   const today = todayKey();
   if (!supabaseAdmin) {
     const rec = emergencyFallbackStore.get(userId);
     if (rec) {
-      rec.balance = Math.min(rec.balance + limits.dailyAdd, limits.maxBalance);
-      rec.dailyGiven = limits.dailyAdd;
+      rec.dailyGiven = 0;
       rec.lastDailyReset = today;
     }
     return rec || null;
   }
   try {
-    const { data: current } = await supabaseAdmin.from("user_credits").select("*").eq("user_id", userId).single();
-    const newBalance = Math.min((current?.balance || 0) + limits.dailyAdd, limits.maxBalance);
     const { data, error } = await supabaseAdmin
       .from("user_credits")
-      .update({ balance: newBalance, daily_given: limits.dailyAdd, last_daily_reset: today, updated_at: new Date().toISOString() })
+      .update({ daily_given: 0, last_daily_reset: today, updated_at: new Date().toISOString() })
       .eq("user_id", userId)
       .select()
       .single();
