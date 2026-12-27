@@ -3830,10 +3830,19 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   const applyTierUpgrade = async (userId: string, tierId: string, reference: string, customerEmail?: string): Promise<boolean> => {
     if (tierId !== "pro") return false; // Premium is retired for new V1 purchases.
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const claimed = await tryClaimReference(reference, "tier_upgrade", userId, 0);
+    if (!claimed) {
+      // A webhook and browser callback may race. A previously applied,
+      // still-active Pro subscription is success; never extend it again for
+      // the same payment reference.
+      const current = await storage.getUser(userId);
+      const stillActive = current?.subscriptionTier === "pro" &&
+        (!current.subscriptionExpiresAt || new Date(current.subscriptionExpiresAt) > new Date());
+      return !!stillActive;
+    }
     const updated = await storage.updateUser(userId, { subscriptionTier: tierId, subscriptionExpiresAt: expiresAt, ...(customerEmail ? { paystackCustomerId: customerEmail } : {}) } as any);
     const persisted = !!updated && (updated as any).subscriptionTier === tierId;
     if (!persisted) logAdminError("payments", `subscriptionTier did NOT persist for user ${userId} -> ${tierId} (ref ${reference})`);
-    const claimed = await tryClaimReference(reference, "tier_upgrade", userId, 0);
     // Pro is a feature subscription, not a credit bundle. The shared wallet
     // remains separate and only receives credits through explicit purchases/grants.
     return persisted;
