@@ -23,7 +23,9 @@ import { ResponseRenderer } from "@/components/chat/ResponseRenderer";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useVoice } from "@/lib/useVoice";
 import { useVoiceCall } from "@/contexts/VoiceCallContext";
-import type { ChatMessage, ChatSession, ChatMessageWithAttachments } from "@shared/schema";
+import type { ChatSession, ChatMessageWithAttachments } from "@shared/schema";
+
+void LenoryMarkdown;
 
 // ─── Models ──────────────────────────────────────────────────────────────────
 const AI_MODELS = [
@@ -385,7 +387,6 @@ export default function Chat() {
   const [isListening, setIsListening] = useState(false);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [videoMode, setVideoMode] = useState(false);
-  const [imageGenMode, setImageGenMode] = useState(false);
   const [advancedMode, setAdvancedMode] = useState(false);
   const voiceCall = useVoiceCall();
   const [showCreditAlert, setShowCreditAlert] = useState(false);
@@ -495,13 +496,6 @@ export default function Chat() {
   };
 
   // ─── Activate video mode ──────────────────────────────────────────────────
-  const activateVideoMode = () => {
-    setVideoMode(true);
-    setShowPlusMenu(false);
-    setMessage("Generate a short video about: ");
-    setTimeout(() => { textareaRef.current?.focus(); autoResize(); }, 50);
-  };
-
   // ─── File analyze ─────────────────────────────────────────────────────────
   const addFilesToPending = (files: FileList | File[]) => {
     setShowPlusMenu(false);
@@ -837,7 +831,6 @@ export default function Chat() {
   const messages = (() => {
     if (!optimisticMessages.length) return serverMessages;
     const serverIds = new Set(serverMessages.map((m) => m.id));
-    const pending = optimisticMessages.filter((m) => !serverIds.has(m.id) && !(m as any)._replaceWith);
     // Drop optimistic rows once a matching server message appears for the same role near the end.
     const filtered = optimisticMessages.filter((om) => {
       if (String(om.id).startsWith("local-")) {
@@ -1008,29 +1001,6 @@ export default function Chat() {
   };
 
   // ─── Internet search ──────────────────────────────────────────────────────
-  const detectSearchQuery = (text: string): string | null => {
-    const keywords = ["search for", "find", "look up", "latest", "current", "today", "news about", "recent", "internet search", "google", "web search"];
-    const lower = text.toLowerCase();
-    for (const kw of keywords) {
-      if (lower.includes(kw)) return text.replace(new RegExp(kw, "gi"), "").trim();
-    }
-    return null;
-  };
-
-  const performSearch = async (query: string) => {
-    try {
-      setIsSearching(true);
-      setSearchResults(null);
-      const res = await apiRequest("POST", "/api/chat/search", { query });
-      const data = await res.json();
-      setSearchResults(data);
-    } catch {
-      toast({ title: "Search failed", description: "Could not search the internet", variant: "destructive" });
-    } finally {
-      setIsSearching(false);
-    }
-  };
-
   // ─── Voice input ──────────────────────────────────────────────────────────
   const handleMicToggle = () => {
     if (isListening) { recognitionRef.current?.stop(); setIsListening(false); return; }
@@ -1140,7 +1110,6 @@ export default function Chat() {
     // Video mode
     if (videoMode) {
       const prompt = promptText.trim();
-      const userName = (user as any)?.firstName || "there";
       setIsLoading(true);
       if (typeof overrideContent !== "string") resetInput();
       try {
@@ -2339,7 +2308,7 @@ export default function Chat() {
                       voiceCall.startVoiceCall({
                         sessionId: sid,
                         userId: (user as any)?.id,
-                        _userName: (user as any)?.firstName || (user as any)?.email?.split("@")[0],
+                        userName: (user as any)?.firstName || (user as any)?.email?.split("@")[0],
                         isAdmin,
                         chatHistory: history,
                       });
