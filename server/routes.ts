@@ -9,7 +9,7 @@ import path from "path";
 // @ts-ignore - multer types not available but package is installed
 import multer from "multer";
 import { ADMIN_EMAIL as REAL_ADMIN_EMAIL, getApiKeyStatus, logAdminError, getRecentErrors, getAdminOverview, buildAdminContextBlock, logApiUsage, getApiUsageSummary, getModelUsageByTier, getProviderBalances, getPaystackTransactions, getActiveUsers, getPlatformHealth, getTotalPlatformCredits, getUserActivity, getUserCreditHistory, getUserCredits } from "./adminTools";
-import { getOrCreateCredits, deductCredits, addCredits, getTierLimits, checkCreditGate, resetMonthlyCredits, resetDailyCredits, setTierLimits, getAllTierLimits, getFeatureCost, getAllFeatureCosts, setFeatureCost, DEFAULT_FEATURE_COSTS, getFeatureTrialConfig } from "./creditsStore";
+import { getOrCreateCredits, deductCredits, addCredits, getTierLimits, checkCreditGate, resetMonthlyCredits, resetDailyCredits, setTierLimits, getAllTierLimits, getFeatureCost, getAllFeatureCosts, setFeatureCost, DEFAULT_FEATURE_COSTS, getFeatureTrialConfig, consumeFeatureTrial, claimTrialResetNotice, releaseFeatureTrial } from "./creditsStore";
 import { enqueueJob, getJob, getQueueStats, registerJobHandler } from "./jobQueue";
 
 
@@ -3239,34 +3239,109 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   });
 
   app.post('/api/live-ai/voice-start', supabaseAuth, async (req: any, res: Response) => {
+    const userId = req.userId;
+    let trialFeature: "live_ai" | null = null;
+    let trialResetsAt: string | null = null;
     try {
-      const userId = req.userId;
-      const user = await storage.getUser(userId);
-      if (user?.email !== REAL_ADMIN_EMAIL) {
-        const tier = (user as any)?.subscriptionTier || 'free';
-        // Live AI voice was previously credit-balance gated only — nothing
-        // checked subscriptionTier, so a Free-tier user with unspent daily
-        // credits could use it despite Free not being an intended voice tier.
-        if (tier !== 'pro' && tier !== 'premium') {
-          return res.status(403).json({
-            message: "Live AI voice calls are available on Pro and Premium plans. Upgrade to start a voice session.",
-            error: "TIER_LOCKED",
-            requiredTier: "pro",
-          });
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
+      const user: any = await storage.getUser(userId);
+      const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
+      const storedTier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const activePro = storedTier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+
+      if (!isAdminUser && !activePro) {
+        const trial = await consumeFeatureTrial(userId, "live_ai");
+        if (trial.allowed) {
+          trialFeature = "live_ai";
+          trialResetsAt = trial.resetsAt;
+        } else {
+          trialResetsAt = trial.resetsAt;
+          if (trial.resetsAt && await claimTrialResetNotice(userId, "live_ai", trial.resetsAt)) {
+            await storage.createNotification({
+              userId, type: "system", title: "Your free Live AI sessions are used",
+              message: `Your three free Live AI sessions reset on ${new Date(trial.resetsAt).toLocaleDateString("en-NG")}. Buy credits to continue before then.`,
+              icon: "mic", actionUrl: "/pricing",
+            } as any).catch(() => {});
+          }
+          const credits = await getOrCreateCredits(userId, "free");
+          if (credits.balance < 1) {
+            return res.status(402).json({
+              error: "LIVE_AI_TRIAL_EXHAUSTED",
+              message: "Your three free Live AI sessions have been used. Buy credits to continue.",
+              balance: credits.balance,
+              resetsAt: trial.resetsAt,
+            });
+          }
         }
-        const credits = await getOrCreateCredits(userId, tier);
-        if (credits.balance < 20) {
-          return res.status(402).json({
-            message: "You need at least 20 credits to start a voice session. Please top up.",
-            error: "INSUFFICIENT_CREDITS",
-            balance: credits.balance,
-          });
+      } else if (!isAdminUser) {
+        const credits = await getOrCreateCredits(userId, "pro");
+        if (credits.balance < 1) {
+          return res.status(402).json({ error: "INSUFFICIENT_CREDITS", message: "Live AI uses credits per processed turn. Please top up.", balance: credits.balance });
         }
       }
-      res.status(201).json(await storage.createVoiceConversation({ userId: req.userId }));
+
+      const conversation: any = await storage.createVoiceConversation({ userId });
+      const sessionId = String(conversation?.id || "");
+      if (!sessionId) throw new Error("Voice conversation did not return a session ID");
+      const { error } = await supabaseAdmin.from("live_ai_session_billing").insert({
+        session_id: sessionId, user_id: userId, is_trial: !!trialFeature, trial_resets_at: trialResetsAt,
+      });
+      if (error) throw error;
+      return res.status(201).json({ ...conversation, billing: { isTrial: !!trialFeature, resetsAt: trialResetsAt, perTurnSimple: 1, perTurnTool: 5 } });
     } catch (error) {
+      if (trialFeature && trialResetsAt) await releaseFeatureTrial(userId, trialFeature, trialResetsAt);
       console.error("Error starting voice conversation:", error);
-      res.status(500).json({ message: "Failed to start voice conversation" });
+      return res.status(500).json({ message: "Failed to start voice conversation" });
+    }
+  });
+
+  app.post('/api/live-ai/turn', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      const turnId = String(req.body?.turnId || "").trim();
+      const processed = req.body?.processed === true;
+      const usedTool = req.body?.usedTool === true;
+      if (!sessionId || !turnId || turnId.length > 128 || !processed) {
+        return res.status(400).json({ error: "INVALID_TURN", message: "A successfully processed user turn and unique turn ID are required." });
+      }
+      const { data: session, error } = await supabaseAdmin.from("live_ai_session_billing")
+        .select("is_trial, ended_at")
+        .eq("session_id", sessionId).eq("user_id", req.userId).maybeSingle();
+      if (error) throw error;
+      if (!session) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
+      if (session.ended_at) return res.status(409).json({ error: "SESSION_ENDED" });
+      if (session.is_trial) return res.json({ charged: 0, trial: true, balance: (await getOrCreateCredits(req.userId, "free")).balance });
+
+      const amount = usedTool ? 5 : 1;
+      const reference = `live-ai-turn:${sessionId}:${turnId}`;
+      const ok = await deductCredits(req.userId, amount, reference, usedTool ? "live_ai_tool_turn" : "live_ai_simple_turn");
+      if (!ok) {
+        const balance = await getOrCreateCredits(req.userId, "free");
+        return res.status(402).json({ error: "INSUFFICIENT_CREDITS", required: amount, balance: balance.balance });
+      }
+      const balance = await getOrCreateCredits(req.userId, "free");
+      return res.json({ charged: amount, trial: false, balance: balance.balance });
+    } catch (error) {
+      logAdminError("live-ai-turn-billing", error);
+      return res.status(500).json({ message: "Could not settle Live AI turn." });
+    }
+  });
+
+  app.post('/api/live-ai/voice-end', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      if (!sessionId) return res.status(400).json({ error: "SESSION_ID_REQUIRED" });
+      const { error } = await supabaseAdmin.from("live_ai_session_billing")
+        .update({ ended_at: new Date().toISOString() })
+        .eq("session_id", sessionId).eq("user_id", req.userId);
+      if (error) throw error;
+      return res.json({ success: true });
+    } catch (error) {
+      logAdminError("live-ai-end", error);
+      return res.status(500).json({ message: "Could not end Live AI session." });
     }
   });
 
