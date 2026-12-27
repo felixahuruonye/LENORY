@@ -48,7 +48,6 @@ export default function LearnEditor() {
   const [isRunning, setIsRunning] = useState(false);
   const [output, setOutput] = useState("");
   const [showHints, setShowHints] = useState(false);
-  const [hintIndex, setHintIndex] = useState(0);
   const [isCodeReviewing, setIsCodeReviewing] = useState(false);
   const [codeReview, setCodeReview] = useState("");
   const [isGeneratingCode, setIsGeneratingCode] = useState(false);
@@ -122,7 +121,7 @@ export default function LearnEditor() {
         if (step) {
           if (!step.hints) step.hints = [];
           step.hints.push(data.hint);
-          setHintIndex(step.hints.length - 1);
+
         }
         setShowHints(true);
         toast({ title: "Hint received!" });
@@ -248,7 +247,7 @@ export default function LearnEditor() {
       setCode(nextStep.code_snippet || "");
       setOutput("");
       setShowHints(false);
-      setHintIndex(0);
+
       setCodeReview("");
     }
   };
@@ -260,7 +259,7 @@ export default function LearnEditor() {
       setCode(prevStep?.code_snippet || "");
       setOutput("");
       setShowHints(false);
-      setHintIndex(0);
+
       setCodeReview("");
     }
   };
@@ -383,7 +382,7 @@ export default function LearnEditor() {
                     setCode(step.code_snippet || "");
                     setOutput("");
                     setShowHints(false);
-                    setHintIndex(0);
+
                     setCodeReview("");
                   }}
                 >
