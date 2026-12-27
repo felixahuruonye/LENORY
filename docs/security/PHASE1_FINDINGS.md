@@ -134,3 +134,12 @@ The accompanying migration:
 - Removes anonymous execution from SECURITY DEFINER functions by default, then explicitly restores only approved public read/telemetry RPCs.
 
 The migration is additive to user data; it changes policies, grants and function guards only. It must pass the migration and Phase 1 verification checks before deployment.
+
+
+## Follow-up database function audit — 2026-12-27
+
+A second read-only review found three additional SECURITY DEFINER helpers that accepted caller-supplied user IDs or changed usage/accounting records without binding the caller identity. Their EXECUTE grants are restricted to service_role. Classroom membership and chat-block helper functions are now bound to the authenticated user's own UUID so they remain usable in RLS policies without cross-user membership probing.
+
+The database advisor's 12 mutable-search-path warnings were traced to legacy helper/trigger functions. The follow-up migration pins each to the public schema. The one non-trigger balance helper, `increment_checkin_balance`, is service_role-only.
+
+The remaining authenticated SECURITY DEFINER warnings are retained only for user-scoped or admin-gated RPCs; admin operations contain their own role checks. Six anonymous SECURITY DEFINER functions remain intentionally public for public profile/task reads and telemetry. Supabase Auth's leaked-password protection and OTP-expiry settings remain dashboard-level settings; the available project connector cannot change those Auth settings.
