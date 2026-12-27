@@ -1,17 +1,17 @@
 /**
  * Who may use which LENORY mode, which mode each student is on, and what each costs.
- *   free -> Vision only | pro -> Vision + Fast | premium -> all three | admin -> all
+ *   Free -> Free mode; credit holders and Pro -> Paid mode eligibility. Ultra is disabled in V1.
  * The saved choice lives on the server (memory_entries, type "model_lane"), so a Render
  * restart, a new device or a new chat keeps the same mode until the plan changes.
  */
 import { storage } from "../storage";
 import type { ChatLane } from "../laneContext";
-import { getFeatureCost } from "../creditsStore";
+import { getFeatureCost, getOrCreateCredits } from "../creditsStore";
 
 const ADMIN_EMAIL = "felixahuruonye@gmail.com";
-export const PLAN_LANES: Record<string, ChatLane[]> = { free: ["vision"], pro: ["vision", "fast"], premium: ["vision", "fast", "ultra"] };
-const PLAN_DEFAULT: Record<string, ChatLane> = { free: "vision", pro: "fast", premium: "ultra" };
-export const ALL_LANES: ChatLane[] = ["vision", "fast", "ultra"];
+export const PLAN_LANES: Record<string, ChatLane[]> = { free: ["fast"], pro: ["fast", "vision"], premium: ["fast", "vision"] };
+const PLAN_DEFAULT: Record<string, ChatLane> = { free: "fast", pro: "fast", premium: "fast" };
+export const ALL_LANES: ChatLane[] = ["fast", "vision"];
 
 export interface LaneProfile { lane: ChatLane; allowed: ChatLane[]; plan: string; isAdmin: boolean }
 const cache = new Map<string, { saved: ChatLane | null; at: number }>();
@@ -33,11 +33,15 @@ async function loadSaved(userId: string, fresh = false): Promise<ChatLane | null
 export async function getLaneProfile(userId: string, user?: any): Promise<LaneProfile> {
   const u = user ?? (await storage.getUser(userId));
   const isAdmin = u?.email === ADMIN_EMAIL;
-  const plan = isAdmin ? "premium" : String(u?.subscriptionTier || "free");
-  const allowed = isAdmin ? ALL_LANES : PLAN_LANES[plan] || PLAN_LANES.free;
+  const storedPlan = String(u?.subscriptionTier || "free");
+  const plan = isAdmin || storedPlan === "premium" ? "pro" : storedPlan;
+  const wallet = await getOrCreateCredits(userId, storedPlan);
+  const hasPurchasedCredits = wallet.balance > 0;
+  const paidEligible = isAdmin || plan === "pro" || hasPurchasedCredits;
+  const allowed: ChatLane[] = paidEligible ? ["fast", "vision"] : ["fast"];
   const saved = await loadSaved(userId);
-  // a saved mode the plan no longer allows (e.g. subscription ended) falls back to the plan's default
-  const lane = saved && allowed.includes(saved) ? saved : isAdmin ? "ultra" : PLAN_DEFAULT[plan] || "vision";
+  // Ultra is intentionally excluded for every account, including administrators.
+  const lane = saved && allowed.includes(saved) ? saved : PLAN_DEFAULT[plan] || "fast";
   return { lane, allowed, plan, isAdmin };
 }
 
