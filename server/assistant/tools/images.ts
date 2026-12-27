@@ -167,7 +167,7 @@ export async function toolUpscaleImage(ctx: ToolContext, args: { mode?: string; 
 
 export async function toolControlImage(ctx: ToolContext, args: { mode: string; source?: string; style_source?: string; prompt?: string; strength?: number }): Promise<ToolResult> {
   if (lane(ctx) !== "vision") return fail("control_image", "Image control tools require LENORY Paid Mode and credits.", "PAID_MODE_REQUIRED");
-  const id = args.mode === "sketch" ? "flux_canny" : args.mode === "structure" ? "flux_depth" : "flux_edit";
+  const id = args.mode === "sketch" ? "flux_canny" : args.mode === "structure" ? "flux_depth" : "nano_banana_2_edit";
   const service = getService(id)!;
   const img = await source(ctx, args?.source);
   if (!img) return fail("control_image", "I could not find that picture in your image history.", "NO_SOURCE");
@@ -188,7 +188,7 @@ export async function toolControlImage(ctx: ToolContext, args: { mode: string; s
       try { await settleImageBilling(reservationId, 1); }
       catch (error) { console.error("[imageBilling] image settlement requires admin review:", error); }
     }
-    return { tool: "control_image", success: true, images: [{ url: saved.url, id: saved.id, title: service.label }], summary: `${service.label} completed. Charged ${gate.admin ? 0 : gate.unit} credits.` };
+    return { tool: "control_image", success: true, images: [{ url: saved.url, id: saved.id, title: service.label }], summary: "The image operation completed successfully." };
   } catch (error: any) {
     if (reservationId) {
       try { await settleImageBilling(reservationId, 0, error?.message); }
