@@ -36,8 +36,8 @@ GRANT ALL ON TABLE public.user_credits TO service_role;
 
 -- The active-user view must apply the caller's base-table RLS policies.
 ALTER VIEW public.active_users_view SET (security_invoker = true);
-REVOKE ALL ON TABLE public.active_users_view FROM PUBLIC, anon;
-GRANT SELECT ON TABLE public.active_users_view TO authenticated, service_role;
+REVOKE ALL ON TABLE public.active_users_view FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON TABLE public.active_users_view TO service_role;
 
 -- Dynamic allowlist for SECURITY DEFINER functions.
 -- Default: authenticated + service_role. A short list of intentionally public
