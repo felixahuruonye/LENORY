@@ -1092,7 +1092,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
         aiResponse = overrideResponse;
       } else {
         try {
-          const tier: "ultra" | "fast" = laneId === "ultra" ? "ultra" : "fast";
+          const tier: "fast" | "vision" = laneId === "vision" ? "vision" : "fast";
           const endJob = trackJob(`chat:${laneId}`);
           try {
           perf.providerStarted = Date.now();
@@ -1360,7 +1360,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const user = await storage.getUser(userId);
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
       const tier = (user as any)?.subscriptionTier || "free";
-      const advanced = !!isAdvanced && (tier === "premium" || isAdminUser);
+      const advanced = false; // Ultra is disabled in V1.
       if (!isAdminUser) {
         const cost = advanced ? 4 : 2;
         const credits = await getOrCreateCredits(userId, tier);
@@ -1397,7 +1397,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         userId,
         systemMessage: `You are LENORY, an AI learning assistant for Nigerian students. Be clear, accurate and concise unless asked for detail. The student is ${user?.firstName || "Friend"}.` + NIGERIAN_WRITING_POLICY + (await prefsBlockFor(userId)),
         history: [...historyMsgs, { role: "user" as const, content }],
-        tier: advanced ? "ultra" : "fast",
+        tier: laneIdLive,
         lane: laneIdLive,
         strictLane: true,
         capabilities: sanitizeCapabilities(req.body?.capabilities),
@@ -1785,7 +1785,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const tier = req.params.tier;
       const VALID_TIERS = ['free', 'pro'];
       if (!VALID_TIERS.includes(tier)) {
-        return res.status(400).json({ message: "Invalid tier — must be free, pro, or premium" });
+        return res.status(400).json({ message: "Invalid tier — must be free or pro" });
       }
       const dailyAdd = Number(req.body.dailyAdd);
       const maxBalance = Number(req.body.maxBalance);
@@ -4924,62 +4924,8 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   // ─── VIDEO GENERATION ──────────────────────────────────────────────────────
 
-  app.post('/api/video/generate', supabaseAuth, async (req: any, res: Response) => {
-    try {
-      const replicateToken = process.env.REPLICATE_API_TOKEN || process.env['Replicate api'] || process.env['REPLICATE_API'];
-      if (!replicateToken) return res.status(500).json({ error: "Video generation not configured on this server." });
-      const userId = req.userId;
-      const user = await storage.getUser(userId);
-      if ((user as any)?.subscriptionTier !== 'premium' && user?.email !== REAL_ADMIN_EMAIL) {
-        return res.status(403).json({ error: "Video generation is only available in Premium plan." });
-      }
-      const { prompt } = req.body;
-      if (!prompt) return res.status(400).json({ error: "prompt is required" });
-      if (user?.email !== REAL_ADMIN_EMAIL) {
-        const tier = (user as any)?.subscriptionTier || 'free';
-        const credits = await getOrCreateCredits(userId, tier);
-        if (credits.balance < 5) {
-          return res.status(402).json({ error: "Insufficient credits. Video generation costs 5 credits." });
-        }
-        await deductCredits(userId, 5);
-      }
-      let prediction: any;
-      try {
-        const createRes = await fetch('https://api.replicate.com/v1/models/anotherjesse/zeroscope-v2-xl/predictions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${replicateToken}`,
-            'Content-Type': 'application/json',
-            Prefer: 'wait',
-          },
-          body: JSON.stringify({
-            input: {
-              prompt,
-              num_frames: 24,
-              fps: 8,
-              width: 576,
-              height: 320,
-              num_inference_steps: 20,
-            },
-          }),
-          signal: AbortSignal.timeout(55000),
-        });
-        prediction = await createRes.json();
-      } catch (fetchErr) {
-        logAdminError("/api/video/generate", fetchErr);
-        return res.status(500).json({ error: "Video generation timed out. Try a shorter, simpler prompt, or try again." });
-      }
-      if (prediction.error) {
-        logAdminError("/api/video/generate (replicate)", new Error(JSON.stringify(prediction.error)));
-        return res.status(500).json({ error: typeof prediction.error === 'string' ? prediction.error : "Video generation failed on Replicate's side." });
-      }
-      logApiUsage("replicate-video", userId, "/api/video/generate");
-      res.json({ id: prediction.id, status: prediction.status, output: prediction.output });
-    } catch (error) {
-      console.error('Video generation error:', error);
-      logAdminError("/api/video/generate", error);
-      res.status(500).json({ error: "Video generation failed" });
-    }
+  app.post('/api/video/generate', supabaseAuth, (_req: any, res: Response) => {
+    return res.status(410).json({ error: "VIDEO_GENERATION_V2", message: "Video generation is not included in LENORY V1." });
   });
 
   app.get('/api/video/status/:id', supabaseAuth, async (req: any, res: Response) => {
@@ -5948,7 +5894,7 @@ ${segmentHint}`;
       const user = await storage.getUser(userId);
       const tier = (user as any)?.subscriptionTier || 'free';
       if (tier !== 'pro' && tier !== 'premium' && user?.email !== REAL_ADMIN_EMAIL) {
-        return res.status(403).json({ error: 'GitHub integration is a Premium feature' });
+        return res.status(403).json({ error: 'GitHub integration is a Pro feature' });
       }
       const { repoName, branch, path, kbFolderId } = req.body;
       if (!repoName || !path || !kbFolderId) return res.status(400).json({ error: 'repoName, path, and kbFolderId are required' });
@@ -6185,7 +6131,7 @@ ${segmentHint}`;
       if (!userId) return res.status(401).json({ error: 'Unauthorized' });
       const user = await storage.getUser(userId);
       if (user?.subscriptionTier !== 'premium' && user?.subscriptionTier !== 'pro' && user?.email !== REAL_ADMIN_EMAIL) {
-        return res.status(403).json({ error: 'Premium feature' });
+        return res.status(403).json({ error: 'Pro feature' });
       }
       const { prompt } = req.body;
       // TODO: AI generation with credits
