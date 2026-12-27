@@ -46,3 +46,7 @@ The shared identity provider remains the same Supabase Auth project and user UUI
 ## Data safety
 
 No existing user UUIDs, passwords, profiles, chats, credit balances or Supabase Storage objects are migrated or deleted by this slice. The legacy LENORY ID values remain stored only for compatibility and support; they are no longer a login credential.
+
+## Paid-plan wallet separation follow-up
+
+The first Phase 4 slice removes credit bundles from Pro activation. A follow-up change now disables automatic daily credit refills for Pro and grandfathered Premium accounts, raises their wallet cap to the integer balance limit, and changes monthly reset to preserve purchased/welcome balances. The matching Supabase migration updates the legacy `tier_config` rows. Free-tier refills remain unchanged until the one-time welcome allocation is approved, so new Free accounts are not unexpectedly left without credits.
