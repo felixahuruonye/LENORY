@@ -1,6 +1,5 @@
 /** Image tools use the approved fal catalogue. Stability is retired; Ultra is disabled. */
 import type { ToolContext, ToolResult } from "../types";
-import { MAX_IMAGES_AT_ONCE } from "../../imageDefaults";
 import {
   getService, runImageService, saveImage, loadOwnImage, imageGate,
   reserveImageBilling, settleImageBilling, releaseImageTrial, type ImgInput, type ImgOut,
