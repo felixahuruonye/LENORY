@@ -17,7 +17,7 @@ export default function WebsiteGenerator() {
   const [selectedWebsite, setSelectedWebsite] = useState<string | null>(null);
   const [showExplanation, setShowExplanation] = useState(false);
   const [explanation, setExplanation] = useState("");
-  const [showDebugMode, setShowDebugMode] = useState(false);
+  const [, setShowDebugMode] = useState(false);
   const [debugPrompt, setDebugPrompt] = useState("");
   const [debugMessages, setDebugMessages] = useState<string[]>([]);
   const [isDebugging, setIsDebugging] = useState(false);
@@ -105,34 +105,6 @@ export default function WebsiteGenerator() {
   });
 
   // Debug mode mutation
-  const debugMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await apiRequest("POST", `/api/websites/${id}/debug`, { debugPrompt });
-      return res.json();
-    },
-    onSuccess: (data) => {
-      setDebugMessages([]);
-      setIsDebugging(false);
-      setShowPreview(true);
-      if (data.updates) {
-        queryClient.invalidateQueries({ queryKey: ["/api/websites"] });
-        toast({
-          title: "✅ Debug Complete!",
-          description: "Your website has been fixed by LENORY AI. Preview the changes!",
-        });
-      }
-    },
-    onError: (error: any) => {
-      const message = error?.message || error?.error || "Debug failed";
-      toast({
-        title: "Debug Failed",
-        description: message,
-        variant: "destructive",
-      });
-      setIsDebugging(false);
-    },
-  });
-
   const startDebug = async () => {
     if (!selectedWebsiteData || !debugPrompt.trim()) return;
     
