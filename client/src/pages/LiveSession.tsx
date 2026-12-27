@@ -3,11 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import {
-  Mic, Square, Pause, Play, ArrowLeft, Loader2, BookOpen, X, Trash2, Search,
-  Upload, Plus, Folder, Share2, Camera, Pencil, Save, FileText, MessageSquare, Eye,
-  ChevronRight, HardDrive, Link2, Globe, Lock, AlertTriangle, Image as ImageIcon,
-} from "lucide-react";
+import { Mic, Square, Pause, Play, ArrowLeft, Loader2, BookOpen, X, Trash2, Search, Upload, Plus, Folder, Share2, Camera, Pencil, Save, FileText, MessageSquare, Eye, ChevronRight, HardDrive, Link2, Globe, Lock, AlertTriangle, Image as ImageIcon } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import HandwrittenDigitize, { type DigitizeResult } from "@/components/notes/HandwrittenDigitize";
@@ -277,7 +273,7 @@ export default function LiveSession() {
   const [showScanPhotos, setShowScanPhotos] = useState(false);
 
   const [isTranscribing, setIsTranscribing] = useState(false);
-  const [isFormatting, setIsFormatting] = useState(false);
+  const [, setIsFormatting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
@@ -601,7 +597,6 @@ export default function LiveSession() {
     });
     setShowVideoUrl(false);
   };
-
 
   /** Upload image/audio permanently to notebook media storage. Returns public URL. */
   const uploadPermanentMedia = async (
@@ -928,7 +923,7 @@ export default function LiveSession() {
           transcript: transcript.slice(0, 50000), subject: selectedNotebook?.name || "",
           lecturer: selectedNotebook?.meta?.lecturer || "", topic: selectedTopic?.name || "",
           date: new Date().toISOString().slice(0, 10), hasPhotos: photos.length > 0,
-          photoCount: permanentPhotos.length + photoBlobIds.length, segments: segments.slice(0, 200),
+          photoCount: photos.length + photoBlobIdsRef.current.length, segments: segments.slice(0, 200),
         }),
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || err.message || "Format failed"); }
@@ -940,6 +935,7 @@ export default function LiveSession() {
     } finally { setIsFormatting(false); }
   }, [transcript, selectedNotebook, selectedTopic, photos, segments, toast]);
 
+  void formatNotes;
 
   const runSmartNote = useCallback(async (transcriptText: string) => {
     if (!transcriptText.trim()) return;
@@ -1011,7 +1007,6 @@ export default function LiveSession() {
     }
   }, [recordingSource, selectedNotebook, selectedTopic, photos, segments, toast, user?.id, selectedPageIndex]);
 
-
   const applyTopicPage = useCallback((page: TopicPage | null) => {
     const s = loadPageIntoState(page);
     setTranscript(s.transcript);
@@ -1049,7 +1044,6 @@ export default function LiveSession() {
     setPlayingSegIndex(null);
     setIsSegPlaying(false);
   }, [user?.id]);
-
 
   const rebuildTranscriptFromSegments = (segs: TranscriptSegment[]) =>
     segs.map((s) => (s.speaker ? `${s.speaker}: ${s.text}` : s.text)).join(" ").replace(/\s+/g, " ").trim();
@@ -1326,7 +1320,6 @@ export default function LiveSession() {
     playSegmentAt(index, start);
   }, [playingSegIndex, isSegPlaying, playSegmentAt]);
 
-
   /** Write transcript + permanent recordingUrl onto a new topic page. */
 
   /** Start filling from playhead, selected line end, or last line — user never types seconds. */
@@ -1551,7 +1544,6 @@ export default function LiveSession() {
       const permanentPhotos: string[] = [];
       const photoBlobIds: string[] = [];
       const pageId = `page_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      let mediaUploadFailed = false;
       // Every captured board image is committed to IndexedDB before any network
       // upload. A failed fetch/upload leaves the durable local copy queued.
       for (let i = 0; i < photos.length; i++) {
@@ -1582,10 +1574,10 @@ export default function LiveSession() {
                 mimeType: captured.blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
               });
               if (uploaded?.url) permanentPhotos.push(uploaded.url);
-              else mediaUploadFailed = true;
+
             } catch (error) {
               console.warn("Board image saved locally; cloud upload will retry:", error);
-              mediaUploadFailed = true;
+
             }
           }
           continue;
@@ -1612,10 +1604,10 @@ export default function LiveSession() {
               mimeType: blob.type || "image/jpeg", topicId: selectedTopic.id, role: "board_photo",
             });
             if (uploaded?.url) permanentPhotos.push(uploaded.url);
-            else mediaUploadFailed = true;
+
           } catch (error) {
             console.warn("Board image saved locally; cloud upload will retry:", error);
-            mediaUploadFailed = true;
+
           }
         }
       }
@@ -1651,10 +1643,10 @@ export default function LiveSession() {
             if (uploadedAudio?.url) {
               recordingUrl = uploadedAudio.url;
               setAudioUrl(uploadedAudio.url);
-            } else mediaUploadFailed = true;
+            }
           } catch (error) {
             console.warn("Recording saved locally; cloud upload will retry:", error);
-            mediaUploadFailed = true;
+
           }
         }
       }
@@ -1831,26 +1823,6 @@ export default function LiveSession() {
     recordingDuration, photos, detectedLanguage, audioUrl, audioBlobs, topicPages,
     toast, refetchTopics, queryClient, applyTopicPage,
   ]);
-
-  const removeSmartNotePhoto = (index: number) => {
-    setPhotos((prev) => prev.filter((_, i) => i !== index));
-    setEnhancedNotes((prev) =>
-      prev
-        .replace(new RegExp(`\\[PHOTO\\s*${index + 1}\\]`, "gi"), "")
-        .replace(/\n{3,}/g, "\n\n")
-    );
-    toast({ title: "Photo removed", description: "Removed from this Smart Note page." });
-  };
-
-  const moveSmartNotePhoto = (index: number, dir: -1 | 1) => {
-    setPhotos((prev) => {
-      const next = [...prev];
-      const j = index + dir;
-      if (j < 0 || j >= next.length) return prev;
-      const tmp = next[index]; next[index] = next[j]; next[j] = tmp;
-      return next;
-    });
-  };
 
   const openShare = async (forcePublic?: boolean) => {
     if (!selectedNotebook) return;
@@ -2269,7 +2241,6 @@ export default function LiveSession() {
       setIsSaving(false);
     }
   };
-
 
   const deleteTopicPage = async (pageIndex: number) => {
     if (!selectedNotebook || !selectedTopic) return;

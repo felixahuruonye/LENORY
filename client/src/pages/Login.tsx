@@ -7,26 +7,13 @@ import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/hooks/use-toast";
 import { signInWithGoogle, signInWithEmailPassword, supabase } from "@/lib/supabase";
-import { Loader2, Zap, LogIn, Eye, EyeOff, Smartphone, ArrowRight, ArrowLeft, CheckCircle2, Mail, KeyRound } from "lucide-react";
+import { Loader2, LogIn, Eye, EyeOff, Smartphone, ArrowRight, ArrowLeft, CheckCircle2, Mail, KeyRound } from "lucide-react";
 import { SiGoogle } from "react-icons/si";
 import { Link } from "wouter";
 import { captureClassroomReturnFromUrl, getSavedClassroomReturn, navigateAfterAuth, DEFAULT_CLASSROOM_LOGIN } from "@/lib/classroomReturn";
 
 const DEVICE_TOKEN_KEY = "lernory_device_token";
 const LENORY_ID_KEY = "lernory_user_id";
-
-function postLoginPath(): string {
-  // Kept for any legacy relative-only callers; prefer navigateAfterAuth().
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const next = params.get("next") || sessionStorage.getItem("lenory_return_after_login");
-    if (next && next.startsWith("/") && !next.startsWith("//")) {
-      sessionStorage.removeItem("lenory_return_after_login");
-      return next;
-    }
-  } catch {}
-  return "/dashboard";
-}
 
 function getDeviceInfo() {
   return {

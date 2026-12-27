@@ -120,7 +120,7 @@ export default function OfflineStatusBanner() {
       role="status"
       aria-live="polite"
       className={`fixed left-1/2 top-4 z-[110] flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-start gap-3 rounded-xl border px-4 py-3 text-sm shadow-2xl backdrop-blur animate-in fade-in slide-in-from-top-3 ${isOffline ? "border-amber-500/50 bg-amber-950 text-amber-50" : "border-emerald-500/50 bg-emerald-950 text-emerald-50"}`}
-      data-testid={isOffline ? "banner-offline-mode" : "banner-online-mode"}
+      data-testid={isOffline ? "banner-offline-mode" : "banner-online-mode"} data-connection={connection}
     >
       {isOffline ? <WifiOff className="mt-0.5 h-5 w-5 shrink-0" /> : <Cloud className="mt-0.5 h-5 w-5 shrink-0" />}
       <span className="min-w-0 flex-1">

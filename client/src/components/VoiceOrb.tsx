@@ -6,7 +6,7 @@
 // chat sessions, and to have a persistent floating indicator like ChatGPT's
 // voice mode rather than a full-page "in call" screen.
 import { useState } from "react";
-import { Mic, PhoneOff, ChevronUp, ChevronDown } from "lucide-react";
+import { PhoneOff, ChevronUp, ChevronDown } from "lucide-react";
 import { useVoiceCall } from "@/contexts/VoiceCallContext";
 
 function formatDuration(s: number) {

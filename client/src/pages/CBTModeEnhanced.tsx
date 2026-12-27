@@ -5,9 +5,8 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Clock, CheckCircle2, BookOpen, TrendingUp, History, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { useAuth } from '@/hooks/useAuth';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { queryClient, apiRequest, getQueryFn } from '@/lib/queryClient';
+import { apiRequest, getQueryFn } from '@/lib/queryClient';
 
 const EXAM_TYPES = ['JAMB', 'WAEC', 'NECO', 'SAT', 'GRE', 'GMAT'];
 const SUBJECTS: Record<string, string[]> = {
@@ -20,7 +19,6 @@ const SUBJECTS: Record<string, string[]> = {
 };
 
 export default function CBTModeEnhanced() {
-  const { user } = useAuth();
   const { toast } = useToast();
   const [view, setView] = useState<'dashboard' | 'config' | 'loading' | 'exam' | 'results' | 'history' | 'analytics'>('dashboard');
   
@@ -36,7 +34,7 @@ export default function CBTModeEnhanced() {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [examResult, setExamResult] = useState<any>(null);
   const [timeRemaining, setTimeRemaining] = useState(30 * 60);
-  const [isLoadingQuestions, setIsLoadingQuestions] = useState(false);
+  const [isLoadingQuestions] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingStartTime, setLoadingStartTime] = useState<number | null>(null);
 
@@ -464,7 +462,7 @@ export default function CBTModeEnhanced() {
           <div className="w-32 bg-slate-800 rounded-lg p-4 overflow-y-auto">
             <p className="text-white text-xs font-bold mb-3 sticky top-0">Questions</p>
             <div className="grid grid-cols-4 gap-2">
-              {questions.map((q, idx) => {
+              {questions.map((_q, idx) => {
                 const qKey = `${currentSubject}_${idx}`;
                 return (
                   <button

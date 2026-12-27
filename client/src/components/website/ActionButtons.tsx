@@ -1,6 +1,6 @@
 // client/src/components/website/ActionButtons.tsx
 import { Button } from "@/components/ui/button";
-import { Plus, Upload, Link2, Figma, Github, Mic , Circle } from "lucide-react";
+import { Plus, Upload, Link2, Figma, Github, Mic } from "lucide-react";
 
 interface ActionButtonsProps {
   onNew: () => void;

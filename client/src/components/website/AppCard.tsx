@@ -1,7 +1,7 @@
 // client/src/components/website/AppCard.tsx
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Heart, Code2, Trash2 , Circle } from "lucide-react";
+import { Heart, Code2, Trash2 } from "lucide-react";
 
 interface AppCardProps {
   app: {

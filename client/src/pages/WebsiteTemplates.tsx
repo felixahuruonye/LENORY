@@ -9,13 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  ChevronLeft, Search, LayoutTemplate, Star, Users,
-  Rocket, Loader2, Crown, Heart, Code2, Eye, Download,
-  TrendingUp, Sparkles, Zap, Clock, Filter,
-} from "lucide-react";
+import { ChevronLeft, Search, LayoutTemplate, Users, Rocket, Loader2, Crown, Code2, Download, TrendingUp, Sparkles } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────
 
@@ -103,10 +99,6 @@ export default function WebsiteTemplates() {
 
   const handleViewTemplate = (template: Template) => {
     setSelectedTemplate(template);
-  };
-
-  const handleCloseModal = () => {
-    setSelectedTemplate(null);
   };
 
   // ─── RENDER ──────────────────────────────────────────────────────────────────

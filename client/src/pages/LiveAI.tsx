@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Send, Volume2, VolumeX, Upload, X, Mic, MicOff, Phone, PhoneOff, Settings, Shield, Sparkles, History , Circle } from "lucide-react";
+import { Send, Volume2, VolumeX, Upload, X, Mic, MicOff, Phone, PhoneOff, Settings, Shield, Sparkles, History } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { ChatInterface } from "@/components/live-ai/ChatInterface";
 import { QuickActions } from "@/components/live-ai/QuickActions";
@@ -109,11 +109,11 @@ export default function LiveAI() {
   const [whisperStatus, setWhisperStatus] = useState<"online" | "offline">("online");
   const [showUploadMode, setShowUploadMode] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [, setUploadProgress] = useState(0);
+  const [, setIsCallActive] = useState(true);
   const [showPromptInput, setShowPromptInput] = useState(false);
   const [fileDescription, setFileDescription] = useState("");
   const [isMuted, setIsMuted] = useState(true);
-  const [isCallActive, setIsCallActive] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [, setLocation] = useLocation();
   
@@ -122,7 +122,6 @@ export default function LiveAI() {
   const [showMicSettings, setShowMicSettings] = useState(false);
   const [selectedVoice, setSelectedVoice] = useState("Aoede");
   const [isGeminiConnected, setIsGeminiConnected] = useState(false);
-  const [showVapiPanel, setShowVapiPanel] = useState(false);
 
   // Use a ref so we can populate the callback after addMessage/saveMessageToDatabase are defined
   const vapiMessageHandlerRef = useRef<((msg: { role: "user" | "assistant"; content: string }) => void) | undefined>(undefined);
@@ -252,8 +251,6 @@ export default function LiveAI() {
 
   // Audio context for playing Gemini audio with queueing
   const audioContextRef = useRef<AudioContext | null>(null);
-  const audioQueueRef = useRef<ArrayBuffer[]>([]);
-  const isPlayingRef = useRef<boolean>(false);
   const nextPlayTimeRef = useRef<number>(0);
 
   // Initialize audio context for playback
@@ -401,16 +398,16 @@ export default function LiveAI() {
 
   // Note: sendAudioToGemini removed - audio now streams as raw binary PCM frames only
 
-  const sendTextToGemini = (text: string) => {
+  const sendTextToGemini = (_text: string) => {
     if (geminiWsRef.current?.readyState !== WebSocket.OPEN) {
       connectToGeminiLive();
-      setTimeout(() => sendTextToGemini(text), 500);
+      setTimeout(() => sendTextToGemini(_text), 500);
       return;
     }
 
     geminiWsRef.current.send(JSON.stringify({
       type: "text_input",
-      text,
+      _text,
     }));
   };
 
@@ -669,7 +666,6 @@ export default function LiveAI() {
   // Note: streamAudioToGeminiLive removed - PCM streams continuously as binary frames
   // Note: transcribeWithWhisper removed - all voice now uses Gemini Live binary PCM streaming only
 
-
   // Save message to both UI and database for permanent transcript
   const addMessage = (role: "user" | "assistant", content: string) => {
     const msg: Message = {
@@ -722,23 +718,9 @@ export default function LiveAI() {
   };
 
   // Clean text for speech (remove all markdown, special characters)
-  const cleanTextForSpeech = (text: string): string => {
-    return text
-      .replace(/\*\*(.+?)\*\*/g, "$1")  // Remove bold markers, keep text
-      .replace(/\*(.+?)\*/g, "$1")      // Remove italic markers
-      .replace(/`(.+?)`/g, "$1")        // Remove code markers
-      .replace(/#{1,6}\s+/g, "")        // Remove headers
-      .replace(/[-•*]\s+/g, ". ")       // Convert bullet points to periods
-      .replace(/\n\n+/g, ". ")          // Replace multiple newlines with periods
-      .replace(/\n/g, " ")              // Replace newlines with spaces
-      .replace(/\[(.+?)\]\(.+?\)/g, "$1") // Remove links, keep text
-      .trim();
-  };
-
-
   // Play audio with mouth animation - Gemini audio only, no browser TTS
   // This is now only used for visual feedback when Gemini audio plays
-  const playAudio = async (text: string) => {
+  const playAudio = async (_text: string) => {
     // Gemini handles audio playback via playGeminiAudio
     // This function is kept for mouth animation sync
     setIsSpeaking(true);

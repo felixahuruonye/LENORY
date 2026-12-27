@@ -10,13 +10,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Link } from "wouter";
-import {
-  Wrench, Loader2, Send, CheckCircle2, XCircle, AlertTriangle,
-  ChevronRight, Clock, GitBranch, GitPullRequest, Eye,
-  Play, RotateCcw, Brain, Code, Shield, Activity, ArrowLeft,
-  Radio, Zap, CreditCard, BarChart3, Server, Trash2
-} from "lucide-react";
-import type { EngineeringTask, EngineeringTaskEvent } from "../../../shared/engineeringSchema";
+import { Wrench, Loader2, Send, CheckCircle2, XCircle, ChevronRight, Clock, GitPullRequest, RotateCcw, Brain, Shield, Activity, ArrowLeft, Radio, Zap, CreditCard, BarChart3, Server, Trash2 } from "lucide-react";
+import type { EngineeringTask, EngineeringTaskEvent } from "@shared/engineeringSchema";
+
+type ProviderBalance = { isAvailable: boolean; balance: number; currency: string };
+type ProviderUsage = { timestamp: string; role: string; model: string; totalTokens: number; cost: number };
+type ProviderData = {
+  config?: Record<string, { label: string; pool: string[] }>;
+  balance?: ProviderBalance;
+  totalCost?: number;
+  usage?: ProviderUsage[];
+};
 
 const STATUS_COLORS: Record<string, string> = {
   idle: "bg-gray-500",
@@ -58,12 +62,6 @@ interface StreamEvent {
   data: any;
 }
 
-interface CooldownEntry {
-  model: string;
-  until: number;
-  reason: string;
-}
-
 export default function EngineeringAgent() {
   const { user } = useAuth();
   const { toast } = useToast();
@@ -88,7 +86,7 @@ export default function EngineeringAgent() {
     enabled: !!selectedTask && isAuthorized,
   });
 
-  const { data: providerData } = useQuery({
+  const { data: providerData } = useQuery<ProviderData>({
     queryKey: ["/api/engineering/provider"],
     enabled: isAuthorized && showProvider,
     refetchInterval: showProvider ? 10000 : false,

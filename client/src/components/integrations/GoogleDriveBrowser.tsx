@@ -2,16 +2,9 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Loader2, FolderOpen, File, FileText, Image,
-  FileCode, Music, Video, Archive,
-  ChevronRight, ChevronLeft, Check, X,
-  Database, Cloud, RefreshCw, Upload, Link2,
-  FolderPlus, Trash2, Download, ExternalLink,
-} from "lucide-react";
+import { Loader2, FolderOpen, File, FileText, Image, FileCode, Music, Video, Archive, ChevronRight, ChevronLeft, Check, Cloud, RefreshCw, ExternalLink } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -41,7 +34,7 @@ export function GoogleDriveBrowser({ folderId, onSelect, onClose, selectedFiles 
   const { toast } = useToast();
   const [files, setFiles] = useState<GoogleDriveFile[]>([]);
   const [loading, setLoading] = useState(true);
-  const [currentFolder, setCurrentFolder] = useState<string>("root");
+  const [currentFolder, setCurrentFolder] = useState<string>(folderId);
   const [path, setPath] = useState<{ id: string; name: string }[]>([{ id: "root", name: "My Drive" }]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selected, setSelected] = useState<string[]>(selectedFiles);
@@ -58,7 +51,7 @@ export function GoogleDriveBrowser({ folderId, onSelect, onClose, selectedFiles 
       const data = await res.json();
       setIsConnected(data.connected);
       if (data.connected) {
-        fetchFiles("root");
+        fetchFiles(folderId);
       }
     } catch (e) {
       setIsConnected(false);

@@ -10,22 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
-import {
-  ArrowLeft,
-  FolderOpen,
-  Plus,
-  Trash2,
-  HelpCircle,
-  CheckCircle2,
-  Circle,
-} from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
+import { ArrowLeft, FolderOpen, Plus, Trash2, HelpCircle, CheckCircle2, Circle } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 async function queueOfflineProjectOperation(userId: string, operation: Record<string, any>) {
   const operationId = `project-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -61,7 +47,7 @@ export default function ProjectWorkspace() {
   const [tasks, setTasks] = useState<any[]>([]);
   const [newProjectName, setNewProjectName] = useState("");
   const [newTaskTitle, setNewTaskTitle] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
+  const [, setIsLoading] = useState(true);
   const [showInstructions, setShowInstructions] = useState(false);
 
   useEffect(() => {

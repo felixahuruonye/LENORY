@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
-import { ArrowLeft, Check, Zap, Crown, Coins, RefreshCcw, Star , Circle } from "lucide-react";
+import { ArrowLeft, Check, Zap, Crown, Coins, RefreshCcw, Star } from "lucide-react";
 
 const PRICING_TIERS = [
   {
@@ -301,8 +301,7 @@ export default function Pricing() {
                 {(() => {
                   const isCurrent = tier.id === currentTier;
                   const isLower = (TIER_RANK[tier.id] ?? 0) < (TIER_RANK[currentTier] ?? 0);
-                  const isHigher = (TIER_RANK[tier.id] ?? 0) > (TIER_RANK[currentTier] ?? 0);
-                  if (isCurrent) {
+                                    if (isCurrent) {
                     return (
                       <Button className="w-full" variant="outline" disabled data-testid={`button-subscribe-${tier.id}`}>
                         Current Plan

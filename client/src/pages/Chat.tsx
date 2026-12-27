@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, type UIEvent } from "react";
+import { useState, useRef, useEffect, type UIEvent } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import BrowserWorkspace from "@/components/BrowserWorkspace";
 import { saveScreenshotFromBase64 } from "@/lib/actionsScreenshotStore";
@@ -10,73 +10,22 @@ import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
-import {
-  Send,
-  MessageSquare,
-  Plus,
-  Trash2,
-  Menu,
-  ChevronLeft,
-  Loader2,
-  User as UserIcon,
-  Volume2,
-  VolumeX,
-  Settings,
-  ChevronDown,
-  Search,
-  ExternalLink,
-  Sparkles,
-  BookOpen,
-  Brain,
-  Image,
-  Code,
-  Mic,
-  MicOff,
-  Camera,
-  FileText,
-  Film,
-  Lock,
-  X,
-  Copy,
-  Check,
-  CheckSquare,
-  Square,
-  AlertTriangle,
-  Zap,
-  Phone,
-  PhoneOff,
-  Radio,
-  Globe,
-  ArrowLeft,
-  Gauge,
-  Lightbulb,
-  PenLine,
-  MoreVertical,
-  Pin,
-  PinOff,
-  Pencil,
-  Maximize2,
-  Download,  FolderOpen, Code2, FileStack } from "lucide-react";
-import { FolderOpen, CheckCircle2, Layers, ChevronRight } from "lucide-react";
-import { Link, useLocation, useSearch } from "wouter";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { Send, MessageSquare, Plus, Trash2, Menu, ChevronLeft, Loader2, User as UserIcon, Volume2, VolumeX, ChevronDown, Search, ExternalLink, Sparkles, BookOpen, Brain, Image, Code, Mic, MicOff, Camera, FileText, Film, Lock, X, Copy, Check, CheckSquare, Square, AlertTriangle, Zap, Globe, ArrowLeft, Lightbulb, PenLine, MoreVertical, Pin, PinOff, Pencil, Download, FolderOpen, Code2, FileStack, CheckCircle2, Layers, ChevronRight } from "lucide-react";
+import { useLocation, useSearch } from "wouter";
 import { navigate as navigateInApp } from "wouter/use-browser-location";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useAiStatus, fmtCountdown } from "@/hooks/useAiStatus";
-import { apiRequest, queryClient, getAuthHeaders } from "@/lib/queryClient";
+import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import ToolsMiniPage from "@/components/ToolsMiniPage";
 import { ResponseRenderer } from "@/components/chat/ResponseRenderer";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { useVoice, getVapiVoiceForCall } from "@/lib/useVoice";
+import { useVoice } from "@/lib/useVoice";
 import { useVoiceCall } from "@/contexts/VoiceCallContext";
-import type { ChatMessage, ChatSession, ChatMessageWithAttachments } from "@shared/schema";
+import type { ChatSession, ChatMessageWithAttachments } from "@shared/schema";
+
+void LenoryMarkdown;
 
 // ─── Models ──────────────────────────────────────────────────────────────────
 const AI_MODELS = [
@@ -114,7 +63,6 @@ const ACTION_LABELS: Record<string, { label: string; icon: any }> = {
   completed: { label: "Done", icon: Brain },
   failed: { label: "Something went wrong...", icon: Brain },
 };
-
 
 function DeleteConfirmCard({ c }: { c: { token: string; kind: string; name: string; warning: string } }) {
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
@@ -396,8 +344,6 @@ function CreditAlert({ credits, onUpgrade, onDismiss }: { credits: number; onUpg
   );
 }
 
-
-
 // ─── Main Chat component ──────────────────────────────────────────────────────
 export default function Chat() {
   const { user, isLoading: authLoading, refetchUser } = useAuth();
@@ -441,7 +387,6 @@ export default function Chat() {
   const [isListening, setIsListening] = useState(false);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [videoMode, setVideoMode] = useState(false);
-  const [imageGenMode, setImageGenMode] = useState(false);
   const [advancedMode, setAdvancedMode] = useState(false);
   const voiceCall = useVoiceCall();
   const [showCreditAlert, setShowCreditAlert] = useState(false);
@@ -459,7 +404,7 @@ export default function Chat() {
   const [streamImages, setStreamImages] = useState<{ url: string; title: string; id?: string }[]>([]);
   const [workStartedAt, setWorkStartedAt] = useState<number | null>(null);
   const [chatSteps, setChatSteps] = useState<{ status: string; detail?: string }[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const [isSearching] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   // Default to Vision — the one model every tier has unlocked — until we know
@@ -551,13 +496,6 @@ export default function Chat() {
   };
 
   // ─── Activate video mode ──────────────────────────────────────────────────
-  const activateVideoMode = () => {
-    setVideoMode(true);
-    setShowPlusMenu(false);
-    setMessage("Generate a short video about: ");
-    setTimeout(() => { textareaRef.current?.focus(); autoResize(); }, 50);
-  };
-
   // ─── File analyze ─────────────────────────────────────────────────────────
   const addFilesToPending = (files: FileList | File[]) => {
     setShowPlusMenu(false);
@@ -893,7 +831,6 @@ export default function Chat() {
   const messages = (() => {
     if (!optimisticMessages.length) return serverMessages;
     const serverIds = new Set(serverMessages.map((m) => m.id));
-    const pending = optimisticMessages.filter((m) => !serverIds.has(m.id) && !(m as any)._replaceWith);
     // Drop optimistic rows once a matching server message appears for the same role near the end.
     const filtered = optimisticMessages.filter((om) => {
       if (String(om.id).startsWith("local-")) {
@@ -1064,29 +1001,6 @@ export default function Chat() {
   };
 
   // ─── Internet search ──────────────────────────────────────────────────────
-  const detectSearchQuery = (text: string): string | null => {
-    const keywords = ["search for", "find", "look up", "latest", "current", "today", "news about", "recent", "internet search", "google", "web search"];
-    const lower = text.toLowerCase();
-    for (const kw of keywords) {
-      if (lower.includes(kw)) return text.replace(new RegExp(kw, "gi"), "").trim();
-    }
-    return null;
-  };
-
-  const performSearch = async (query: string) => {
-    try {
-      setIsSearching(true);
-      setSearchResults(null);
-      const res = await apiRequest("POST", "/api/chat/search", { query });
-      const data = await res.json();
-      setSearchResults(data);
-    } catch {
-      toast({ title: "Search failed", description: "Could not search the internet", variant: "destructive" });
-    } finally {
-      setIsSearching(false);
-    }
-  };
-
   // ─── Voice input ──────────────────────────────────────────────────────────
   const handleMicToggle = () => {
     if (isListening) { recognitionRef.current?.stop(); setIsListening(false); return; }
@@ -1196,7 +1110,6 @@ export default function Chat() {
     // Video mode
     if (videoMode) {
       const prompt = promptText.trim();
-      const userName = (user as any)?.firstName || "there";
       setIsLoading(true);
       if (typeof overrideContent !== "string") resetInput();
       try {

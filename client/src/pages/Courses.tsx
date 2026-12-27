@@ -10,26 +10,12 @@ import { ScrollReveal } from "@/components/ScrollReveal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import {
-  Search,
-  Plus,
-  BookOpen,
-  Clock,
-  Users,
-  Star,
-  ArrowLeft,
-  Sparkles,
-  FileText,
-  Upload,
-  Loader2,
-  DollarSign,
-  CheckCircle,
-} from "lucide-react";
+import { Search, Plus, BookOpen, Clock, Users, Star, ArrowLeft, Sparkles, FileText, Upload, Loader2, DollarSign } from "lucide-react";
 import { Link } from "wouter";
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient } from "@/lib/queryClient";
 import { useDropzone } from "react-dropzone";
 
 interface Course {
@@ -152,7 +138,7 @@ export default function Courses() {
     data.append("price", formData.price.toString());
     data.append("duration", formData.duration);
     
-    uploadedFiles.forEach((file, index) => {
+    uploadedFiles.forEach((file) => {
       data.append(`materials`, file);
     });
 

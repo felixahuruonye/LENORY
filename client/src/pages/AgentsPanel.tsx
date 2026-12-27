@@ -6,22 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
-import {
-  ArrowLeft,
-  Brain,
-  Settings,
-  ToggleLeft,
-  BookOpen,
-  Code2,
-  Lightbulb,
-  Zap,
-  Palette,
-  MessageSquare,
-  Edit,
-  Plus,
-  Trash2,
-  Copy,
-} from "lucide-react";
+import { ArrowLeft, Brain, Settings, ToggleLeft, BookOpen, Code2, Lightbulb, Zap, Palette, Edit, Plus, Trash2, Copy } from "lucide-react";
 
 export default function AgentsPanel() {
   const { user, isLoading: authLoading } = useAuth();

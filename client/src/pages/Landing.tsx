@@ -4,19 +4,7 @@ import { Card } from "@/components/ui/card";
 import { ScrollReveal } from "@/components/ScrollReveal";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { InstallPrompt, InstallButton } from "@/components/InstallPrompt";
-import {
-  Mic,
-  Brain,
-  BookOpen,
-  GraduationCap,
-  Zap,
-  ArrowRight,
-  CheckCircle,
-  Users,
-  TrendingUp,
-  Globe,
-  Download,
-} from "lucide-react";
+import { Mic, Brain, BookOpen, GraduationCap, Zap, ArrowRight, CheckCircle, Users, TrendingUp, Globe } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 export default function Landing() {

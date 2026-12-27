@@ -12,14 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  ChevronLeft, Loader2, Sparkles, CheckCircle2, XCircle,
-  Code2, Eye, Rocket, Zap, Crown, Clock, Play,
-  Save, RotateCw, Brain, MessageCircle, Lightbulb,
-  ArrowRight, ArrowLeft, Lock, Unlock, Terminal,
-  FileCode, FolderOpen, Download, Copy, Check,
-} from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { ChevronLeft, Loader2, Sparkles, CheckCircle2, Code2, Eye, Crown, Play, Brain, Lightbulb, ArrowRight, ArrowLeft, Circle } from "lucide-react";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────
 
@@ -55,7 +48,6 @@ export default function LearnEditor() {
   const [isRunning, setIsRunning] = useState(false);
   const [output, setOutput] = useState("");
   const [showHints, setShowHints] = useState(false);
-  const [hintIndex, setHintIndex] = useState(0);
   const [isCodeReviewing, setIsCodeReviewing] = useState(false);
   const [codeReview, setCodeReview] = useState("");
   const [isGeneratingCode, setIsGeneratingCode] = useState(false);
@@ -129,7 +121,7 @@ export default function LearnEditor() {
         if (step) {
           if (!step.hints) step.hints = [];
           step.hints.push(data.hint);
-          setHintIndex(step.hints.length - 1);
+
         }
         setShowHints(true);
         toast({ title: "Hint received!" });
@@ -255,7 +247,7 @@ export default function LearnEditor() {
       setCode(nextStep.code_snippet || "");
       setOutput("");
       setShowHints(false);
-      setHintIndex(0);
+
       setCodeReview("");
     }
   };
@@ -267,7 +259,7 @@ export default function LearnEditor() {
       setCode(prevStep?.code_snippet || "");
       setOutput("");
       setShowHints(false);
-      setHintIndex(0);
+
       setCodeReview("");
     }
   };
@@ -390,7 +382,7 @@ export default function LearnEditor() {
                     setCode(step.code_snippet || "");
                     setOutput("");
                     setShowHints(false);
-                    setHintIndex(0);
+
                     setCodeReview("");
                   }}
                 >

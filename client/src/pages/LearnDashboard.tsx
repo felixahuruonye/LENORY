@@ -1,6 +1,6 @@
 // client/src/pages/learn/LearnDashboard.tsx
-import { useState, useEffect } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
@@ -10,14 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import {
-  BookOpen, Code2, ChevronLeft, Loader2, Sparkles,
-  Crown, Zap, Clock, CheckCircle2, Circle,
-  ArrowRight, Star, Award, Flame, Brain,
-  FileText, LayoutTemplate, Server, Database,
-  Shield, Rocket, Lock
-} from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { BookOpen, Code2, ChevronLeft, Sparkles, Crown, Zap, Clock, CheckCircle2, Award, Flame, Brain, Lock } from "lucide-react";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────
 
@@ -238,11 +231,11 @@ const learningPaths: LearningPath[] = [
 // ─── MAIN COMPONENT ──────────────────────────────────────────────────────────
 
 export default function LearnDashboard() {
+  const [, setSelectedPath] = useState<LearningPath | null>(null);
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const { credits } = useCredits();
-  const [selectedPath, setSelectedPath] = useState<LearningPath | null>(null);
   const [filter, setFilter] = useState<"all" | "beginner" | "intermediate" | "advanced">("all");
   const [category, setCategory] = useState<"all" | "frontend" | "backend" | "fullstack">("all");
   const [showPremiumOnly, setShowPremiumOnly] = useState(false);
@@ -252,24 +245,11 @@ export default function LearnDashboard() {
   // ─── QUERIES ────────────────────────────────────────────────────────────────
 
   // Get user's learning progress
-  const { data: progress, refetch: refetchProgress } = useQuery<Record<string, LearningProgress>>({
+  const { data: progress } = useQuery<Record<string, LearningProgress>>({
     queryKey: ["/api/learn/progress"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/learn/progress");
       return res.json();
-    },
-  });
-
-  // ─── MUTATIONS ──────────────────────────────────────────────────────────────
-
-  // Update progress
-  const updateProgressMutation = useMutation({
-    mutationFn: async ({ pathId, stepId, completed }: { pathId: string; stepId: string; completed: boolean }) => {
-      const res = await apiRequest("POST", "/api/learn/progress", { pathId, stepId, completed });
-      return res.json();
-    },
-    onSuccess: () => {
-      refetchProgress();
     },
   });
 
@@ -290,10 +270,6 @@ export default function LearnDashboard() {
 
   const handleContinuePath = (path: LearningPath) => {
     setLocation(`/learn/path/${path.id}`);
-  };
-
-  const handleUpdateProgress = (pathId: string, stepId: string, completed: boolean) => {
-    updateProgressMutation.mutate({ pathId, stepId, completed });
   };
 
   const getFilteredPaths = () => {

@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Users, Loader2 , Circle } from "lucide-react";
+import { Users, Loader2 } from "lucide-react";
 import { formatDistanceToNow, format } from "date-fns";
 
 interface UserDetailModalProps {

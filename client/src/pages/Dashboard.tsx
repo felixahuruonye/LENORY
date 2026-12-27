@@ -2,37 +2,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ScrollReveal } from "@/components/ScrollReveal";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { Link } from "wouter";
-import {
-  Mic,
-  Brain,
-  BookOpen,
-  TrendingUp,
-  Clock,
-  Target,
-  Award,
-  Plus,
-  GraduationCap,
-  DollarSign,
-  Users,
-  Flame,
-  Zap,
-  Coins,
-  CloudUpload,
-  WifiOff,
-  RefreshCw,
-  AlertCircle,
-  CheckCircle2,
-  ChevronUp,
-  ChevronDown,
-} from "lucide-react";
+import { Mic, Brain, BookOpen, TrendingUp, Clock, Target, Award, Plus, GraduationCap, DollarSign, Users, Flame, Zap, Coins, CloudUpload, WifiOff, RefreshCw, AlertCircle, CheckCircle2, ChevronUp, ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getOfflineSyncSnapshot, publishOfflineSyncSnapshot, subscribeOfflineSyncSnapshot, type OfflineSyncSnapshot } from "@/lib/offlineSyncStatus";
 import { useToast } from "@/hooks/use-toast";
-import { isUnauthorizedError } from "@/lib/authUtils";
 
 interface DashboardStats {
   totalSessions: number;

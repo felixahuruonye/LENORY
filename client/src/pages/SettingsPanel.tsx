@@ -12,10 +12,7 @@ import { useTheme } from "@/components/ThemeProvider";
 import { Link, useLocation } from "wouter";
 // capabilities entry
 import { useToast } from "@/hooks/use-toast";
-import {
-  ArrowLeft, Settings, Bell, Lock, Keyboard, Volume2, User, Coins,
-  Camera, CheckCircle2, Shield, Crown, Zap, Sparkles,
-} from "lucide-react";
+import { ArrowLeft, Settings, Bell, Lock, Keyboard, Volume2, User, Coins, CheckCircle2, Shield, Crown, Zap, Sparkles } from "lucide-react";
 import { useVoice, AVAILABLE_VOICES } from "@/lib/useVoice";
 import { apiRequest } from "@/lib/queryClient";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";

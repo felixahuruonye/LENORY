@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogClose } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Heart, Trash2, Copy, ChevronLeft, Eye, Code2, BookOpen, X, Zap, Play , Circle } from "lucide-react";
+import { Loader2, Heart, Trash2, Copy, ChevronLeft, Eye, Code2, BookOpen, Zap, Play } from "lucide-react";
 
 export default function WebsiteGenerator() {
   const [, setLocation] = useLocation();
@@ -17,7 +17,7 @@ export default function WebsiteGenerator() {
   const [selectedWebsite, setSelectedWebsite] = useState<string | null>(null);
   const [showExplanation, setShowExplanation] = useState(false);
   const [explanation, setExplanation] = useState("");
-  const [showDebugMode, setShowDebugMode] = useState(false);
+  const [, setShowDebugMode] = useState(false);
   const [debugPrompt, setDebugPrompt] = useState("");
   const [debugMessages, setDebugMessages] = useState<string[]>([]);
   const [isDebugging, setIsDebugging] = useState(false);
@@ -105,34 +105,6 @@ export default function WebsiteGenerator() {
   });
 
   // Debug mode mutation
-  const debugMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await apiRequest("POST", `/api/websites/${id}/debug`, { debugPrompt });
-      return res.json();
-    },
-    onSuccess: (data) => {
-      setDebugMessages([]);
-      setIsDebugging(false);
-      setShowPreview(true);
-      if (data.updates) {
-        queryClient.invalidateQueries({ queryKey: ["/api/websites"] });
-        toast({
-          title: "✅ Debug Complete!",
-          description: "Your website has been fixed by LENORY AI. Preview the changes!",
-        });
-      }
-    },
-    onError: (error: any) => {
-      const message = error?.message || error?.error || "Debug failed";
-      toast({
-        title: "Debug Failed",
-        description: message,
-        variant: "destructive",
-      });
-      setIsDebugging(false);
-    },
-  });
-
   const startDebug = async () => {
     if (!selectedWebsiteData || !debugPrompt.trim()) return;
     
