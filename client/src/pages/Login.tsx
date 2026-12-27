@@ -268,6 +268,7 @@ export default function Login() {
             <CardHeader className="text-center">
               <img src="/favicon.png" alt="LENORY" className="mx-auto mb-4 h-14 w-14 object-contain" />
               <CardTitle className="text-2xl font-display">Welcome Back!</CardTitle>
+              <CardDescription>Sign in with your LENORY email and password or continue with Google.</CardDescription>
               {trustedUser.firstName && (
                 <CardDescription className="text-base">
                   Good to see you again,{" "}
@@ -375,6 +376,7 @@ export default function Login() {
                 <img src="/favicon.png" alt="LENORY" className="h-14 w-14 object-contain" />
               </div>
               <CardTitle className="text-2xl font-display">Welcome Back</CardTitle>
+              <CardDescription>Use the same LENORY account on connected LENORY products.</CardDescription>
               <CardDescription>Log in to continue your learning journey</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
