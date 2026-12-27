@@ -1,7 +1,7 @@
 // server/routes/engineering.ts
 // Engineering Agent API routes
 
-import type { Express, Request, Response } from "express";
+import type { Express, Response } from "express";
 import { supabaseAuth, type AuthenticatedRequest } from "../supabaseAuth";
 import {
   submitEngineeringRequest,
@@ -12,6 +12,8 @@ import {
   deleteTask,
 } from "../engineering";
 import { logAdminError } from "../adminTools";
+import { taskStream } from "../engineering/streaming";
+import { getDeepSeekBalance, getDeepSeekModelConfig, getUsageHistory, getTotalCost } from "../engineering/deepseekRouter";
 
 const ADMIN_EMAIL = "felixahuruonye@gmail.com";
 
@@ -27,6 +29,10 @@ export function registerEngineeringRoutes(app: Express): void {
         return res.status(403).json({ message: "Admin access required" });
       }
 
+      const adminId = req.userId;
+      const adminEmail = req.userEmail;
+      if (!adminId || !adminEmail) return res.status(401).json({ message: "Authentication required" });
+
       const { request } = req.body;
       if (!request || typeof request !== "string") {
         return res.status(400).json({ message: "Request text is required" });
@@ -34,8 +40,8 @@ export function registerEngineeringRoutes(app: Express): void {
 
       const task = await submitEngineeringRequest(
         request,
-        req.userId,
-        req.userEmail
+        adminId,
+        adminEmail
       );
 
       res.status(201).json(task);
@@ -101,6 +107,10 @@ export function registerEngineeringRoutes(app: Express): void {
         return res.status(403).json({ message: "Admin access required" });
       }
 
+      const adminId = req.userId;
+      const adminEmail = req.userEmail;
+      if (!adminId || !adminEmail) return res.status(401).json({ message: "Authentication required" });
+
       const { approved, notes } = req.body;
       if (typeof approved !== "boolean") {
         return res.status(400).json({ message: "approved (boolean) is required" });
@@ -109,8 +119,8 @@ export function registerEngineeringRoutes(app: Express): void {
       const task = await approveTask(
         req.params.taskId,
         approved,
-        req.userId,
-        req.userEmail,
+        adminId,
+        adminEmail,
         notes
       );
 

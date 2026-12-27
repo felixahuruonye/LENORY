@@ -1,13 +1,12 @@
 // server/engineering/orchestrator.ts
 // Main engineering agent orchestrator
 
-import type { EngineeringTask, InvestigationResult, ToolResult } from "./types";
+import type { EngineeringTask } from "./types";
 import {
   createTask,
   getTask,
   transitionTask,
   logEvent,
-  getAllTasks,
 } from "./stateMachine";
 import { runInvestigation, runCoder, runReviewer } from "./modelRouter";
 import { createSandbox, destroySandbox, getSandboxGitDiff, commitSandboxChanges, readSandboxFile, writeSandboxFile } from "./sandbox";
@@ -62,7 +61,7 @@ async function processTask(taskId: string): Promise<void> {
   await logEvent(taskId, "investigation_started", "investigator", "Starting investigation");
 
   const repoContext = await gatherRepoContext();
-  const recentErrors = await getRecentErrors(20);
+  const recentErrors = await getRecentErrors();
   const relatedFiles = await findRelatedFiles(task.request);
 
   const investigation = await runInvestigation(
@@ -241,7 +240,7 @@ export async function approveTask(
 
   // Merge and deploy
   await transitionTask(taskId, "merging");
-  await logEvent(taskId, "approved", adminEmail, notes || "Approved");
+  await logEvent(taskId, "approved", `${adminEmail} (${adminId})`, notes || "Approved");
 
   try {
     const { execSync } = await import("child_process");
@@ -276,7 +275,9 @@ export async function approveTask(
     await transitionTask(taskId, "failed", { errorLog: err.message || String(err) });
   }
 
-  return await getTask(taskId)!;
+  const refreshedTask = await getTask(taskId);
+  if (!refreshedTask) throw new Error("Task not found after approval processing");
+  return refreshedTask;
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────

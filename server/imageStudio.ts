@@ -71,7 +71,7 @@ export async function runImageService(svc: ImageService, input: ImgInput): Promi
 }
 
 export async function runStability(svc: ImageService, input: ImgInput): Promise<ImgOut> {
-  const key = cleanKey(process.env.STABILITY_API_KEY); // read on every call; cleaned of quotes/spaces/"Bearer "
+  const key = cleanKey(process.env.STABILITY_API_KEY || ""); // read on every call; cleaned of quotes/spaces/"Bearer "
   if (!key) throw new Error("Image generation is not configured (STABILITY_API_KEY is missing).");
   if (getExternalCooldown("stability")) throw new Error("The image provider is busy right now. Try again in a moment.");
   const f = new FormData();
@@ -242,7 +242,7 @@ export async function imageSelfTest(): Promise<Record<string, any>> {
     } catch (e: any) { out.falGenerate = `FAILED: ${e?.message}`; }
   }
   // --- Stability (fallback)
-  const key = cleanKey(process.env.STABILITY_API_KEY);
+  const key = cleanKey(process.env.STABILITY_API_KEY || "");
   out.stabilityKeyPresent = !!key;
   out.stabilityKeyShape = keyShape(process.env.STABILITY_API_KEY);
   if (key) {

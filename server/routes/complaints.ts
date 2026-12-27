@@ -1,7 +1,7 @@
 // server/routes/complaints.ts
 // User complaints and feedback management
 
-import type { Express, Request, Response } from "express";
+import type { Express, Response } from "express";
 import { supabaseAuth, type AuthenticatedRequest } from "../supabaseAuth";
 import { supabaseDb } from "../db";
 import { logAdminError } from "../adminTools";
@@ -9,13 +9,14 @@ import { logAdminError } from "../adminTools";
 const ADMIN_EMAIL = "felixahuruonye@gmail.com";
 
 function isAdmin(req: AuthenticatedRequest): boolean {
-  return req.user?.email === ADMIN_EMAIL;
+  return req.userEmail === ADMIN_EMAIL;
 }
 
 export function registerComplaintsRoutes(app: Express): void {
   // ─── Submit a complaint/feedback (any authenticated user) ───────────────────
   app.post("/api/complaints", supabaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      if (!req.userId || !req.userEmail) return res.status(401).json({ message: "Authentication required" });
       const { message, category } = req.body;
       if (!message || typeof message !== "string") {
         return res.status(400).json({ message: "Message is required" });
@@ -28,8 +29,8 @@ export function registerComplaintsRoutes(app: Express): void {
       const { data, error } = await supabaseDb
         .from("user_complaints")
         .insert({
-          user_id: req.user.id,
-          user_email: req.user.email,
+          user_id: req.userId,
+          user_email: req.userEmail,
           message: message.slice(0, 2000),
           category: category || "general",
           status: "open",
