@@ -27,7 +27,6 @@ import { getLaneStatuses, isWebSearchExhausted, setExternalCooldown, parseRetryD
 import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
-import { registerVapiCustomTtsRoutes } from "./vapiCustomTts";
 import { tryClaimReference } from "./paymentLedger";
 import { supabaseAuth, optionalSupabaseAuth, requireAdmin, type AuthenticatedRequest, generateLenoryId, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
 import {
@@ -200,7 +199,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   registerKbRoutes(app);
   registerDigitizeRoutes(app);
-  registerVapiCustomTtsRoutes(app);
   // Wire up Replit AI Integrations
   registerChatRoutes(app);
 
@@ -407,17 +405,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.json({ success: true });
   });
 
-  app.get('/api/vapi-config', supabaseAuth, (req: Request, res: Response) => {
-    try {
-      const publicKey = process.env.VAPI_PUBLIC_KEY;
-      if (!publicKey) return res.status(500).json({ message: "Vapi not configured" });
-      res.json({ publicKey });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to fetch Vapi config" });
-    }
+  app.get('/api/vapi-config', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: "Vapi integration has been retired" });
   });
-
-  // ─── CHAT ROUTES ──────────────────────────────────────────────────────────
 
   app.get('/api/chat/messages', supabaseAuth, async (req: any, res: Response) => {
     try {
@@ -1519,7 +1509,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
 `;
       if (isAdminUser) {
-        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${user?.firstName || "Felix"} (${REAL_ADMIN_EMAIL}).`;
+        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${user?.firstName || "Felix"} (authenticated admin account).`;
         // Same fix as /api/chat/send above — this was imported but never
         // called here either, so this endpoint had the identical
         // fabricated-data problem.
@@ -4914,119 +4904,19 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.post('/api/vapi/log-call', supabaseAuth, async (req: any, res: Response) => {
-    logApiUsage("vapi", req.userId, "/api/vapi/log-call");
-    res.json({ logged: true });
+  app.post('/api/vapi/log-call', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: "Vapi integration has been retired" });
   });
 
-  // Vapi calls this DIRECTLY (its own servers, not the browser) whenever the
-  // live voice assistant wants to invoke a tool — no Supabase bearer token
-  // is available here, since the browser isn't the caller. The user is
-  // identified from `metadata.userId`, which is set on the assistant config
-  // when the call starts (see VapiPanel in Chat.tsx) and echoed back by
-  // Vapi on every webhook call for that call. If VAPI_SERVER_SECRET is set,
-  // requests are verified against it — set the same value in the
-  // assistant's `server.secret` field to enable this.
-  // Phase 1 security: Vapi tool-call is retired / fail-closed.
-  // Without VAPI_SERVER_SECRET the endpoint rejects all callers (no open webhook).
-  // Even with a secret, user identity must not be taken from untrusted body alone for admin tools.
   app.post('/api/vapi/tool-call', (_req: any, res: Response) => {
     // Vapi is retired from the approved V1 voice architecture. Do not accept
     // tool calls even when an old VAPI_SERVER_SECRET remains configured.
     return res.status(410).json({ error: "Vapi tool integration has been retired" });
   });
 
-  app.post('/api/vapi/end-call', supabaseAuth, async (req: any, res: Response) => {
-    try {
-      const userId = req.userId;
-      const { sessionId, messages, durationSeconds } = req.body;
-      if (!Array.isArray(messages) || messages.length === 0) return res.json({ saved: false, reason: "No messages to save" });
-
-      // Credit deduction — 20 credits per minute, matching the UI's stated rate
-      const user = await storage.getUser(userId);
-      if (user?.email !== REAL_ADMIN_EMAIL) {
-        const minutes = Math.max(1, Math.ceil((durationSeconds || 60) / 60));
-        await deductCredits(userId, minutes * 20);
-      }
-
-      // Groq cleans up the raw turn-by-turn messages into a readable
-      // transcript. Previously saved as ONE giant message blob — now
-      // parsed back into individual turns and saved as separate chat
-      // messages (matching real user/assistant roles), so it renders in
-      // the normal chat bubble UI instead of one dense wall of text, with
-      // bold speaker names as requested.
-      const rawTranscript = messages.map((m: any) => `${m.role === "user" ? "STUDENT" : "LENORY"}: ${m.content}`).join("\n");
-      let cleanedTurns: { role: "user" | "assistant"; content: string }[] = messages
-        .filter((m: any) => m.role === "user" || m.role === "assistant")
-        .map((m: any) => ({ role: m.role, content: String(m.content || "").trim() }))
-        .filter((m: any) => m.content);
-
-      const groqKey = process.env.GROQ_API_KEY;
-      if (groqKey) {
-        try {
-          const OpenAI = (await import("openai")).default;
-          const groq = new OpenAI({ apiKey: groqKey, baseURL: "https://api.groq.com/openai/v1" });
-          const completion = await groq.chat.completions.create({
-            model: "llama-3.3-70b-versatile",
-            messages: [
-              {
-                role: "system",
-                content: "You clean up a raw voice call transcript. Fix obvious speech-to-text errors, remove filler words (um, uh), keep it faithful to what was actually said — do not add or remove meaning. Output ONLY alternating lines, each starting with exactly \"STUDENT:\" or \"LENORY:\" (uppercase, one per line, no blank lines between, no extra commentary before or after) — the same number of turns as the input, in the same order.",
-              },
-              { role: "user", content: rawTranscript },
-            ],
-            temperature: 0.2,
-          });
-          const cleaned = completion.choices[0]?.message?.content || "";
-          const parsed = cleaned
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((line) => {
-              const m = line.match(/^(STUDENT|LENORY):\s*(.*)$/i);
-              if (!m) return null;
-              return { role: (m[1].toUpperCase() === "STUDENT" ? "user" : "assistant") as "user" | "assistant", content: m[2].trim() };
-            })
-            .filter((x): x is { role: "user" | "assistant"; content: string } => !!x && !!x.content);
-          // Only trust Groq's cleaned version if it actually parsed into a
-          // sane number of turns — otherwise silently keep the raw
-          // (already-perfectly-usable) turns rather than risk garbling the
-          // transcript with a malformed cleanup response.
-          if (parsed.length >= Math.max(1, cleanedTurns.length - 2)) {
-            cleanedTurns = parsed;
-          }
-        } catch (e) {
-          console.warn("Groq call-cleanup failed, saving raw transcript instead:", e);
-        }
-      }
-
-      const studentName = (user as any)?.firstName || "You";
-      if (sessionId && cleanedTurns.length > 0) {
-        await storage.createChatMessage({
-          userId, sessionId, role: "assistant",
-          content: `🎙️ *Live voice call — ${Math.max(1, Math.round((durationSeconds || 60) / 60))} min*`,
-          attachments: null,
-        } as any);
-        // Sequential (not Promise.all) so each message gets a genuinely
-        // later timestamp than the last, preserving conversation order.
-        for (const turn of cleanedTurns) {
-          await storage.createChatMessage({
-            userId, sessionId,
-            role: turn.role,
-            content: turn.role === "user" ? `**${studentName}:** ${turn.content}` : `**LENORY:** ${turn.content}`,
-            attachments: null,
-          } as any);
-        }
-      }
-      const cleanTranscript = cleanedTurns.map(t => `${t.role === "user" ? "Student" : "LENORY"}: ${t.content}`).join("\n");
-      res.json({ saved: !!sessionId, transcript: cleanTranscript });
-    } catch (error) {
-      console.error("End-call save error:", error);
-      res.status(500).json({ message: "Failed to save call summary" });
-    }
+  app.post('/api/vapi/end-call', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: "Vapi integration has been retired" });
   });
-
-  // ─── YARNGPT TTS ────────────────────────────────────────────────────────────
 
   app.post('/api/tts/openai', supabaseAuth, async (req: any, res: Response) => {
     try {
