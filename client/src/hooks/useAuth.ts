@@ -88,7 +88,7 @@ export function useAuth() {
         if (!isMounted) return;
         if (sessionResult?.data?.session?.user) {
           const session = sessionResult.data.session;
-          const verified = Boolean(session.user.email_confirmed_at || session.user.confirmed_at);
+          const verified = Boolean(session.user.email_confirmed_at);
           setIsEmailVerified(verified);
           const localUser = { ...userFromAuth(session.user), emailVerified: verified } as User;
           setUser(localUser);
@@ -119,7 +119,7 @@ export function useAuth() {
       if (!isMounted) return;
 
       if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED' || event === 'PASSWORD_RECOVERY') && session?.user) {
-        const verified = Boolean(session.user.email_confirmed_at || session.user.confirmed_at);
+        const verified = Boolean(session.user.email_confirmed_at);
           setIsEmailVerified(verified);
           const localUser = { ...userFromAuth(session.user), emailVerified: verified } as User;
         setUser(localUser);
@@ -198,7 +198,7 @@ export function useAuth() {
   const refreshEmailVerification = useCallback(async () => {
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) return { verified: false, error: error ? new Error(error.message) : new Error("No active session.") };
-    const verified = Boolean(data.user.email_confirmed_at || data.user.confirmed_at);
+    const verified = Boolean(data.user.email_confirmed_at);
     setIsEmailVerified(verified);
     setUser((prev) => {
       const next = prev ? ({ ...prev, emailVerified: verified } as User) : ({ ...userFromAuth(data.user), emailVerified: verified } as User);
@@ -211,7 +211,7 @@ export function useAuth() {
   const refetchUser = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) return;
-    const verified = Boolean(session.user.email_confirmed_at || session.user.confirmed_at);
+    const verified = Boolean(session.user.email_confirmed_at);
     setIsEmailVerified(verified);
     const serverProfile = await fetchServerProfile(session.user.id, session.access_token);
     if (serverProfile) {

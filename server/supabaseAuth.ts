@@ -133,7 +133,7 @@ async function verifyToken(
     return {
       userId: data.user.id,
       email: data.user.email || '',
-      emailVerified: Boolean(data.user.email_confirmed_at || data.user.confirmed_at),
+      emailVerified: Boolean(data.user.email_confirmed_at),
       userMetadata: data.user.user_metadata || undefined,
     };
   } catch {
@@ -196,7 +196,7 @@ export const supabaseAuth: RequestHandler = async (
     // The /api/admin router authenticates once at its mount point. Do not repeat
     // the expensive Supabase verification/user sync on each admin handler.
     if (req.userId) {
-      if (req.emailVerified === false) return res.status(403).json({ code: 'EMAIL_NOT_VERIFIED', message: 'Verify your email to continue.' });
+      if (req.emailVerified !== true) return res.status(403).json({ code: 'EMAIL_NOT_VERIFIED', message: 'Verify your email to continue.' });
       return applyAiPrivacyGateway(req, res) ? next() : undefined;
     }
 
