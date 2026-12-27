@@ -58,7 +58,7 @@ export function GoogleDriveBrowser({ folderId, onSelect, onClose, selectedFiles 
     }
   };
 
-  const fetchFiles = async (_folderId: string) => {
+  const fetchFiles = async (folderId: string) => {
     setLoading(true);
     try {
       const res = await apiRequest("GET", `/api/integrations/google-drive/files?folderId=${folderId}`);
@@ -110,7 +110,7 @@ export function GoogleDriveBrowser({ folderId, onSelect, onClose, selectedFiles 
     try {
       const res = await apiRequest("POST", "/api/integrations/sync", {
         sourceType: "google_drive",
-        _folderId: currentFolder,
+        folderId: currentFolder,
       });
       const data = await res.json();
       toast({ title: "Sync started", description: data.message });
