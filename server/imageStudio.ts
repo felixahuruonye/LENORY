@@ -246,7 +246,13 @@ export async function generateBillableImage(
 ): Promise<{ id: string; url: string } | null> {
   const service = getService(serviceId);
   if (!service) return null;
-  const gate = await imageGate(userId, service, 1);
+  let gate: ImageGateSuccess | ImageGateFailure;
+  try {
+    gate = await imageGate(userId, service, 1);
+  } catch (error: any) {
+    console.warn("[imageBilling] optional illustration gate failed:", error?.message || error);
+    return null;
+  }
   if (!gate.ok) return null;
   let reservationId: string | null = null;
   try {
