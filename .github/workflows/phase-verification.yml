@@ -53,6 +53,8 @@ jobs:
         run: node --test server/security/phase4.monetization.test.mjs
       - name: Phase 4 paid-plan wallet policy tests
         run: node --test server/security/phase4.wallet-policy.test.mjs
+      - name: Phase 5 privacy gateway tests
+        run: npm run test:privacy
       - name: Phase 2 service-worker runtime tests (when present)
         if: hashFiles('client/src/lib/swStrategy.test.mjs') != ''
         run: node --test client/src/lib/swStrategy.test.mjs
