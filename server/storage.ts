@@ -1764,7 +1764,7 @@ class SupabaseStorage extends DatabaseStorage {
         if (!error && data) {
           const mapped = mapSupabaseUser(data);
           if (mapped?.email === STORAGE_ADMIN_EMAIL) {
-            (mapped as any).subscriptionTier = 'premium';
+            (mapped as any).subscriptionTier = 'pro';
           } else if (
             (mapped as any)?.subscriptionTier &&
             (mapped as any).subscriptionTier !== 'free' &&
