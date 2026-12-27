@@ -58,7 +58,6 @@ async function uploadKbMediaBuffer(
       namespace: folderId,
       stableKey,
       visibility: "public",
-      bucket: KB_MEDIA_BUCKET,
       maxBytes: 80 * 1024 * 1024,
     });
     if (ref.provider === "r2") {
@@ -84,6 +83,9 @@ async function uploadKbMediaBuffer(
     }
     return ref.url || null;
   } catch (e: any) {
+    if (e?.name === "FileStorageError" && ["VALIDATION", "TOO_LARGE", "FORBIDDEN"].includes(e.code)) {
+      throw e;
+    }
     if (e?.name === "FileStorageError") {
       console.error("[kb media] upload error:", e.message, e.code);
     } else {
