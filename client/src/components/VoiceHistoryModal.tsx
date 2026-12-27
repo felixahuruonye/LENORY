@@ -32,6 +32,7 @@ export function VoiceHistoryModal({ open, onOpenChange }: VoiceHistoryModalProps
   const [recordings, setRecordings] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewingTranscript, setViewingTranscript] = useState<Recording | null>(null);
+  const [, setSelectedRecording] = useState<Recording | null>(null);
   const { toast } = useToast();
   const [, navigate] = useLocation();
 
