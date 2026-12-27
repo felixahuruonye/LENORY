@@ -51,7 +51,8 @@ const fuzzyMatch = (query: string, text: string): number => {
 };
 
 export default function AdvancedDashboard() {
-    const { credits, isLoading: creditsLoading } = useCredits();
+  const { user, isLoading: authLoading, signOut } = useAuth();
+  const { credits, isLoading: creditsLoading } = useCredits();
   const [, navigate] = useLocation();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
@@ -332,7 +333,7 @@ export default function AdvancedDashboard() {
                 {subtitle}
               </p>
               <p className="text-xs text-muted-foreground mt-1 hidden sm:block">
-                {new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", _day: "numeric" })}
+                {new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
                 {" • "}Press Cmd+K to search everything
               </p>
             </div>
