@@ -8,7 +8,7 @@ import os from "os";
 import path from "path";
 // @ts-ignore - multer types not available but package is installed
 import multer from "multer";
-import { ADMIN_EMAIL as REAL_ADMIN_EMAIL, getApiKeyStatus, logAdminError, getRecentErrors, getAdminOverview, buildAdminContextBlock, logApiUsage, getApiUsageSummary, getStabilityBalance, getModelUsageByTier, getProviderBalances, getPaystackTransactions, getActiveUsers, getPlatformHealth, getTotalPlatformCredits, getUserActivity, getUserCohorts, getUserCreditHistory, getUserCredits } from "./adminTools";
+import { ADMIN_EMAIL as REAL_ADMIN_EMAIL, getApiKeyStatus, logAdminError, getRecentErrors, getAdminOverview, buildAdminContextBlock, logApiUsage, getApiUsageSummary, getStabilityBalance, getModelUsageByTier, getProviderBalances, getPaystackTransactions, getActiveUsers, getPlatformHealth, getTotalPlatformCredits, getUserActivity, getUserCreditHistory, getUserCredits } from "./adminTools";
 import { getOrCreateCredits, deductCredits, addCredits, getTierLimits, checkCreditGate, resetMonthlyCredits, resetDailyCredits, setTierLimits, getAllTierLimits, getFeatureCost, getAllFeatureCosts, setFeatureCost, DEFAULT_FEATURE_COSTS } from "./creditsStore";
 import { enqueueJob, getJob, getQueueStats, registerJobHandler } from "./jobQueue";
 
@@ -19,19 +19,18 @@ import { laneUnavailableMessage } from "./laneContext";
 import { IMAGE_SERVICES, imageCostKey, imageOnKey } from "./imageDefaults";
 import { stabilityBalance } from "./imageStudio";
 import { getJobStats, trackJob } from "./jobStats";
-import { getLaneProfile, saveLane, laneCost, isHeavyJob, ALL_LANES } from "./assistant/lanes";
+import { getLaneProfile, saveLane, laneCost, isHeavyJob } from "./assistant/lanes";
 import { prefsBlockFor, loadMemoryPrefs, saveMemoryPrefs, PREF_FIELDS, buildPrefsBlock } from "./assistant/memoryPrefs";
 import { loadUserCapabilities, saveUserCapabilities, DEFAULT_CAPABILITIES, sanitizeCapabilities, capabilityAvailability } from "./assistant/capabilities";
 import { runToolAgent } from "./assistant/agentLoop";
-import { getLaneStatuses, isWebSearchExhausted, setExternalCooldown, parseRetryDelaySeconds, chatCompletionWithFailover, getProviderCooldownStatus } from "./aiRouter";
+import { getLaneStatuses, isWebSearchExhausted, chatCompletionWithFailover } from "./aiRouter";
 import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
 import { tryClaimReference } from "./paymentLedger";
-import { supabaseAuth, optionalSupabaseAuth, requireAdmin, type AuthenticatedRequest, generateLenoryId, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
+import { supabaseAuth, requireAdmin, generateLenoryId, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
 import {
   chatWithAI,
-  chatWithAISmartFallback,
   generateLesson,
   generateSyllabus,
   gradeQuiz,
@@ -39,7 +38,6 @@ import {
   generateSpeech,
   summarizeText,
   generateFlashcards,
-  generateQuizFromText,
   generateWebsiteWithGemini,
   explainCodeForBeginners,
   debugCodeWithLENORY,
@@ -61,7 +59,7 @@ import { initializePayment, verifyPayment, convertNairaToKobo } from "./paystack
 import { nanoid as generateId } from "nanoid";
 
 import { registerChatRoutes } from "./replit_integrations/chat";
-import { handleGeminiLiveConnection, GEMINI_VOICES } from "./geminiLive";
+import { handleGeminiLiveConnection } from "./geminiLive";
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
 import axios from 'axios';
@@ -287,7 +285,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.userId;
       const userEmail = req.userEmail;
-      const { deviceInfo } = req.body;
       const admin = await getSupabaseAdmin();
       if (!admin) return res.status(500).json({ message: 'Auth not configured' });
       const { data: userData, error: userErr } = await admin.auth.admin.getUserById(userId);
@@ -401,7 +398,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/auth/device', supabaseAuth, async (req: any, res: Response) => {
+  app.delete('/api/auth/device', supabaseAuth, async (_req: any, res: Response) => {
     res.json({ success: true });
   });
 
@@ -706,7 +703,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(400).json({ success: false, message: e?.message });
     }
   });
-  app.get("/api/actions/browser/status", supabaseAuth, async (req: any, res) => {
+  app.get("/api/actions/browser/status", supabaseAuth, async (_req: any, res) => {
     try {
       const { browserbaseRuntime } = await import("./actions/browserbaseRuntime");
       const available = await browserbaseRuntime.isAvailable();
@@ -723,7 +720,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/actions/usage/limits", supabaseAuth, async (req: any, res) => {
+  app.get("/api/actions/usage/limits", supabaseAuth, async (_req: any, res) => {
     try {
       const { loadCostLimits, getActiveSessionCounts } = await import("./actions/costControl");
       res.json({ success: true, limits: loadCostLimits(), active: getActiveSessionCounts() });
@@ -1050,7 +1047,6 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       const wantedLane = String(req.body?.model || "").replace(/^lenory-/, "");
       // The student's plan decides which modes they may use (free: Vision, pro: +Fast, premium/admin: +Ultra).
       let laneId: "ultra" | "fast" | "vision" = (["ultra", "fast", "vision"].includes(wantedLane) && laneProfile.allowed.includes(wantedLane as any) ? wantedLane : laneProfile.lane) as any;
-      const laneName = { ultra: "Ultra", fast: "Fast", vision: "Vision" }[laneId];
       const laneInfo = getLaneStatuses().find((l) => l.lane === laneId)!;
       const resting = laneUnavailableMessage(laneId);
       // Provider limits apply to everyone, admins included. Nothing is charged while a mode rests.
@@ -1102,11 +1098,6 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
 ## 🎯 YOUR PRIMARY GOAL:
 Help ${user?.firstName || userName} achieve their learning goals. Be accurate, helpful, and always verify critical information. If you're unsure about something, say so honestly.`;
 
-      const messages = [
-        { role: "system" as const, content: systemMessage },
-        ...history.map(msg => ({ role: msg.role as "user" | "assistant", content: msg.content }))
-      ];
-
       let aiResponse: string;
       let modelUsedForLog = "gemini";
       let verified = false;
@@ -1115,7 +1106,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
         aiResponse = overrideResponse;
       } else {
         try {
-          const tier = (laneId === "ultra" ? "ultra" : laneId === "vision" ? "vision" : "fast") as "ultra" | "fast" | "vision";
+          const tier: "ultra" | "fast" = laneId === "ultra" ? "ultra" : "fast";
           const endJob = trackJob(`chat:${laneId}`);
           try {
           perf.providerStarted = Date.now();
@@ -1156,7 +1147,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           agentArtifacts = agentRes.artifacts;
           agentTools = agentRes.toolsUsed;
           agentFolders = agentRes.folders;
-          searchSources = agentRes.citations.map((c) => ({ title: c.title, link: c.url, snippet: c.snippet || "" }));
+          searchSources = agentRes.citations.map((c: { title: string; url: string; snippet?: string }) => ({ title: c.title, link: c.url, snippet: c.snippet || "" }));
           aiResponse = result.text;
           modelUsedForLog = result.modelUsed;
           // Charge by what the job really was: tools / several steps / long work = heavy price.
@@ -1279,7 +1270,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
       }
 
       logApiUsage(modelUsedForLog, userId, "/api/chat/send");
-      const finalPayload = { success: true, message: aiResponse, sources: searchSources.length > 0 ? searchSources : undefined, artifacts: agentArtifacts.length ? agentArtifacts : undefined, toolsUsed: agentTools.length ? agentTools : undefined, folders: agentFolders.length ? agentFolders : undefined, requestId };
+      const finalPayload = { success: true, message: aiResponse, verified, sources: searchSources.length > 0 ? searchSources : undefined, artifacts: agentArtifacts.length ? agentArtifacts : undefined, toolsUsed: agentTools.length ? agentTools : undefined, folders: agentFolders.length ? agentFolders : undefined, requestId };
       if (wantsStream) {
         try { sendPerf(); } catch {}
         stopHeartbeat();
@@ -2131,6 +2122,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         return res.status(403).json({ message: "Forbidden" });
       }
       const userId = req.params.userId;
+      if (!supabaseDb) return res.status(503).json({ message: "Database not available" });
       const { data } = await supabaseDb
         .from("feature_usage")
         .select("*")
@@ -2279,7 +2271,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── COURSES ──────────────────────────────────────────────────────────────
 
-  app.get('/api/courses', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/courses', supabaseAuth, async (_req: any, res: Response) => {
     try { res.json(await storage.getAllCourses()); } catch (error) { res.status(500).json({ message: "Failed to fetch courses" }); }
   });
 
@@ -2361,7 +2353,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       
       const userId = req.userId;
       const { originalname, mimetype, buffer } = req.file;
-      const { description, sessionId } = req.body;
+      const { description } = req.body;
       
       let analysis = "";
       let extractedText = "";
@@ -2517,7 +2509,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   app.post('/api/website/generate', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { prompt, model = 'ultra', mode = 'plan' } = req.body;
+      const { prompt, mode = 'plan' } = req.body;
       if (!prompt?.trim()) {
         return res.status(400).json({ message: "Prompt is required" });
       }
@@ -2859,7 +2851,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── COURSE ROUTES ──────────────────────────────────────────────────────────
 
-  app.get('/api/courses', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/courses', supabaseAuth, async (_req: any, res: Response) => {
     try {
       const user = await storage.getUser(req.userId);
       res.json((user?.role === 'teacher' || user?.role === 'lecturer' || user?.role === 'school') ? await storage.getCoursesByTeacher(req.userId) : await storage.getAllCourses());
@@ -3210,7 +3202,6 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   app.post('/api/export-data', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { format = 'json' } = req.body;
       const history = await storage.getLearningHistoryByUser(userId, 100);
       const explanations = await storage.getTopicExplanationsByUser(userId);
       const user = await storage.getUser(userId);
@@ -3453,7 +3444,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   app.post('/api/audio/speak', supabaseAuth, async (req: any, res: Response) => {
     try {
-      const { text, voice = "alloy" } = req.body;
+      const { text } = req.body;
       if (!text?.trim()) return res.status(400).json({ message: "Text is required" });
       const audioBuffer = await generateSpeech(text);
       res.setHeader('Content-Type', 'audio/mpeg');
@@ -3886,7 +3877,6 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         subscriptionExpiresAt: expiresAt,
         paystackCustomerId: paystackResponse.data.customer.email,
       });
-      const { dailyAdd } = await getTierLimits(tierId);
       await getOrCreateCredits(userId, tierId);
       // Don't re-add credits if this reference was already reconciled before (avoid double top-up)
       res.json({
@@ -4546,15 +4536,8 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       // Try several Gemini models — a single hard-coded id was causing
       // "both providers unavailable" whenever that one model was missing
       // or out of quota on the project key.
-      const GEMINI_VISION_MODELS = [
-        "gemini-3.8-flash",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-2.0-flash-001",
-        "gemini-1.5-flash",
-      ];
       if (geminiKey) {
+        let streamModelUsed = "";
         try {
           const { GoogleGenAI } = await import('@google/genai');
           const ai = new GoogleGenAI({ apiKey: geminiKey });
@@ -4563,7 +4546,6 @@ ${EXAM_BOOKLET_MODE_PROMPT}
           const { geminiModelCandidates } = await import("./aiRouter");
           const streamModels = geminiModelCandidates(true);
           let streamGen: any = null;
-          let streamModelUsed = "";
           for (const model of streamModels) {
             try {
               streamGen = await ai.models.generateContentStream({
@@ -4835,7 +4817,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── ASSEMBLYAI TOKEN ──────────────────────────────────────────────────────
 
-  app.post('/api/assemblyai/token', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/assemblyai/token', supabaseAuth, async (_req: any, res: Response) => {
     try {
       const apiKey = process.env.ASSEMBLYAI_API_KEY;
       if (!apiKey) return res.status(500).json({ error: "AssemblyAI not configured" });
@@ -4877,7 +4859,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         });
       }
       const newBalance = await deductCredits(userId, CREDITS_PER_10S);
-      const lowCredits = newBalance < 20;
+      const lowCredits = (newBalance ?? 0) < 20;
       res.json({ success: true, creditsDeducted: CREDITS_PER_10S, newBalance, lowCredits });
     } catch (error) {
       res.status(500).json({ message: "Heartbeat failed" });
@@ -4921,7 +4903,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   app.post('/api/tts/openai', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { text, voice = "alloy" } = req.body;
+      const { text } = req.body;
       if (!text) return res.status(400).json({ error: "text is required" });
       const apiKey = process.env.OPENAI_API_KEY;
       if (!apiKey) return res.status(500).json({ error: "OpenAI TTS is not configured (missing OPENAI_API_KEY)" });
@@ -5365,7 +5347,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         req.file.originalname || "audio.webm",
         language,
         userId,
-        user?.email,
+        user?.email ?? undefined,
         tier,
       );
       res.json(result);
@@ -5661,7 +5643,7 @@ ${segmentHint}`;
   });
 
 
-  app.get('/api/logout', (req: Request, res: Response) => {
+  app.get('/api/logout', (_req: Request, res: Response) => {
     res.redirect('/');
   });
 
@@ -5673,7 +5655,7 @@ ${segmentHint}`;
   // ============================================================
 
   // Unauthenticated diagnostic — no secrets exposed, just tells us if/what Render actually loaded
-  app.get('/api/integrations/debug-config', async (req: Request, res: Response) => {
+  app.get('/api/integrations/debug-config', async (_req: Request, res: Response) => {
     const mask = (v: string) => v ? `${v.substring(0, 6)}...${v.substring(v.length - 4)} (${v.length} chars)` : "❌ NOT SET / EMPTY";
     res.json({
       GOOGLE_CLIENT_ID: mask(GOOGLE_CLIENT_ID),
@@ -6253,7 +6235,6 @@ ${segmentHint}`;
     try {
       const userId = req.userId;
       if (!userId) return res.status(401).json({ error: 'Unauthorized' });
-      const { pathId, stepId, completed } = req.body;
       // TODO: save to storage
       res.json({ success: true });
     } catch (e: any) {
@@ -6265,7 +6246,6 @@ ${segmentHint}`;
     try {
       const userId = req.userId;
       if (!userId) return res.status(401).json({ error: 'Unauthorized' });
-      const { code, stepId } = req.body;
       // TODO: AI review with credits
       res.json({
         review: "✅ Your code looks good! Consider adding comments for clarity. Try using more descriptive variable names."
@@ -6279,7 +6259,6 @@ ${segmentHint}`;
     try {
       const userId = req.userId;
       if (!userId) return res.status(401).json({ error: 'Unauthorized' });
-      const { stepId } = req.body;
       res.json({
         hint: "💡 Start by creating a variable to store your data. Then use a loop to iterate over it."
       });
@@ -6296,7 +6275,7 @@ ${segmentHint}`;
       if (user?.subscriptionTier !== 'premium' && user?.subscriptionTier !== 'pro' && user?.email !== REAL_ADMIN_EMAIL) {
         return res.status(403).json({ error: 'Premium feature' });
       }
-      const { prompt, stepId } = req.body;
+      const { prompt } = req.body;
       // TODO: AI generation with credits
       res.json({
         code: `// Generated code for: ${prompt}\nconsole.log('Hello from AI!');`

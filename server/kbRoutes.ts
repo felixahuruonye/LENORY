@@ -83,7 +83,7 @@ async function uploadKbMediaBuffer(
     }
     return ref.url || null;
   } catch (e: any) {
-    if (e?.name === "FileStorageError" && ["VALIDATION", "INVALID_TYPE", "INVALID_NAME", "TOO_LARGE", "FORBIDDEN"].includes(e.code)) {
+    if (e?.name !== "FileStorageError" || e.code !== "NOT_CONFIGURED") {
       throw e;
     }
     if (e?.name === "FileStorageError") {
@@ -515,7 +515,7 @@ export function registerKbRoutes(app: Express) {
 
       const file = await storage.createKBFile({
         folder_id: req.params.id, user_id: req.userId, name: originalname,
-        file_type: fileType, mime_type: mimetype, file_size: mediaBuffer.length,
+        file_type: fileType, mime_type: mimetype, file_size: buffer.length,
         extracted_text: extractedText, full_text_url: publicUrl, external_id: externalId,
       });
       res.status(201).json({ ...file, url: publicUrl || file.full_text_url || null });
