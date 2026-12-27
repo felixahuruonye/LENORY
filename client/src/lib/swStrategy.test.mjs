@@ -104,7 +104,7 @@ describe("Phase 2 — actual service-worker implementation", () => {
     let networkCalls = 0;
     const worker = createWorker({
       fetchImpl: async () => { networkCalls += 1; return new Response("network bundle"); },
-      cacheEntries: { "/assets/index-a1b2.js": cached },
+      cacheEntries: { "https://lenory.test/assets/index-a1b2.js": cached },
     });
     const response = await dispatchFetch(worker, request({ path: "/assets/index-a1b2.js" }));
     assert.equal(await response.text(), "cached bundle");
