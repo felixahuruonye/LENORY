@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from './useAuth';
+import type { Database } from '@/lib/database.types';
 import {
   chatSessionsDb,
   chatMessagesDb,
@@ -151,7 +152,7 @@ export function useCreateStudyPlan() {
   const { user } = useAuth();
   
   return useMutation({
-    mutationFn: async (data: { title: string; subjects: string[]; exam_type?: string; deadline?: string; hours_per_day?: number }) => {
+    mutationFn: async (data: { title: string; subjects: string[]; exam_type?: Database["public"]["Enums"]["exam_type"]; deadline?: string; hours_per_day?: number }) => {
       if (!user?.id) throw new Error('Not authenticated');
       const { data: plan, error } = await studyPlansDb.create({
         user_id: user.id,
