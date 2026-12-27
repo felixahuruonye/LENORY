@@ -7,13 +7,12 @@ import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/hooks/use-toast";
 import { signInWithGoogle, signInWithEmailPassword, supabase } from "@/lib/supabase";
-import { Loader2, LogIn, Eye, EyeOff, Smartphone, ArrowRight, ArrowLeft, CheckCircle2, Mail, KeyRound } from "lucide-react";
+import { Loader2, LogIn, Eye, EyeOff, ArrowRight, ArrowLeft, Mail, KeyRound } from "lucide-react";
 import { SiGoogle } from "react-icons/si";
 import { Link } from "wouter";
 import { captureClassroomReturnFromUrl, getSavedClassroomReturn, navigateAfterAuth, DEFAULT_CLASSROOM_LOGIN } from "@/lib/classroomReturn";
 
 const DEVICE_TOKEN_KEY = "lernory_device_token";
-const LENORY_ID_KEY = "lernory_user_id";
 
 function getDeviceInfo() {
   return {
@@ -39,12 +38,11 @@ async function saveDeviceInBackground(accessToken: string) {
     if (resp.ok) {
       const data = await resp.json();
       localStorage.setItem(DEVICE_TOKEN_KEY, data.deviceToken);
-      if (data.lenoryId) localStorage.setItem(LENORY_ID_KEY, data.lenoryId);
     }
   } catch {}
 }
 
-type LoginView = "checking" | "trusted-device" | "active-session" | "email-login" | "lernory-id" | "confirm-email" | "forgot-password" | "forgot-password-sent";
+type LoginView = "checking" | "trusted-device" | "active-session" | "email-login" | "confirm-email" | "forgot-password" | "forgot-password-sent";
 
 export default function Login() {
   const [, setLocation] = useLocation();
@@ -59,17 +57,13 @@ export default function Login() {
   const [view, setView] = useState<LoginView>("checking");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [lenoryId, setLenoryId] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
-  const [trustedUser, setTrustedUser] = useState<{ firstName?: string; email?: string; lenoryId?: string } | null>(null);
+  const [trustedUser, setTrustedUser] = useState<{ firstName?: string; email?: string } | null>(null);
   const [activeSessionUser, setActiveSessionUser] = useState<{ email?: string; firstName?: string } | null>(null);
   const [unconfirmedEmail, setUnconfirmedEmail] = useState("");
 
-  const [lookupLoading, setLookupLoading] = useState(false);
-  const [lookupResult, setLookupResult] = useState<{ maskedEmail: string; firstName?: string } | null>(null);
-  const [lernoryPassword, setLenoryPassword] = useState("");
   const [forgotEmail, setForgotEmail] = useState("");
   const [isForgotLoading, setIsForgotLoading] = useState(false);
 
@@ -124,7 +118,7 @@ export default function Login() {
         if (data.valid) {
           const { data: { session } } = await supabase.auth.getSession();
           if (session) {
-            setTrustedUser({ firstName: data.firstName, email: data.email, lenoryId: data.lenoryId });
+            setTrustedUser({ firstName: data.firstName, email: data.email });
             setView("trusted-device");
             return;
           }
@@ -167,7 +161,6 @@ export default function Login() {
 
   const handleSwitchAccount = async () => {
     localStorage.removeItem(DEVICE_TOKEN_KEY);
-    localStorage.removeItem(LENORY_ID_KEY);
     await supabase.auth.signOut();
     setView("email-login");
   };
@@ -218,56 +211,6 @@ export default function Login() {
         toast({ title: "Welcome Back!", description: "Redirecting to your dashboard..." });
         // Redirect immediately — save device in background (non-blocking)
         saveDeviceInBackground(data.session.access_token);
-        navigateAfterAuth(setLocation);
-      }
-    } catch {
-      toast({ title: "Error", description: "Something went wrong. Please try again.", variant: "destructive" });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleLenoryIdLookup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!lenoryId.trim()) {
-      toast({ title: "Enter Lenory ID", description: "Please enter your Lenory ID (e.g. LRN-XXXXXX)", variant: "destructive" });
-      return;
-    }
-    setLookupLoading(true);
-    try {
-      const resp = await fetch(`/api/auth/lernory-lookup/${lenoryId.trim().toUpperCase()}`);
-      const data = await resp.json();
-      if (!data.found) {
-        toast({ title: "Not Found", description: "No account found with that Lenory ID.", variant: "destructive" });
-        return;
-      }
-      setLookupResult({ maskedEmail: data.maskedEmail, firstName: data.firstName });
-    } catch {
-      toast({ title: "Error", description: "Could not look up Lenory ID. Try again.", variant: "destructive" });
-    } finally {
-      setLookupLoading(false);
-    }
-  };
-
-  const handleLenoryIdLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!lookupResult || !lernoryPassword) return;
-    setIsLoading(true);
-    try {
-      const resp = await fetch("/api/auth/lernory-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lenoryId: lenoryId.trim().toUpperCase(), password: lernoryPassword }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        toast({ title: "Login Failed", description: data.message || "Incorrect password.", variant: "destructive" });
-        return;
-      }
-      if (data.accessToken) {
-        await supabase.auth.setSession({ access_token: data.accessToken, refresh_token: data.refreshToken });
-        toast({ title: `Welcome back${lookupResult.firstName ? ", " + lookupResult.firstName : ""}!` });
-        saveDeviceInBackground(data.accessToken);
         navigateAfterAuth(setLocation);
       }
     } catch {
@@ -330,12 +273,6 @@ export default function Login() {
                   Good to see you again,{" "}
                   <span className="font-semibold text-foreground">{trustedUser.firstName}</span>
                 </CardDescription>
-              )}
-              {trustedUser.lenoryId && (
-                <div className="mt-2 inline-flex items-center gap-2 bg-primary/10 text-primary text-sm font-mono px-3 py-1 rounded-md mx-auto">
-                  <Smartphone className="h-3.5 w-3.5" />
-                  {trustedUser.lenoryId}
-                </div>
               )}
             </CardHeader>
             <CardContent className="space-y-4">
@@ -521,23 +458,6 @@ export default function Login() {
                 </button>
               </div>
 
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-card px-2 text-muted-foreground">Or log in with</span>
-                </div>
-              </div>
-
-              <Button
-                variant="outline"
-                className="w-full"
-                onClick={() => setView("lernory-id")}
-                data-testid="button-use-lernory-id"
-              >
-                <Smartphone className="h-4 w-4 mr-2" />
-                Use my Lenory ID
-              </Button>
-
               <p className="text-center text-sm text-muted-foreground">
                 New to Lenory?{" "}
                 <Link href="/signup" className="text-primary hover:underline font-medium" data-testid="link-signup">
@@ -622,107 +542,7 @@ export default function Login() {
           </Card>
         )}
 
-        {/* ── LENORY ID ── */}
-        {view === "lernory-id" && (
-          <Card className="w-full max-w-md">
-            <CardHeader className="relative">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="absolute left-2 top-2"
-                onClick={() => { setView("email-login"); setLookupResult(null); setLenoryId(""); setLenoryPassword(""); }}
-                data-testid="button-back"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </Button>
-              <div className="text-center pt-2">
-                <div className="mx-auto mb-4 h-12 w-12 rounded-xl bg-gradient-to-br from-primary to-chart-2 flex items-center justify-center">
-                  <Smartphone className="h-7 w-7 text-primary-foreground" />
-                </div>
-                <CardTitle className="text-2xl font-display">Lenory ID Login</CardTitle>
-                <CardDescription>Enter your unique Lenory ID to sign in</CardDescription>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {!lookupResult ? (
-                <form onSubmit={handleLenoryIdLookup} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="lernory-id">Your Lenory ID</Label>
-                    <Input
-                      id="lernory-id"
-                      type="text"
-                      placeholder="e.g. LRN-AB12CD"
-                      value={lenoryId}
-                      onChange={(e) => setLenoryId(e.target.value.toUpperCase())}
-                      className="font-mono text-center tracking-widest"
-                      maxLength={10}
-                      data-testid="input-lernory-id"
-                    />
-                    <p className="text-xs text-muted-foreground text-center">
-                      Your Lenory ID can be found in your account settings
-                    </p>
-                  </div>
-                  <Button
-                    type="submit"
-                    size="lg"
-                    className="w-full bg-gradient-to-r from-primary to-chart-2 border-primary"
-                    disabled={lookupLoading}
-                    data-testid="button-lookup-lernory-id"
-                  >
-                    {lookupLoading && <Loader2 className="h-5 w-5 animate-spin mr-2" />}
-                    Find My Account
-                  </Button>
-                </form>
-              ) : (
-                <form onSubmit={handleLenoryIdLogin} className="space-y-4">
-                  <div className="bg-primary/10 rounded-md p-4 space-y-1">
-                    <p className="text-sm font-medium text-foreground flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 text-primary" />
-                      Account found{lookupResult.firstName && ` — ${lookupResult.firstName}`}
-                    </p>
-                    <p className="text-sm text-muted-foreground font-mono pl-6">{lookupResult.maskedEmail}</p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="lernory-password">Password</Label>
-                    <div className="relative flex items-center">
-                      <Input
-                        id="lernory-password"
-                        type={showPassword ? "text" : "password"}
-                        placeholder="Enter your password"
-                        value={lernoryPassword}
-                        onChange={(e) => setLenoryPassword(e.target.value)}
-                        required
-                        className="pr-10"
-                        autoComplete="current-password"
-                        data-testid="input-lernory-password"
-                      />
-                      <button
-                        type="button"
-                        className="absolute right-3 text-muted-foreground hover:text-foreground"
-                        onClick={() => setShowPassword(!showPassword)}
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-                  <Button
-                    type="submit"
-                    size="lg"
-                    className="w-full bg-gradient-to-r from-primary to-chart-2 border-primary"
-                    disabled={isLoading}
-                    data-testid="button-lernory-login"
-                  >
-                    {isLoading ? <Loader2 className="h-5 w-5 animate-spin mr-2" /> : <LogIn className="h-5 w-5 mr-2" />}
-                    Sign In
-                  </Button>
-                  <Button variant="ghost" className="w-full" onClick={() => setLookupResult(null)} data-testid="button-different-id">
-                    Use a different Lenory ID
-                  </Button>
-                </form>
-              )}
-            </CardContent>
-          </Card>
-        )}
+
       </main>
     </div>
   );
