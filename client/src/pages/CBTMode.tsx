@@ -39,10 +39,9 @@ export default function CBTModeEnhanced() {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [examResult, setExamResult] = useState<any>(null);
   const [timeRemaining, setTimeRemaining] = useState(30 * 60);
-  const [isLoadingQuestions, setIsLoadingQuestions] = useState(false);
+  const [isLoadingQuestions] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingStartTime, setLoadingStartTime] = useState<number | null>(null);
-  const [selectedReviewExam, setSelectedReviewExam] = useState<any>(null);
   const [draftReady, setDraftReady] = useState(false);
   const draftKey = user?.id ? `lenory:cbt-draft:${user.id}` : null;
   const draftRecordId = 'active-exam-draft';
@@ -141,21 +140,6 @@ export default function CBTModeEnhanced() {
         variant: 'destructive'
       });
       console.error('Grading mutation error:', error);
-    },
-  });
-
-  // Delete exam mutation
-  const deleteExamMutation = useMutation({
-    mutationFn: async (examId: string) => {
-      const res = await apiRequest('DELETE', `/api/cbt/history/${examId}`, {});
-      return await res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['/api/cbt/history'] });
-      toast({ title: '✅ Exam deleted', description: 'Exam removed from history' });
-    },
-    onError: () => {
-      toast({ title: '❌ Error', description: 'Failed to delete exam' });
     },
   });
 
