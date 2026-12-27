@@ -20,7 +20,6 @@ const SUBJECTS: Record<string, string[]> = {
 };
 
 export default function CBTModeEnhanced() {
-  const { user } = useAuth();
   const { toast } = useToast();
   const [view, setView] = useState<'dashboard' | 'config' | 'loading' | 'exam' | 'results' | 'history' | 'analytics'>('dashboard');
   
@@ -36,7 +35,7 @@ export default function CBTModeEnhanced() {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [examResult, setExamResult] = useState<any>(null);
   const [timeRemaining, setTimeRemaining] = useState(30 * 60);
-  const [isLoadingQuestions, setIsLoadingQuestions] = useState(false);
+  const [isLoadingQuestions] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingStartTime, setLoadingStartTime] = useState<number | null>(null);
 
