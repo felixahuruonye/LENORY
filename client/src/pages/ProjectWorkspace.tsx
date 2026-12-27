@@ -39,7 +39,7 @@ function localRecordId(prefix: string) {
 }
 
 export default function ProjectWorkspace() {
-  const { user, _isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
   const isOnline = useOnlineStatus();
   const [projects, setProjects] = useState<any[]>([]);
