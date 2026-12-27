@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "crypto";
 import { runFal } from "./falProvider";
-import { supabaseDb } from "./db";
+import { uploadPrivateImage, createPrivateImageSignedUrl, downloadPrivateImage, removePrivateImage, toPrivateImageRef, parsePrivateImageRef, privateImagePathFromSignedUrl } from "./privateImageStorage";
 import { storage } from "./storage";
 import {
   getFeatureCost, getOrCreateCredits, reserveImageGeneration, settleImageGeneration,
@@ -17,7 +17,7 @@ const ADMIN_EMAIL = "felixahuruonye@gmail.com";
 export const getService = (id: string) => IMAGE_SERVICES.find((s) => s.id === id);
 
 export interface ImgInput {
-  prompt?: string; negativePrompt?: string; aspectRatio?: string; seed?: number;
+  ownerId?: string; prompt?: string; negativePrompt?: string; aspectRatio?: string; seed?: number;
   image?: { buffer: Buffer; mime: string }; mask?: { buffer: Buffer; mime: string }; styleImage?: { buffer: Buffer; mime: string };
   params?: Record<string, string | number | undefined>;
 }
@@ -45,28 +45,41 @@ export async function runImageService(svc: ImageService, input: ImgInput): Promi
   return runFal(svc.model, input);
 }
 
-// ---------------------------------------------------------------- storage + history
-const BUCKET = "generated-images";
+// ---------------------------------------------------------------- private storage + history
 export async function saveImage(userId: string, out: ImgOut, meta: { prompt: string; provider: string; topic?: string }): Promise<{ id: string; url: string }> {
-  if (!supabaseDb) throw new Error("Storage is not configured");
-  const name = `${userId}/${Date.now()}-${randomUUID().slice(0, 8)}.${ext(out.mime)}`;
-  let { error } = await supabaseDb.storage.from(BUCKET).upload(name, out.buffer, { contentType: out.mime, upsert: false });
-  if (error && /bucket not found/i.test(error.message)) {
-    await supabaseDb.storage.createBucket(BUCKET, { public: true }).catch(() => {});
-    ({ error } = await supabaseDb.storage.from(BUCKET).upload(name, out.buffer, { contentType: out.mime, upsert: false }));
+  const path = await uploadPrivateImage(userId, out.buffer, out.mime, "generated");
+  try {
+    const row = await storage.createGeneratedImage({
+      userId,
+      prompt: meta.prompt.slice(0, 500),
+      imageUrl: toPrivateImageRef(path),
+      relatedTopic: meta.topic,
+      provider: meta.provider,
+    } as any);
+    const url = await createPrivateImageSignedUrl(path);
+    return { id: (row as any).id, url };
+  } catch (error) {
+    await removePrivateImage(path);
+    throw error;
   }
-  if (error) throw new Error(`Could not save the image: ${error.message}`);
-  const url = supabaseDb.storage.from(BUCKET).getPublicUrl(name).data.publicUrl;
-  const row = await storage.createGeneratedImage({ userId, prompt: meta.prompt.slice(0, 500), imageUrl: url, relatedTopic: meta.topic, provider: meta.provider } as any);
-  return { id: (row as any).id, url };
 }
 
 export async function loadOwnImage(userId: string, ref: { imageId?: string; url?: string; last?: boolean }): Promise<{ buffer: Buffer; mime: string; id: string } | null> {
   const rows: any[] = await storage.getGeneratedImagesByUser(userId);
   if (!rows.length) return null;
   const sorted = rows.slice().sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-  const row = ref.imageId ? sorted.find((r) => r.id === ref.imageId) : ref.url ? sorted.find((r) => r.imageUrl === ref.url) : ref.last ? sorted[0] : null;
+  const requestedPath = privateImagePathFromSignedUrl(ref.url);
+  const row = ref.imageId
+    ? sorted.find((r) => r.id === ref.imageId)
+    : ref.url
+      ? sorted.find((r) => r.imageUrl === ref.url || (requestedPath && r.storagePath === requestedPath))
+      : ref.last ? sorted[0] : null;
   if (!row?.imageUrl) return null;
+  const privatePath = row.storagePath || parsePrivateImageRef(row.imageUrl);
+  if (privatePath) {
+    const stored = await downloadPrivateImage(privatePath);
+    return stored ? { ...stored, id: row.id } : null;
+  }
   const response = await fetch(row.imageUrl, { signal: AbortSignal.timeout(30_000) });
   if (!response.ok) return null;
   return { buffer: Buffer.from(await response.arrayBuffer()), mime: response.headers.get("content-type") || "image/png", id: row.id };
@@ -108,8 +121,7 @@ export async function imageGate(userId: string, svc: ImageService, count: number
   const unit = await getFeatureCost(imageCostKey(svc.id));
   if (admin) return { ok: true, unit, admin: true };
 
-  // Only the two low-cost FLUX 2 Flash operations are included in Free trials.
-  // Each has an independent three-use, rolling 28-day allowance.
+  // Low-cost FLUX 3 Klein trials are separate from the tighter full-FLUX trial window.
   const trialFeature: TrialFeature | null = svc.id === "flux_3_klein"
     ? "image_generation"
     : svc.id === "flux_3_klein_edit"

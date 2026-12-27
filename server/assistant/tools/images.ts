@@ -108,6 +108,7 @@ export async function toolEditImage(ctx: ToolContext, args: { operation: string;
   try {
     const out = await runImageService(service, {
       prompt: args.prompt || args.background_prompt || args.search_prompt,
+      ownerId: ctx.userId,
       image: { buffer: img.buffer, mime: img.mime },
       params: {
         search_prompt: args.search_prompt,
@@ -148,7 +149,7 @@ export async function toolUpscaleImage(ctx: ToolContext, args: { mode?: string; 
   catch (error: any) { return fail("upscale_image", error?.message || "Image billing could not be confirmed.", "BILLING"); }
   ctx.onStatus?.("generating_image", "Upscaling");
   try {
-    const out = await runImageService(service, { prompt: args.prompt, image: { buffer: img.buffer, mime: img.mime } });
+    const out = await runImageService(service, { ownerId: ctx.userId, prompt: args.prompt, image: { buffer: img.buffer, mime: img.mime } });
     const saved = await saveImage(ctx.userId, out, { prompt: service.label, provider: `fal:${service.id}` });
     if (reservationId) {
       try { await settleImageBilling(reservationId, 1); }

@@ -32,6 +32,7 @@ import {
 import { db, supabaseDb } from "./db";
 import { eq, desc, and, gt } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { parsePrivateImageRef, createPrivateImageSignedUrl } from "./privateImageStorage";
 
 // ─── NEW: INTEGRATION TYPES ───────────────────────────────────────────────
 export interface IntegrationToken {
@@ -729,14 +730,22 @@ export class DatabaseStorage implements IStorage {
     if (!supabaseDb) return [];
     const { data, error } = await supabaseDb.from('generated_images').select('*').eq('user_id', userId).order('created_at', { ascending: false });
     if (error) { console.error('getGeneratedImagesByUser error:', error); return []; }
-    return (data || []).map((d: any) => ({ id: d.id, userId: d.user_id, prompt: d.prompt, imageUrl: d.image_url, relatedTopic: d.related_topic, tags: d.tags, createdAt: d.created_at })) as GeneratedImage[];
+    return await Promise.all((data || []).map(async (d: any) => {
+      const storagePath = parsePrivateImageRef(d.image_url);
+      const imageUrl = storagePath ? await createPrivateImageSignedUrl(storagePath).catch(() => "") : d.image_url;
+      return { id: d.id, userId: d.user_id, prompt: d.prompt, imageUrl, storagePath, relatedTopic: d.related_topic, tags: d.tags, createdAt: d.created_at };
+    })) as GeneratedImage[];
   }
 
   async getGeneratedImagesByTopic(userId: string, topic: string): Promise<GeneratedImage[]> {
     if (!supabaseDb) return [];
     const { data, error } = await supabaseDb.from('generated_images').select('*').eq('user_id', userId).eq('related_topic', topic).order('created_at', { ascending: false });
     if (error) { console.error('getGeneratedImagesByTopic error:', error); return []; }
-    return (data || []).map((d: any) => ({ id: d.id, userId: d.user_id, prompt: d.prompt, imageUrl: d.image_url, relatedTopic: d.related_topic, tags: d.tags, createdAt: d.created_at })) as GeneratedImage[];
+    return await Promise.all((data || []).map(async (d: any) => {
+      const storagePath = parsePrivateImageRef(d.image_url);
+      const imageUrl = storagePath ? await createPrivateImageSignedUrl(storagePath).catch(() => "") : d.image_url;
+      return { id: d.id, userId: d.user_id, prompt: d.prompt, imageUrl, storagePath, relatedTopic: d.related_topic, tags: d.tags, createdAt: d.created_at };
+    })) as GeneratedImage[];
   }
 
   async deleteGeneratedImage(userId: string, imageId: string): Promise<void> {

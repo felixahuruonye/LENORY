@@ -1,7 +1,7 @@
 /** Server-side fal.ai adapter. No provider key or direct fal call reaches the client. */
 import { fal } from "@fal-ai/client";
-import { randomUUID } from "node:crypto";
 import type { ImgInput } from "./imageStudio";
+import { uploadPrivateImage, createPrivateImageSignedUrl, removePrivateImage } from "./privateImageStorage";
 
 export interface ImgOut { buffer: Buffer; mime: string }
 type FalImage = { url?: string; content_type?: string };
@@ -13,15 +13,18 @@ function configure() {
   fal.config({ credentials: key });
 }
 
-async function uploadInput(image: NonNullable<ImgInput["image"]>): Promise<string> {
-  const ext = image.mime.includes("jpeg") ? "jpg" : image.mime.includes("webp") ? "webp" : "png";
-  const file = new File([new Uint8Array(image.buffer)], `lenory-input-${randomUUID()}.${ext}`, { type: image.mime });
-  // Reference images are private by default and expire after inference has completed.
-  return fal.storage.upload(file, {
-    lifecycle: {
-      initialAcl: { default: "forbid", rules: [] },
-    },
-  });
+type UploadedInput = { url: string; path: string };
+
+async function uploadInput(ownerId: string, image: NonNullable<ImgInput["image"]>): Promise<UploadedInput> {
+  if (!ownerId) throw new Error("The image owner could not be verified.");
+  const path = await uploadPrivateImage(ownerId, image.buffer, image.mime, "inputs");
+  try {
+    const url = await createPrivateImageSignedUrl(path, 5 * 60);
+    return { url, path };
+  } catch (error) {
+    await removePrivateImage(path);
+    throw error;
+  }
 }
 
 let cachedCdnToken: { value: string; expiresAt: number } | null = null;
@@ -43,20 +46,6 @@ async function getFalCdnToken(): Promise<string> {
   return body.token;
 }
 
-async function deleteFalInput(url: string): Promise<void> {
-  const key = process.env.FAL_KEY || process.env.FAL_API_KEY;
-  if (!key) return;
-  try {
-    await fetch("https://rest.fal.ai/storage/files/delete", {
-      method: "POST",
-      headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ file_url: url }),
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch (error) {
-    console.warn("[fal] private input cleanup failed:", error);
-  }
-}
 
 async function fetchFalImage(url: string): Promise<ImgOut> {
   const token = await getFalCdnToken();
@@ -106,18 +95,19 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
     payload.aspect_ratio = input.aspectRatio;
   }
 
-  const referenceImages: string[] = [];
-  let maskUrl: string | null = null;
+  const uploaded: UploadedInput[] = [];
   try {
-    if (input.image) referenceImages.push(await uploadInput(input.image));
-    if (input.styleImage) referenceImages.push(await uploadInput(input.styleImage));
+    if (input.image) uploaded.push(await uploadInput(input.ownerId || "", input.image));
+    if (input.styleImage) uploaded.push(await uploadInput(input.ownerId || "", input.styleImage));
+    const referenceImages = uploaded.map((item) => item.url);
     if (referenceImages.length) {
       if (klein || fullFlux || nano) payload.image_urls = referenceImages;
       else payload.image_url = referenceImages[0];
     }
     if (input.mask) {
-      maskUrl = await uploadInput(input.mask);
-      payload.mask_url = maskUrl;
+      const mask = await uploadInput(input.ownerId || "", input.mask);
+      uploaded.push(mask);
+      payload.mask_url = mask.url;
     }
     if (input.params) Object.assign(payload, input.params);
 
@@ -127,9 +117,13 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
     });
     const result = await fal.subscribe(modelId, {
       input: payload,
-      headers: { "X-Fal-Object-Lifecycle-Preference": lifecycle },
+      headers: {
+        "X-Fal-Store-IO": "0",
+        "X-Fal-Object-Lifecycle-Preference": lifecycle,
+      },
     }) as { data: FalResult };
     return await fetchFalImage(firstImageUrl(result.data));
+
   } catch (error: any) {
     const message = String(error?.body?.detail || error?.message || error);
     if (/unauthorized|invalid.*(key|token)|authentication/i.test(message)) throw new Error("Image provider authentication is unavailable. Please try again later.");
@@ -137,6 +131,6 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
     if (/content|safety|nsfw/i.test(message)) throw new Error("This image request could not be completed. Try changing the description.");
     throw new Error(`Image generation failed: ${message.slice(0, 220)}`);
   } finally {
-    await Promise.all([...referenceImages, ...(maskUrl ? [maskUrl] : [])].map(deleteFalInput));
+    await Promise.all(uploaded.map((item) => removePrivateImage(item.path)));
   }
 }
