@@ -8,13 +8,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
 import { ArrowLeft, Mic, MicOff, Play, Download, Trash2, Settings, Volume2, Languages, Clock } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
 
 export default function AudioSystem() {
   const { user, isLoading: authLoading } = useAuth();
-  const { toast } = useToast();
   const [isRecording, setIsRecording] = useState(false);
+  const [, setCurrentTab] = useState("record");
 
   const { data: audioSessions = [] } = useQuery<any[]>({
     queryKey: ["/api/audio-sessions"],
