@@ -17,7 +17,7 @@
 | Navigate | **Network-first** (4.5s timeout, `cache: no-store`), then `/` / `index.html` / `offline.html` |
 | `/assets/*` | Cache-first (hashed Vite assets) |
 | `/api/*` + Authorization headers | Network only; **never** Cache API |
-| POST/PUT/PATCH/DELETE | Not intercepted |
+| HEAD and POST/PUT/PATCH/DELETE | Not intercepted |
 | Activate | Deletes only obsolete `lenory-cache-*` keys; **never** IndexedDB/Dexie |
 | Offline copy | Banner already: `LENORY Offline Mode — saved device data is available; cloud features and sync are paused.` |
 
