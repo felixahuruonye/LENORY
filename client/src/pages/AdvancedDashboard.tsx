@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Link, useLocation } from "wouter";
-import { Search, Sparkles, MessageSquare, Code2, Mic, ImageIcon, Brain, Zap, Clock, FolderOpen, Settings, LogOut, Monitor, Bell, X, History, ArrowRight, BookOpen, Crown, Coins, FileText } from "lucide-react";
+import { Search, Sparkles, MessageSquare, Code2, Mic, ImageIcon, Brain, Zap, Clock, FolderOpen, Settings, LogOut, Monitor, Bell, X, History, ArrowRight, BookOpen, Crown, Coins } from "lucide-react";
 
 function getGreeting(name: string): { greeting: string; subtitle: string } {
   const hour = new Date().getHours();
@@ -57,6 +57,7 @@ export default function AdvancedDashboard() {
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
   const [selectedImage, setSelectedImage] = useState<any>(null);
+  const [, setHoveredCard] = useState<string | null>(null);
   const [showImageGrid, setShowImageGrid] = useState(false);
   const [showChatHistoryModal, setShowChatHistoryModal] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
