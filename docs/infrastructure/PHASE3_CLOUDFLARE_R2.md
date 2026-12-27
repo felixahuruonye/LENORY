@@ -53,3 +53,11 @@ No new frontend service. Build remains:
 npm install --legacy-peer-deps
 npm run build
 ```
+
+## Integration coverage in this PR
+
+- The new provider abstraction is wired into **Knowledge Base media uploads** only.
+- R2 is opt-in. Public KB media requires an HTTPS custom domain configured through `R2_PUBLIC_BASE_URL` and the additive `file_storage_objects` migration to be applied. Until those are ready, the existing Supabase Storage path remains the fallback.
+- Existing Supabase objects are not moved or deleted.
+- Chat file analysis, OCR/transcription request bodies, course-material extraction, Live AI document records, generated images, audio recordings, and Classroom file records are not migrated to R2 in this PR. Their current request/metadata flows remain unchanged; separate integrations are required before describing those assets as R2-backed.
+- Private object access helpers exist in the abstraction, but a user-facing private-file download API and full lifecycle cleanup for every feature are not part of this first integration slice.
