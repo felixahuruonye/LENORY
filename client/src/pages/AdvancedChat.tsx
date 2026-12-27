@@ -7,26 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import {
-  Send,
-  Loader2,
-  Bot,
-  User as UserIcon,
-  FolderOpen,
-  CheckCircle2,
-  Circle,
-  Mic,
-  Image as ImageIcon,
-  Search,
-} from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Send, Loader2, Bot, User as UserIcon, FolderOpen, Mic, Search } from "lucide-react";
 import { Link } from "wouter";
 
 export default function AdvancedChat() {

@@ -1,8 +1,7 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
-import { Send, Copy, Volume2 , Circle } from "lucide-react";
+import { Copy, Volume2 } from "lucide-react";
 
 interface Message {
   id: string;
@@ -22,8 +21,8 @@ interface ChatInterfaceProps {
 
 export function ChatInterface({
   messages,
-  isLoading,
-  onSendMessage,
+  _isLoading,
+  _onSendMessage,
   onClearChat,
   onExportChat,
   onReplayVoice,

@@ -10,26 +10,12 @@ import { ScrollReveal } from "@/components/ScrollReveal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import {
-  Search,
-  Plus,
-  BookOpen,
-  Clock,
-  Users,
-  Star,
-  ArrowLeft,
-  Sparkles,
-  FileText,
-  Upload,
-  Loader2,
-  DollarSign,
-  CheckCircle,
-} from "lucide-react";
+import { Search, Plus, BookOpen, Clock, Users, Star, ArrowLeft, Sparkles, FileText, Upload, Loader2, DollarSign } from "lucide-react";
 import { Link } from "wouter";
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient } from "@/lib/queryClient";
 import { useDropzone } from "react-dropzone";
 
 interface Course {
@@ -152,7 +138,7 @@ export default function Courses() {
     data.append("price", formData.price.toString());
     data.append("duration", formData.duration);
     
-    uploadedFiles.forEach((file, index) => {
+    uploadedFiles.forEach((file, _index) => {
       data.append(`materials`, file);
     });
 
@@ -170,7 +156,7 @@ export default function Courses() {
     }
   };
 
-  const removeFile = (index: number) => {
+  const removeFile = (_index: number) => {
     setUploadedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
@@ -329,7 +315,7 @@ export default function Courses() {
 
                     {uploadedFiles.length > 0 && (
                       <div className="mt-4 space-y-2">
-                        {uploadedFiles.map((file, index) => (
+                        {uploadedFiles.map((file, _index) => (
                           <div key={index} className="flex items-center justify-between p-2 bg-muted rounded-lg">
                             <div className="flex items-center gap-2">
                               <FileText className="h-4 w-4 text-primary" />

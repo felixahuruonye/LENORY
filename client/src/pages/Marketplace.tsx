@@ -2,18 +2,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ScrollReveal } from "@/components/ScrollReveal";
-import {
-  Search,
-  Plus,
-  DollarSign,
-  Download,
-  ArrowLeft,
-  ShoppingCart,
-  TrendingUp,
-} from "lucide-react";
+import { Search, Plus, DollarSign, Download, ArrowLeft, ShoppingCart, TrendingUp } from "lucide-react";
 import { Link } from "wouter";
 import { useEffect, useState } from "react";
 import { useToast } from "@/hooks/use-toast";

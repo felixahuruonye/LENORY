@@ -12,14 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  ChevronLeft, Loader2, Sparkles, CheckCircle2, XCircle,
-  Code2, Eye, Rocket, Zap, Crown, Clock, Play,
-  Save, RotateCw, Brain, MessageCircle, Lightbulb,
-  ArrowRight, ArrowLeft, Lock, Unlock, Terminal,
-  FileCode, FolderOpen, Download, Copy, Check,
-} from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { ChevronLeft, Loader2, Sparkles, CheckCircle2, Code2, Eye, Crown, Play, Brain, Lightbulb, ArrowRight, ArrowLeft } ;
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────
 

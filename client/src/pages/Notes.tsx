@@ -4,13 +4,12 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation, Link } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { enqueueOfflineOperation, putLocalRecord, putOfflineBlob, getOfflineBlob, getLocalRecord, deleteOfflineBlob } from "@/lib/offlineDatabase";
-import { supabase } from "@/lib/supabase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogClose } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Progress } from "@/components/ui/progress";
@@ -19,19 +18,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { GoogleDriveBrowser } from "@/components/integrations/GoogleDriveBrowser";
 import { GoogleDocsBrowser } from "@/components/integrations/GoogleDocsBrowser";
 import { GitHubRepoBrowser } from "@/components/integrations/GitHubRepoBrowser";
-import {
-  BookOpen, Upload, Trash2, Loader2, FileText, Brain,
-  MessageCircle, Layers, ChevronLeft, ChevronRight, RotateCw, CheckCircle2, XCircle,
-  FolderOpen, Plus, MoreVertical, Share2, Link2, QrCode, Copy, Eye,
-  Database, Zap, Sparkles, GraduationCap, Clock, Users, Globe,
-  Lock, Unlock, ChevronDown, File, Image, FileCode, FileJson,
-  Music, Video, Archive, Download, ExternalLink, Settings, Coins,
-  Cloud, GitBranch,
-} from "lucide-react";
+import { BookOpen, Upload, Trash2, Loader2, FileText, Brain, MessageCircle, Layers, ChevronLeft, RotateCw, FolderOpen, Plus, Share2, Link2, Copy, Zap, GraduationCap, Globe, File, Image, FileCode, FileJson, Music, Video, Archive, Download, Coins, Cloud, GitBranch } from "lucide-react";
 import { formatDistanceToNow, format } from "date-fns";
 
 // ─── KB COMPONENT IMPORTS ────────────────────────────────────────────────────
-import {
   FolderCard,
   FileItem,
   AIActions,
@@ -647,7 +637,7 @@ export default function KnowledgeBaseHome() {
       return res.json();
     },
     onSuccess: (data) => {
-      setFolderCredits((prev) => ({ ...prev, balance: data.balance }));
+      setFolderCredits((prev) => (prev ? { ...prev, balance: data.balance } : { balance: data.balance, allocated: 0, used: 0 }));
       toast({ title: "Credits added!", description: `Added ${topupAmount} credits to this folder.` });
       setIsTopupLoading(false);
       queryClient.invalidateQueries({ queryKey: ["/api/kb/folders"] });

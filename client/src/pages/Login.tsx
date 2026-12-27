@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { useToast } from "@/hooks/use-toast";
 import { signInWithGoogle, signInWithEmailPassword, supabase } from "@/lib/supabase";
-import { Loader2, Zap, LogIn, Eye, EyeOff, Smartphone, ArrowRight, ArrowLeft, CheckCircle2, Mail, KeyRound } from "lucide-react";
+import { Loader2, LogIn, Eye, EyeOff, Smartphone, ArrowRight, ArrowLeft, CheckCircle2, Mail, KeyRound } from "lucide-react";
 import { SiGoogle } from "react-icons/si";
 import { Link } from "wouter";
 import { captureClassroomReturnFromUrl, getSavedClassroomReturn, navigateAfterAuth, DEFAULT_CLASSROOM_LOGIN } from "@/lib/classroomReturn";

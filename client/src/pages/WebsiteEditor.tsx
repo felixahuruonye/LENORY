@@ -5,18 +5,11 @@ import { useLocation, useParams } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import {
-  ChevronLeft, Loader2, Eye, Code2, Play, Save, Share2,
-  Rocket, Github, Smartphone, Monitor, Zap, Copy, Check,
-  Settings, Download, ExternalLink, RefreshCw, Terminal,
-  FileCode, FileJson, FileText, ImageIcon, FolderOpen,
-  Plus, X, Trash2, Edit3, Maximize2, Minimize2,
-} from "lucide-react";
+import { ChevronLeft, Loader2, Eye, Code2, Save, Share2, Rocket, Github, Smartphone, Monitor, Copy, Download, RefreshCw, FileCode, FileJson, FileText, Maximize2, Minimize2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────

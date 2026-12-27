@@ -10,10 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Link } from "wouter";
-import {
-  MessageSquare, AlertTriangle, CheckCircle2, ArrowLeft, Shield,
-  Loader2, Eye, Send, Trash2, Filter, Search
-} from "lucide-react";
+import { MessageSquare, AlertTriangle, CheckCircle2, ArrowLeft, Shield, Loader2, Eye, Send, Filter } from "lucide-react";
 
 interface UserComplaint {
   id: number;
@@ -255,7 +252,7 @@ export default function ComplaintsPage() {
                     <p className="text-sm font-medium text-purple-400 mb-1">Linked Engineering Task</p>
                     <p className="text-sm font-mono">{selectedComplaint.engineeringTaskId}</p>
                     <Link href={`/admin/engineering`}>
-                      <Button variant="link" size="sm" className="text-purple-400 p-0 h-auto mt-1">
+                      <Button variant="ghost" size="sm" className="text-purple-400 p-0 h-auto mt-1">
                         View in Engineering Agent →
                       </Button>
                     </Link>

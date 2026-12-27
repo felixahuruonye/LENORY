@@ -1,26 +1,10 @@
 // client/src/components/VoiceHistoryModal.tsx
 import { useState, useEffect } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogClose,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogClose } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
-import {
-  Trash2,
-  Eye,
-  MessageSquare,
-  Copy,
-  History,
-  Loader2,
-  Clock,
-  ChevronRight,
-  X,
-} from "lucide-react";
+import { Trash2, Eye, MessageSquare, Copy, History, Loader2, Clock, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation } from "wouter";
 import { formatDistanceToNow } from "date-fns";

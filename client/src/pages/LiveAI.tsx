@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Send, Volume2, VolumeX, Upload, X, Mic, MicOff, Phone, PhoneOff, Settings, Shield, Sparkles, History , Circle } from "lucide-react";
+import { Send, Volume2, VolumeX, Upload, X, Mic, MicOff, Phone, PhoneOff, Settings, Shield, Sparkles, History } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { ChatInterface } from "@/components/live-ai/ChatInterface";
 import { QuickActions } from "@/components/live-ai/QuickActions";
@@ -401,16 +401,16 @@ export default function LiveAI() {
 
   // Note: sendAudioToGemini removed - audio now streams as raw binary PCM frames only
 
-  const sendTextToGemini = (text: string) => {
+  const sendTextToGemini = (_text: string) => {
     if (geminiWsRef.current?.readyState !== WebSocket.OPEN) {
       connectToGeminiLive();
-      setTimeout(() => sendTextToGemini(text), 500);
+      setTimeout(() => sendTextToGemini(_text), 500);
       return;
     }
 
     geminiWsRef.current.send(JSON.stringify({
       type: "text_input",
-      text,
+      _text,
     }));
   };
 
@@ -669,7 +669,6 @@ export default function LiveAI() {
   // Note: streamAudioToGeminiLive removed - PCM streams continuously as binary frames
   // Note: transcribeWithWhisper removed - all voice now uses Gemini Live binary PCM streaming only
 
-
   // Save message to both UI and database for permanent transcript
   const addMessage = (role: "user" | "assistant", content: string) => {
     const msg: Message = {
@@ -734,7 +733,6 @@ export default function LiveAI() {
       .replace(/\[(.+?)\]\(.+?\)/g, "$1") // Remove links, keep text
       .trim();
   };
-
 
   // Play audio with mouth animation - Gemini audio only, no browser TTS
   // This is now only used for visual feedback when Gemini audio plays

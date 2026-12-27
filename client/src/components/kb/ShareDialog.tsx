@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Share2, Link2, Copy, Trash2, Loader2, Globe , Circle } from "lucide-react";
+import { Share2, Link2, Copy, Trash2, Loader2 } from "lucide-react";
 
 interface ShareDialogProps {
   open: boolean;

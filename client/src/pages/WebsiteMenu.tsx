@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, ChevronLeft, Eye, BookOpen, Zap, Heart, Trash2, Copy, Rocket, LayoutTemplate, Globe, Settings, Code2 , Circle } from "lucide-react";
+import { Loader2, ChevronLeft, Eye, BookOpen, Heart, Trash2, Copy, Rocket, LayoutTemplate, Globe, Code2 } from "lucide-react";
 
 export default function WebsiteMenu() {
   const [, setLocation] = useLocation();

@@ -1,26 +1,8 @@
 import { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import {
-  MessageSquare,
-  BookOpen,
-  Code2,
-  Brain,
-  Monitor,
-  FolderOpen,
-  Lightbulb,
-  CheckCircle2,
-  ChevronRight,
-  Star,
-} from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { MessageSquare, Code2, Brain, Monitor, FolderOpen, Lightbulb, CheckCircle2, ChevronRight, Star } from "lucide-react";
 import { Link } from "wouter";
 
 interface GetStartedGuideProps {

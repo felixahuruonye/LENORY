@@ -2,16 +2,9 @@
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Loader2, FolderOpen, File, FileText, Image,
-  FileCode, Music, Video, Archive,
-  ChevronRight, ChevronLeft, Check, X,
-  Database, Cloud, RefreshCw, Upload, Link2,
-  FolderPlus, Trash2, Download, ExternalLink,
-} from "lucide-react";
+import { Loader2, FolderOpen, File, FileText, Image, FileCode, Music, Video, Archive, ChevronRight, ChevronLeft, Check, Cloud, RefreshCw, ExternalLink } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -65,7 +58,7 @@ export function GoogleDriveBrowser({ folderId, onSelect, onClose, selectedFiles 
     }
   };
 
-  const fetchFiles = async (folderId: string) => {
+  const fetchFiles = async (_folderId: string) => {
     setLoading(true);
     try {
       const res = await apiRequest("GET", `/api/integrations/google-drive/files?folderId=${folderId}`);
@@ -117,7 +110,7 @@ export function GoogleDriveBrowser({ folderId, onSelect, onClose, selectedFiles 
     try {
       const res = await apiRequest("POST", "/api/integrations/sync", {
         sourceType: "google_drive",
-        folderId: currentFolder,
+        _folderId: currentFolder,
       });
       const data = await res.json();
       toast({ title: "Sync started", description: data.message });

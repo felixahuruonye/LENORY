@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { queryClient, apiRequest } from "@/lib/queryClient";
@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogClose } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Heart, Trash2, Copy, ChevronLeft, Eye, Code2, BookOpen, X, Zap, Play , Circle } from "lucide-react";
+import { Loader2, Heart, Trash2, Copy, ChevronLeft, Eye, Code2, BookOpen, Zap, Play } from "lucide-react";
 
 export default function WebsiteGenerator() {
   const [, setLocation] = useLocation();

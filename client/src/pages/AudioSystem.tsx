@@ -7,20 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
-import {
-  ArrowLeft,
-  Mic,
-  MicOff,
-  Play,
-  Pause,
-  Download,
-  Trash2,
-  Settings,
-  Volume2,
-  Languages,
-  Clock,
-  Loader2,
-} from "lucide-react";
+import { ArrowLeft, Mic, MicOff, Play, Download, Trash2, Settings, Volume2, Languages, Clock } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 

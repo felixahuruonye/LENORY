@@ -1,20 +1,11 @@
 import { useState, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
-import {
-  ArrowLeft,
-  Play,
-  Square,
-  Check,
-  Loader2,
-  Volume2,
-  Star,
-  Globe,
-} from "lucide-react";
+import { ArrowLeft, Play, Square, Check, Loader2, Star, Globe } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 

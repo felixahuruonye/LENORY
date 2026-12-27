@@ -5,12 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Loader2, FileText, File, Check, X,
-  Database, Cloud, RefreshCw, Upload, Link2,
-  Trash2, Download, ExternalLink, ChevronLeft,
-  Search, Filter, Clock
-} from "lucide-react";
+import { Loader2, FileText, Check, Cloud, RefreshCw, Upload, ExternalLink, ChevronLeft, Search } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 
@@ -79,7 +74,7 @@ export function GoogleDocsBrowser({
 
   // ─── FETCH FILES (ONLY GOOGLE DOCS) ─────────────────────
 
-  const fetchFiles = async (folderId: string) => {
+  const fetchFiles = async (_folderId: string) => {
     setLoading(true);
     try {
       const res = await apiRequest("GET", `/api/integrations/google-docs/files?folderId=${folderId}`);
@@ -145,7 +140,7 @@ export function GoogleDocsBrowser({
     try {
       const res = await apiRequest("POST", "/api/integrations/google-docs/extract", {
         fileId: file.id,
-        folderId: currentFolder
+        _folderId: currentFolder
       });
       const data = await res.json();
       toast({ title: "Content extracted!", description: `Imported ${data.wordCount || 'text'} from ${file.name}` });

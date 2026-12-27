@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { FolderOpen, Share2, Trash2, Coins, Globe , Circle } from "lucide-react";
+import { FolderOpen, Share2, Trash2, Coins, Globe } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 
 interface FolderCardProps {

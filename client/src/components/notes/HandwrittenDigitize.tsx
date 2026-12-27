@@ -5,10 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  X, Upload, Loader2, FileText, Trash2, Sparkles, AlertTriangle, Check,
-  ChevronUp, ChevronDown, Download, Columns2,
-} from "lucide-react";
+import { X, Upload, Loader2, FileText, Trash2, Sparkles, Check, ChevronUp, ChevronDown, Download, Columns2 } from "lucide-react";
 import { getAuthHeaders } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
@@ -75,7 +72,6 @@ async function compressImageFile(file: File, maxEdge = 2048, quality = 0.85): Pr
     return file;
   }
 }
-
 
 async function digitizePageWithRetry(
   form: FormData,

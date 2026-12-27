@@ -1,15 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useQueryClient } from "@tanstack/react-query";
-import { 
-  supabase, 
-  signInWithGoogle as supabaseGoogleSignIn, 
-  signOut as supabaseSignOut,
-  signInWithEmail,
-  signUpWithEmail,
-  resetPassword,
-  getSession,
-  getUser
-} from '@/lib/supabase';
+import { supabase, signInWithGoogle as supabaseGoogleSignIn, signOut as supabaseSignOut, signInWithEmail, signUpWithEmail, resetPassword } from '@/lib/supabase';
 import type { User } from "@shared/schema";
 
 // Build a User object directly from Supabase Auth session data (no DB call needed)

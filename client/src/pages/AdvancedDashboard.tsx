@@ -11,11 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Link, useLocation } from "wouter";
-import {
-  Search, Sparkles, MessageSquare, Code2, Mic, ImageIcon, Brain, Zap, Clock,
-  FolderOpen, Settings, LogOut, Monitor, Bell, X, History, ArrowRight,
-  BookOpen, Crown, TrendingUp, Coins, ChevronRight, FileText, Rocket, LayoutTemplate,
-} from "lucide-react";
+import { Search, Sparkles, MessageSquare, Code2, Mic, ImageIcon, Brain, Zap, Clock, FolderOpen, Settings, LogOut, Monitor, Bell, X, History, ArrowRight, BookOpen, Crown, Coins, FileText } from "lucide-react";
 
 function getGreeting(name: string): { greeting: string; subtitle: string } {
   const hour = new Date().getHours();
@@ -55,8 +51,7 @@ const fuzzyMatch = (query: string, text: string): number => {
 };
 
 export default function AdvancedDashboard() {
-  const { user, isLoading: authLoading, signOut } = useAuth();
-  const { credits, isLoading: creditsLoading } = useCredits();
+    const { credits, isLoading: creditsLoading } = useCredits();
   const [, navigate] = useLocation();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
@@ -291,7 +286,7 @@ export default function AdvancedDashboard() {
                   </div>
                 </Link>
               )}
-              {subscription?.pricing_tiers?.name && subscription.pricing_tiers.name !== 'free' && (
+              {(subscription as { pricing_tiers?: unknown } | undefined)?.pricing_tiers?.name && subscription.pricing_tiers.name !== 'free' && (
                 <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-full bg-primary/10 border border-primary/20 text-xs" data-testid="badge-subscription">
                   <Crown className="h-3 w-3 text-primary" />
                   <span className="font-medium text-primary capitalize">{subscription.pricing_tiers.name}</span>
@@ -337,7 +332,7 @@ export default function AdvancedDashboard() {
                 {subtitle}
               </p>
               <p className="text-xs text-muted-foreground mt-1 hidden sm:block">
-                {new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
+                {new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", _day: "numeric" })}
                 {" • "}Press Cmd+K to search everything
               </p>
             </div>

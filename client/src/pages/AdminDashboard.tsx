@@ -7,14 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import {
-  Users, DollarSign, TrendingUp, Loader2,
-  Coins, Crown, BarChart3, RefreshCcw, Shield,
-  Search, ArrowLeft, ExternalLink, AlertTriangle,
-  CheckCircle2, XCircle, HelpCircle, Zap, Clock,
-  Activity, CreditCard, Wrench, History
-} from "lucide-react";
+import { apiRequest } from "@/lib/queryClient";
+import { Users, DollarSign, Loader2, Coins, Crown, BarChart3, RefreshCcw, Shield, Search, ArrowLeft, ExternalLink, AlertTriangle, CheckCircle2, XCircle, HelpCircle, Zap, Clock, Activity, CreditCard, Wrench, History } from "lucide-react";
 import { Link } from "wouter";
 import { UserDetailModal } from "@/components/UserDetailModal";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -1063,7 +1057,6 @@ export default function AdminDashboard() {
                 )}
               </CardContent>
             </Card>
-
 
             <Card>
               <CardHeader>

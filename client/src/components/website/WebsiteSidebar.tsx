@@ -1,10 +1,7 @@
 // client/src/components/website/WebsiteSidebar.tsx
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import {
-  Home, Search, LayoutTemplate, Rocket, Users, Settings,
-  Heart, Code2, ChevronLeft, LogOut, Crown,
-} from "lucide-react";
+import { Home, Search, LayoutTemplate, Rocket, Users, Settings, Heart, Code2, ChevronLeft, LogOut } from "lucide-react";
 
 interface WebsiteSidebarProps {
   favorites: any[];

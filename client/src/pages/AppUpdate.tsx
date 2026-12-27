@@ -309,7 +309,7 @@ export default function AppUpdate() {
           You do not need to uninstall LENORY. Updates apply on this page, then the app reloads.
         </p>
         <div className="flex justify-center">
-          <Button variant="link" asChild className="text-xs">
+          <Button variant="ghost" asChild className="text-xs">
             <Link href="/settings">Back to Settings</Link>
           </Button>
         </div>

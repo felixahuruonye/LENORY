@@ -9,13 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  ChevronLeft, Rocket, Github, Globe, Smartphone,
-  Loader2, CheckCircle2, XCircle, ExternalLink,
-  Copy, RefreshCw, Clock, Settings, Zap,
-  Link2, Share2, Download, FileText, Code2,
-} from "lucide-react";
+import { ChevronLeft, Rocket, Github, Globe, Smartphone, Loader2, CheckCircle2, XCircle, ExternalLink, Copy, RefreshCw, Clock, Zap, Link2, Code2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────

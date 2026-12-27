@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, type UIEvent } from "react";
+import { useState, useRef, useEffect, type UIEvent } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import BrowserWorkspace from "@/components/BrowserWorkspace";
 import { saveScreenshotFromBase64 } from "@/lib/actionsScreenshotStore";
@@ -10,71 +10,18 @@ import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
-import {
-  Send,
-  MessageSquare,
-  Plus,
-  Trash2,
-  Menu,
-  ChevronLeft,
-  Loader2,
-  User as UserIcon,
-  Volume2,
-  VolumeX,
-  Settings,
-  ChevronDown,
-  Search,
-  ExternalLink,
-  Sparkles,
-  BookOpen,
-  Brain,
-  Image,
-  Code,
-  Mic,
-  MicOff,
-  Camera,
-  FileText,
-  Film,
-  Lock,
-  X,
-  Copy,
-  Check,
-  CheckSquare,
-  Square,
-  AlertTriangle,
-  Zap,
-  Phone,
-  PhoneOff,
-  Radio,
-  Globe,
-  ArrowLeft,
-  Gauge,
-  Lightbulb,
-  PenLine,
-  MoreVertical,
-  Pin,
-  PinOff,
-  Pencil,
-  Maximize2,
-  Download,  FolderOpen, Code2, FileStack } from "lucide-react";
-import { FolderOpen, CheckCircle2, Layers, ChevronRight } from "lucide-react";
-import { Link, useLocation, useSearch } from "wouter";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { Send, MessageSquare, Plus, Trash2, Menu, ChevronLeft, Loader2, User as UserIcon, Volume2, VolumeX, ChevronDown, Search, ExternalLink, Sparkles, BookOpen, Brain, Image, Code, Mic, MicOff, Camera, FileText, Film, Lock, X, Copy, Check, CheckSquare, Square, AlertTriangle, Zap, Globe, ArrowLeft, Lightbulb, PenLine, MoreVertical, Pin, PinOff, Pencil, Download, FolderOpen, Code2, FileStack, CheckCircle2, Layers, ChevronRight } from "lucide-react";
+import { useLocation, useSearch } from "wouter";
 import { navigate as navigateInApp } from "wouter/use-browser-location";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useAiStatus, fmtCountdown } from "@/hooks/useAiStatus";
-import { apiRequest, queryClient, getAuthHeaders } from "@/lib/queryClient";
+import { apiRequest, getAuthHeaders } from "@/lib/queryClient";
 import ToolsMiniPage from "@/components/ToolsMiniPage";
 import { ResponseRenderer } from "@/components/chat/ResponseRenderer";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { useVoice, getVapiVoiceForCall } from "@/lib/useVoice";
+import { useVoice } from "@/lib/useVoice";
 import { useVoiceCall } from "@/contexts/VoiceCallContext";
 import type { ChatMessage, ChatSession, ChatMessageWithAttachments } from "@shared/schema";
 
@@ -114,7 +61,6 @@ const ACTION_LABELS: Record<string, { label: string; icon: any }> = {
   completed: { label: "Done", icon: Brain },
   failed: { label: "Something went wrong...", icon: Brain },
 };
-
 
 function DeleteConfirmCard({ c }: { c: { token: string; kind: string; name: string; warning: string } }) {
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
@@ -395,8 +341,6 @@ function CreditAlert({ credits, onUpgrade, onDismiss }: { credits: number; onUpg
     </div>
   );
 }
-
-
 
 // ─── Main Chat component ──────────────────────────────────────────────────────
 export default function Chat() {
@@ -2395,7 +2339,7 @@ export default function Chat() {
                       voiceCall.startVoiceCall({
                         sessionId: sid,
                         userId: (user as any)?.id,
-                        userName: (user as any)?.firstName || (user as any)?.email?.split("@")[0],
+                        _userName: (user as any)?.firstName || (user as any)?.email?.split("@")[0],
                         isAdmin,
                         chatHistory: history,
                       });

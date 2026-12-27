@@ -10,22 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Link } from "wouter";
-import {
-  ArrowLeft,
-  FolderOpen,
-  Plus,
-  Trash2,
-  HelpCircle,
-  CheckCircle2,
-  Circle,
-} from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
+import { ArrowLeft, FolderOpen, Plus, Trash2, HelpCircle, CheckCircle2, Circle } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 
 async function queueOfflineProjectOperation(userId: string, operation: Record<string, any>) {
   const operationId = `project-op-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -53,7 +39,7 @@ function localRecordId(prefix: string) {
 }
 
 export default function ProjectWorkspace() {
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, _isLoading: authLoading } = useAuth();
   const { toast } = useToast();
   const isOnline = useOnlineStatus();
   const [projects, setProjects] = useState<any[]>([]);

@@ -11,13 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import {
-  ChevronLeft, Code2, Search, Mic, Plus, Sparkles, Star,
-  FolderOpen, Settings, LogOut, Heart, Clock, Globe,
-  Upload, Link2, Figma, Github, Database, LayoutTemplate,
-  Rocket, Zap, Crown, Coins, Loader2, ExternalLink,
-  MessageSquare, ImageIcon, Brain, Monitor, Home, Users,
-} from "lucide-react";
+import { ChevronLeft, Code2, Plus, Heart, Clock, LayoutTemplate, Rocket, Zap, Crown, Loader2 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { WebsiteSidebar } from "@/components/website/WebsiteSidebar";
 import { ModelSelector } from "@/components/website/ModelSelector";

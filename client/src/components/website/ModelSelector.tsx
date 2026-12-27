@@ -1,6 +1,6 @@
 // client/src/components/website/ModelSelector.tsx
 import { Button } from "@/components/ui/button";
-import { Crown, Sparkles, Zap, ImageIcon, Search , Circle } from "lucide-react";
+import { Crown, Sparkles, Zap, ImageIcon, Search } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 interface ModelSelectorProps {

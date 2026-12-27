@@ -3,11 +3,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import {
-  Mic, Square, Pause, Play, ArrowLeft, Loader2, BookOpen, X, Trash2, Search,
-  Upload, Plus, Folder, Share2, Camera, Pencil, Save, FileText, MessageSquare, Eye,
-  ChevronRight, HardDrive, Link2, Globe, Lock, AlertTriangle, Image as ImageIcon,
-} from "lucide-react";
+import { Mic, Square, Pause, Play, ArrowLeft, Loader2, BookOpen, X, Trash2, Search, Upload, Plus, Folder, Share2, Camera, Pencil, Save, FileText, MessageSquare, Eye, ChevronRight, HardDrive, Link2, Globe, Lock, AlertTriangle, Image as ImageIcon } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import HandwrittenDigitize, { type DigitizeResult } from "@/components/notes/HandwrittenDigitize";
@@ -602,7 +598,6 @@ export default function LiveSession() {
     setShowVideoUrl(false);
   };
 
-
   /** Upload image/audio permanently to notebook media storage. Returns public URL. */
   const uploadPermanentMedia = async (
     folderId: string,
@@ -928,7 +923,7 @@ export default function LiveSession() {
           transcript: transcript.slice(0, 50000), subject: selectedNotebook?.name || "",
           lecturer: selectedNotebook?.meta?.lecturer || "", topic: selectedTopic?.name || "",
           date: new Date().toISOString().slice(0, 10), hasPhotos: photos.length > 0,
-          photoCount: permanentPhotos.length + photoBlobIds.length, segments: segments.slice(0, 200),
+          photoCount: photos.length + photoBlobIdsRef.current.length, segments: segments.slice(0, 200),
         }),
       });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || err.message || "Format failed"); }
@@ -939,7 +934,6 @@ export default function LiveSession() {
       toast({ title: "Format failed", description: err?.message, variant: "destructive" });
     } finally { setIsFormatting(false); }
   }, [transcript, selectedNotebook, selectedTopic, photos, segments, toast]);
-
 
   const runSmartNote = useCallback(async (transcriptText: string) => {
     if (!transcriptText.trim()) return;
@@ -1011,7 +1005,6 @@ export default function LiveSession() {
     }
   }, [recordingSource, selectedNotebook, selectedTopic, photos, segments, toast, user?.id, selectedPageIndex]);
 
-
   const applyTopicPage = useCallback((page: TopicPage | null) => {
     const s = loadPageIntoState(page);
     setTranscript(s.transcript);
@@ -1049,7 +1042,6 @@ export default function LiveSession() {
     setPlayingSegIndex(null);
     setIsSegPlaying(false);
   }, [user?.id]);
-
 
   const rebuildTranscriptFromSegments = (segs: TranscriptSegment[]) =>
     segs.map((s) => (s.speaker ? `${s.speaker}: ${s.text}` : s.text)).join(" ").replace(/\s+/g, " ").trim();
@@ -1325,7 +1317,6 @@ export default function LiveSession() {
     }
     playSegmentAt(index, start);
   }, [playingSegIndex, isSegPlaying, playSegmentAt]);
-
 
   /** Write transcript + permanent recordingUrl onto a new topic page. */
 
@@ -2269,7 +2260,6 @@ export default function LiveSession() {
       setIsSaving(false);
     }
   };
-
 
   const deleteTopicPage = async (pageIndex: number) => {
     if (!selectedNotebook || !selectedTopic) return;

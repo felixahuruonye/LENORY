@@ -1,5 +1,5 @@
 // client/src/pages/learn/LearnDashboard.tsx
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
@@ -10,14 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import {
-  BookOpen, Code2, ChevronLeft, Loader2, Sparkles,
-  Crown, Zap, Clock, CheckCircle2, Circle,
-  ArrowRight, Star, Award, Flame, Brain,
-  FileText, LayoutTemplate, Server, Database,
-  Shield, Rocket, Lock
-} from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
+import { BookOpen, Code2, ChevronLeft, Sparkles, Crown, Zap, Clock, CheckCircle2, Award, Flame, Brain, Lock } from "lucide-react";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────
 
