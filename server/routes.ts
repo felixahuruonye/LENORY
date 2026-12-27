@@ -8,8 +8,8 @@ import os from "os";
 import path from "path";
 // @ts-ignore - multer types not available but package is installed
 import multer from "multer";
-import { ADMIN_EMAIL as REAL_ADMIN_EMAIL, getApiKeyStatus, logAdminError, getRecentErrors, getAdminOverview, buildAdminContextBlock, logApiUsage, getApiUsageSummary, getStabilityBalance, getModelUsageByTier, getProviderBalances, getPaystackTransactions, getActiveUsers, getPlatformHealth, getTotalPlatformCredits, getUserActivity, getUserCreditHistory, getUserCredits } from "./adminTools";
-import { getOrCreateCredits, deductCredits, addCredits, getTierLimits, checkCreditGate, resetMonthlyCredits, resetDailyCredits, setTierLimits, getAllTierLimits, getFeatureCost, getAllFeatureCosts, setFeatureCost, DEFAULT_FEATURE_COSTS } from "./creditsStore";
+import { ADMIN_EMAIL as REAL_ADMIN_EMAIL, getApiKeyStatus, logAdminError, getRecentErrors, getAdminOverview, buildAdminContextBlock, logApiUsage, getApiUsageSummary, getModelUsageByTier, getProviderBalances, getPaystackTransactions, getActiveUsers, getPlatformHealth, getTotalPlatformCredits, getUserActivity, getUserCreditHistory, getUserCredits } from "./adminTools";
+import { getOrCreateCredits, deductCredits, addCredits, getTierLimits, checkCreditGate, resetMonthlyCredits, resetDailyCredits, setTierLimits, getAllTierLimits, getFeatureCost, getAllFeatureCosts, setFeatureCost, DEFAULT_FEATURE_COSTS, getFeatureTrialConfig } from "./creditsStore";
 import { enqueueJob, getJob, getQueueStats, registerJobHandler } from "./jobQueue";
 
 
@@ -17,7 +17,6 @@ import { enqueueJob, getJob, getQueueStats, registerJobHandler } from "./jobQueu
 import { NIGERIAN_WRITING_POLICY } from "./assistant/writingPolicy";
 import { laneUnavailableMessage } from "./laneContext";
 import { IMAGE_SERVICES, imageCostKey, imageOnKey } from "./imageDefaults";
-import { stabilityBalance } from "./imageStudio";
 import { getJobStats, trackJob } from "./jobStats";
 import { getLaneProfile, saveLane, classifyChatTask } from "./assistant/lanes";
 import { prefsBlockFor, loadMemoryPrefs, saveMemoryPrefs, PREF_FIELDS, buildPrefsBlock } from "./assistant/memoryPrefs";
@@ -401,19 +400,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   
   // ── User Capabilities (Claude-style toggles) ─────────────────────────────
   // Live state of every model lane + web search, for the countdown timers under the chat box.
-  // Admin: every image service with its switch, price, cost to us, plan caps, and a LIVE check of the Stability key.
+  // Admin: approved fal image services, prices and Free trial settings.
   app.get("/api/admin/image-controls", supabaseAuth, async (req: any, res: Response) => {
     const u: any = await storage.getUser(req.userId);
     if (u?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Admin only" });
     const costs = await getAllFeatureCosts();
-    const balance = await stabilityBalance();
     const month = new Date().toISOString().slice(0, 7);
     res.json({
       master: costs["img_master"] ?? 1,
       caps: { free: costs["image_cap_free"], pro: costs["image_cap_pro"], premium: costs["image_cap_premium"] },
       services: IMAGE_SERVICES.map((sv) => ({ ...sv, credits: costs[imageCostKey(sv.id)] ?? sv.credits, enabled: (costs[imageOnKey(sv.id)] ?? 1) > 0 })),
-      stability: balance, geminiKey: !!(process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY), month,
-      note: "1 Stability credit = $0.01. Environment changes made on Render apply after the server restarts.",
+      trials: await getFeatureTrialConfig(),
+      falKey: !!(process.env.FAL_KEY || process.env.FAL_API_KEY),
+      month,
     });
   });
   app.get("/api/ai/status", supabaseAuth, async (req: any, res) => {
@@ -450,10 +449,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const { validateLaneModels } = await import("./aiRouter");
     const { imageSelfTest } = await import("./imageStudio");
     res.json({ models: await validateLaneModels(), images: await imageSelfTest(), lanes: getLaneStatuses() });
-  });
-  app.get("/api/admin/stability-balance", supabaseAuth, requireAdmin, async (_req, res) => {
-    const { stabilityBalance } = await import("./imageStudio");
-    res.json(await stabilityBalance());
   });
   app.get("/api/admin/image-services", supabaseAuth, requireAdmin, async (_req, res) => {
     const { IMAGE_SERVICES, IMAGE_CAP_DEFAULTS, imageCostKey, imageOnKey } = await import("./imageDefaults");
@@ -1178,7 +1173,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             aiResponse = laneUnavailableMessage(laneId);
           } else if (/^LANE_TEMPORARY/i.test(msg)) {
             aiResponse = `I couldn't finish that reply just now (temporary model glitch in ${laneId}). This is not a long cooldown — please send the message again. If you were generating an image, try once more or switch to Vision mode.`;
-          } else if (/image|picture|stability|nano banana|provider account is out of credits|No image was made/i.test(msg)) {
+          } else if (/image|picture|nano banana|provider account is out of credits|No image was made//i.test(msg)) {
             aiResponse = `I couldn't complete the image request. ${msg.replace(/^LANE_[A-Z]+:[^:]+:/, "").slice(0, 280)}
 
 This is an image-provider issue, not your chat mode being offline. Try again, or use Vision mode (Gemini images).`;
@@ -1834,8 +1829,8 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     try {
       const requester = await storage.getUser(req.userId);
       if (requester?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Forbidden" });
-      const [usage, stabilityBalance] = await Promise.all([getApiUsageSummary(), getStabilityBalance()]);
-      res.json({ usage, stabilityBalance });
+      const usage = await getApiUsageSummary();
+      res.json({ usage });
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch API usage" });
     }
