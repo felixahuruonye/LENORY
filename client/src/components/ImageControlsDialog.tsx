@@ -31,6 +31,7 @@ export default function ImageControlsDialog() {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<Record<string, string>>({});
+  const [refundBusy, setRefundBusy] = useState<string | null>(null);
   const { data, isFetching, refetch } = useQuery<Controls>({
     queryKey: ["/api/admin/image-controls"],
     queryFn: async () => (await apiRequest("GET", "/api/admin/image-controls")).json(),
@@ -54,6 +55,21 @@ export default function ImageControlsDialog() {
   };
   const val = (key: string, fallback: number) => draft[key] ?? String(fallback);
   const refresh = () => { refetch(); refetchBilling(); };
+  const refundPending = async (requestId: string) => {
+    if (!window.confirm("Refund this stale pending image reservation? This is only for requests older than 15 minutes.")) return;
+    setRefundBusy(requestId);
+    try {
+      const response = await apiRequest("POST", `/api/admin/image-billing/${encodeURIComponent(requestId)}/refund`);
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body?.success !== true) throw new Error(body?.message || `HTTP ${response.status}`);
+      await refetchBilling();
+    } catch (error: any) {
+      setMsg((current) => ({ ...current, billing: String(error?.message || "Refund failed") }));
+    } finally {
+      setRefundBusy(null);
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -89,6 +105,7 @@ export default function ImageControlsDialog() {
                 <div className="rounded-md bg-muted/40 p-2"><p className="text-xs text-muted-foreground">Refunded</p><p className="font-semibold tabular-nums">{billing?.summary.refunded ?? "—"}</p></div>
                 <div className="rounded-md bg-muted/40 p-2"><p className="text-xs text-muted-foreground">Provider estimate (recent)</p><p className="font-semibold tabular-nums">${(billing?.summary.estimatedProviderSpendUsd ?? 0).toFixed(3)}</p></div>
               </div>
+              {msg.billing ? <p className="text-xs text-destructive">{msg.billing}</p> : null}
               {billing?.recent?.length ? (
                 <div className="space-y-1">
                   <p className="text-xs font-medium">Recent image requests</p>
@@ -96,6 +113,11 @@ export default function ImageControlsDialog() {
                     <div key={item.request_id} className="flex flex-wrap justify-between gap-2 border-t py-2 text-xs">
                       <span className="min-w-0 break-all">{item.service_id} · {item.successful_count}/{item.requested_count} outputs · {item.status}</span>
                       <span className="tabular-nums">${Number(item.provider_usd_estimate || 0).toFixed(3)} provider estimate</span>
+                      {item.status === "reserved" && Date.now() - new Date(item.created_at).getTime() >= 15 * 60 * 1000 ? (
+                        <Button size="sm" variant="outline" disabled={refundBusy === item.request_id} onClick={() => refundPending(item.request_id)}>
+                          {refundBusy === item.request_id ? <Loader2 className="w-3 h-3 animate-spin" /> : "Refund stale reservation"}
+                        </Button>
+                      ) : null}
                     </div>
                   ))}
                 </div>
