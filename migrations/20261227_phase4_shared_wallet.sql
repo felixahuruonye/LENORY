@@ -54,20 +54,25 @@ CREATE TABLE IF NOT EXISTS public.processed_payment_references (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.user_credits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wallet_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.welcome_grants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wallet_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.processed_payment_references ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.wallet_settings FROM anon, authenticated;
-REVOKE ALL ON TABLE public.welcome_grants FROM anon, authenticated;
-REVOKE ALL ON TABLE public.wallet_ledger FROM anon, authenticated;
-REVOKE ALL ON TABLE public.processed_payment_references FROM anon, authenticated;
+REVOKE ALL ON TABLE public.user_credits FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.wallet_settings FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.welcome_grants FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.wallet_ledger FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.processed_payment_references FROM PUBLIC, anon, authenticated;
 
+GRANT SELECT ON TABLE public.user_credits TO authenticated;
+GRANT ALL ON TABLE public.user_credits TO service_role;
 GRANT ALL ON TABLE public.wallet_settings TO service_role;
 GRANT ALL ON TABLE public.welcome_grants TO service_role;
 GRANT ALL ON TABLE public.wallet_ledger TO service_role;
 GRANT ALL ON TABLE public.processed_payment_references TO service_role;
+REVOKE ALL ON SEQUENCE public.wallet_ledger_id_seq FROM PUBLIC, anon, authenticated;
 GRANT USAGE, SELECT ON SEQUENCE public.wallet_ledger_id_seq TO service_role;
 
 CREATE OR REPLACE FUNCTION public.grant_welcome_credits(p_user_id text, p_amount integer)
