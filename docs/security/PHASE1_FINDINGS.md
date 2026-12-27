@@ -44,7 +44,7 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 ## 3. Findings ranked by severity
 
 ### Critical
-1. **`POST /api/vapi/tool-call`** — If `VAPI_SERVER_SECRET` unset, webhook was open. Body `metadata.userId` could target another user’s chats/credits/admin tools.  
+1. **Legacy Vapi webhook and voice routes** — the tool-call endpoint previously trusted webhook metadata when its secret was unset, creating cross-account risk. Phase 1 follow-up disables the Vapi config, tool-call, log-call, end-call, and custom-TTS route registration; Vapi is not part of the approved V1 voice stack.  
 2. **`storage.upsertUser`** — Upsert always wrote `role: student` and `subscription_tier: free`, risking **paid-tier / role downgrade** on every login sync.  
 3. **Admin routes without consistent admin check** — several `/api/admin/*` handlers relied on ordinary authentication or duplicated inline checks. Phase 1 follow-up now mounts `supabaseAuth` + `requireAdmin` on the entire `/api/admin` namespace before any route modules register, covering existing and future admin endpoints.
 
@@ -61,7 +61,7 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 
 ### Lower / design
 11. Shared identity still product-local sessions (no OIDC `auth.lenory.ai` yet).  
-12. Legacy LENORY ID device tokens — migration plan required before removal.
+12. Legacy LENORY ID device tokens — migration plan required before removal; the old unsigned/legacy token format is rejected by the new expiry checks.
 
 ## 4. Code fixes in this branch
 
