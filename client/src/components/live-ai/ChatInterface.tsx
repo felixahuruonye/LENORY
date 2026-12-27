@@ -21,8 +21,6 @@ interface ChatInterfaceProps {
 
 export function ChatInterface({
   messages,
-  _isLoading,
-  _onSendMessage,
   onClearChat,
   onExportChat,
   onReplayVoice,
