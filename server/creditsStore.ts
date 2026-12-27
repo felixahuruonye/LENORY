@@ -458,6 +458,100 @@ export async function addCredits(
     throw e instanceof Error ? e : new Error("Wallet credit failed");
   }
 }
+export type TrialFeature = "image_generation" | "image_edit" | "live_ai" | "cbt_generation" | "study_plan_generation";
+export interface TrialUsageResult { allowed: boolean; usedCount: number; resetsAt: string | null }
+export interface TrialConfig { feature: TrialFeature; freeLimit: number; windowDays: number; enabled: boolean }
+
+export const DEFAULT_TRIAL_CONFIG: TrialConfig[] = [
+  { feature: "image_generation", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "image_edit", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "live_ai", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "cbt_generation", freeLimit: 5, windowDays: 28, enabled: true },
+  { feature: "study_plan_generation", freeLimit: 5, windowDays: 28, enabled: true },
+];
+
+export async function consumeFeatureTrial(userId: string, feature: TrialFeature): Promise<TrialUsageResult> {
+  if (!supabaseAdmin) return { allowed: false, usedCount: 0, resetsAt: null };
+  try {
+    const { data, error } = await supabaseAdmin.rpc("consume_feature_trial", {
+      p_user_id: userId,
+      p_feature: feature,
+    });
+    if (error) {
+      logSupabaseError("consume feature trial", error);
+      return { allowed: false, usedCount: 0, resetsAt: null };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      allowed: row?.allowed === true,
+      usedCount: Number(row?.used_count || 0),
+      resetsAt: row?.resets_at || null,
+    };
+  } catch (error) {
+    console.error("[creditsStore] consumeFeatureTrial failed:", error);
+    return { allowed: false, usedCount: 0, resetsAt: null };
+  }
+}
+
+export async function releaseFeatureTrial(userId: string, feature: TrialFeature, resetsAt: string | null): Promise<boolean> {
+  if (!supabaseAdmin || !resetsAt) return false;
+  try {
+    const { data, error } = await supabaseAdmin.rpc("release_feature_trial", {
+      p_user_id: userId, p_feature: feature, p_resets_at: resetsAt,
+    });
+    if (error) { logSupabaseError("release feature trial", error); return false; }
+    return data === true;
+  } catch (error) {
+    console.error("[creditsStore] releaseFeatureTrial failed:", error);
+    return false;
+  }
+}
+
+export async function claimTrialResetNotice(userId: string, feature: TrialFeature, resetsAt: string | null): Promise<boolean> {
+  if (!supabaseAdmin || !resetsAt) return false;
+  try {
+    const { data, error } = await supabaseAdmin.rpc("claim_trial_reset_notice", {
+      p_user_id: userId, p_feature: feature, p_resets_at: resetsAt,
+    });
+    if (error) { logSupabaseError("claim trial reset notice", error); return false; }
+    return data === true;
+  } catch (error) {
+    console.error("[creditsStore] claimTrialResetNotice failed:", error);
+    return false;
+  }
+}
+
+export async function getFeatureTrialConfig(): Promise<TrialConfig[]> {
+  if (!supabaseAdmin) return DEFAULT_TRIAL_CONFIG;
+  try {
+    const { data, error } = await supabaseAdmin.from("feature_trial_config").select("*").order("feature");
+    if (error) { logSupabaseError("read feature trial config", error); return DEFAULT_TRIAL_CONFIG; }
+    return (data || []).map((row: any) => ({
+      feature: row.feature as TrialFeature,
+      freeLimit: Number(row.free_limit),
+      windowDays: Number(row.window_days),
+      enabled: row.enabled === true,
+    }));
+  } catch (error) {
+    console.error("[creditsStore] getFeatureTrialConfig failed:", error);
+    return DEFAULT_TRIAL_CONFIG;
+  }
+}
+
+export async function setFeatureTrialConfig(feature: TrialFeature, freeLimit: number, windowDays: number, enabled: boolean): Promise<boolean> {
+  if (!supabaseAdmin || !Number.isSafeInteger(freeLimit) || freeLimit < 0 || !Number.isSafeInteger(windowDays) || windowDays < 1) return false;
+  try {
+    const { error } = await supabaseAdmin.from("feature_trial_config").upsert({
+      feature, free_limit: freeLimit, window_days: windowDays, enabled, updated_at: new Date().toISOString(),
+    });
+    if (error) { logSupabaseError("update feature trial config", error); return false; }
+    return true;
+  } catch (error) {
+    console.error("[creditsStore] setFeatureTrialConfig failed:", error);
+    return false;
+  }
+}
+
 // ─── Feature credit costs (admin-configurable) ─────────────────────────────
 // Defaults used when feature_costs table is missing or a key is absent.
 // Admin Dashboard → Credit Usage can override these without code deploys.
