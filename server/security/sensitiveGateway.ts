@@ -50,7 +50,7 @@ function inspectText(input: string): { value: string; blocked?: string; redactio
   };
 
   apply(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[REDACTED_EMAIL]", "email");
-  apply(/\b(?:\+234|234|0)[\s-]?(?:70|80|81|90|91)[\s-]?\d{3}[\s-]?\d{4}\b/g, "[REDACTED_PHONE]", "phone");
+  apply(/\b(?:\+234|234|0)[\s-]?(?:70|80|81|90|91)[\s-]?\d{8}\b/g, "[REDACTED_PHONE]", "phone");
   apply(/\b(?:nin|bvn|national\s+id|identity\s+number)\s*[:#-]?\s*\d{11}\b/gi, "[REDACTED_ID_NUMBER]", "government_id");
   apply(/\b(?:matric(?:ulation)?(?:\s+(?:no|number))?|student\s+id|registration\s+(?:no|number))\s*[:#-]?\s*[A-Z0-9/-]{5,}\b/gi, "[REDACTED_STUDENT_ID]", "student_identifier");
   apply(/\b(?:account\s+(?:no|number)|bank\s+account)\s*[:#-]?\s*\d{10}\b/gi, "[REDACTED_ACCOUNT_NUMBER]", "bank_account");
