@@ -224,6 +224,26 @@ ALTER TABLE public.feature_trial_usage ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.feature_trial_usage FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.feature_trial_usage TO service_role;
 
+-- Initial customer tariffs for the fal image catalogue. Existing admin overrides win.
+INSERT INTO public.feature_costs (feature, cost, updated_at) VALUES
+  ('img_master', 1, now()),
+  ('img_flux_2_flash', 1, now()), ('img_on_flux_2_flash', 1, now()),
+  ('img_flux_2_flash_edit', 1, now()), ('img_on_flux_2_flash_edit', 1, now()),
+  ('img_flux_standard', 3, now()), ('img_on_flux_standard', 1, now()),
+  ('img_flux_ultra', 4, now()), ('img_on_flux_ultra', 1, now()),
+  ('img_flux_edit', 3, now()), ('img_on_flux_edit', 1, now()),
+  ('img_flux_upscale', 1, now()), ('img_on_flux_upscale', 1, now()),
+  ('img_flux_remove_bg', 1, now()), ('img_on_flux_remove_bg', 1, now()),
+  ('img_flux_inpaint', 3, now()), ('img_on_flux_inpaint', 1, now()),
+  ('img_flux_canny', 3, now()), ('img_on_flux_canny', 1, now()),
+  ('img_flux_depth', 3, now()), ('img_on_flux_depth', 1, now()),
+  ('img_nano_banana_2', 4, now()), ('img_on_nano_banana_2', 1, now()),
+  ('img_nano_banana_pro', 8, now()), ('img_on_nano_banana_pro', 1, now()),
+  ('img_svg_diagram', 0, now()), ('img_on_svg_diagram', 1, now()),
+  ('chat_vision_simple', 1, now()), ('chat_vision_medium', 3, now()), ('chat_vision_heavy', 6, now()),
+  ('live_ai_turn_simple', 1, now()), ('live_ai_turn_tool', 5, now())
+ON CONFLICT (feature) DO NOTHING;
+
 -- Trial policy is admin-configurable; the initial Free allowance is three
 -- generations, three edits and three Live AI sessions per rolling 28 days.
 CREATE TABLE IF NOT EXISTS public.feature_trial_config (
