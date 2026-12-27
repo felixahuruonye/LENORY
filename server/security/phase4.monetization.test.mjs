@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [login, signup, routes, auth, pricing, ledger, migration] = await Promise.all([
+const [login, signup, routes, auth, pricing, ledger, migration, walletMigration] = await Promise.all([
   readFile(new URL("client/src/pages/Login.tsx", root), "utf8"),
   readFile(new URL("client/src/pages/Signup.tsx", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
@@ -11,6 +11,7 @@ const [login, signup, routes, auth, pricing, ledger, migration] = await Promise.
   readFile(new URL("client/src/pages/Pricing.tsx", root), "utf8"),
   readFile(new URL("server/paymentLedger.ts", root), "utf8"),
   readFile(new URL("migrations/20261227_phase4_shared_wallet.sql", root), "utf8"),
+  readFile(new URL("migrations/20261227_phase4_wallet_atomic_trials.sql", root), "utf8"),
 ]);
 
 describe("Phase 4 authentication and monetisation contracts", () => {
