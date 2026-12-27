@@ -815,128 +815,6 @@ async function generateImageWithNanoBanana(prompt: string, referenceImageBase64?
   throw lastError || new Error("Nano Banana returned no image data");
 }
 
-async function generateImageWithStabilityAI(prompt: string): Promise<string> {
-  const apiKey = process.env.STABILITY_API_KEY;
-  if (!apiKey) throw new Error("STABILITY_API_KEY not configured");
-
-  const truncatedPrompt = prompt.length > 10000 ? prompt.substring(0, 10000) : prompt;
-  console.log(`📝 Generating image with Stability AI v2beta, prompt length: ${truncatedPrompt.length}`);
-
-  // Try v2beta Stable Image Core API first (newer, more reliable)
-  try {
-    const formData = new FormData();
-    formData.append("prompt", truncatedPrompt);
-    formData.append("output_format", "png");
-    formData.append("aspect_ratio", "1:1");
-
-    const response = await fetch("https://api.stability.ai/v2beta/stable-image/generate/core", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Accept": "application/json",
-      },
-      body: formData,
-    });
-
-    if (response.ok) {
-      const data = (await response.json()) as any;
-      if (data.image) {
-        console.log("✅ Stability AI v2beta image generated successfully");
-        return `data:image/png;base64,${data.image}`;
-      }
-    }
-    const errText = await response.text().catch(() => `HTTP ${response.status}`);
-    console.warn(`Stability AI v2beta failed (${response.status}): ${errText.substring(0, 200)}`);
-  } catch (v2Err) {
-    console.warn("Stability AI v2beta error:", v2Err);
-  }
-
-  // Fallback: v1 SDXL API
-  try {
-    const response = await fetch("https://api.stability.ai/v1/generation/stable-diffusion-xl-1024-v1-0/text-to-image", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "Authorization": `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        text_prompts: [{ text: truncatedPrompt.substring(0, 2000), weight: 1 }],
-        cfg_scale: 7,
-        height: 1024,
-        width: 1024,
-        samples: 1,
-        steps: 30,
-      }),
-    });
-
-    if (response.ok) {
-      const data = (await response.json()) as any;
-      const base64Image = data.artifacts?.[0]?.base64;
-      if (base64Image) {
-        console.log("✅ Stability AI v1 SDXL image generated successfully");
-        return `data:image/png;base64,${base64Image}`;
-      }
-    }
-    const errText = await response.text().catch(() => `HTTP ${response.status}`);
-    throw new Error(`Stability AI v1 failed (${response.status}): ${errText.substring(0, 200)}`);
-  } catch (v1Err) {
-    const errorMsg = v1Err instanceof Error ? v1Err.message : String(v1Err);
-    console.error("Stability AI v1 error:", errorMsg);
-    throw new Error(errorMsg);
-  }
-}
-
-// Self-contained fallback — a data: URI SVG built entirely in-process, with
-// zero external network dependency, so it can never go down the way
-// via.placeholder.com did (that service has been dead/decommissioned
-// throughout 2026 and was the previous implementation here — every
-// generation failure was guaranteed to show a broken image with it). Not
-// currently called anywhere (generateImageWithLENORY now throws a real error
-// on failure instead of masking it with a placeholder) — kept available for
-// any future case where a guaranteed-renderable placeholder is genuinely
-// wanted instead of surfacing the failure.
-function generatePlaceholderImage(prompt: string): string {
-  const colors = generateColorPaletteFromPrompt(prompt);
-  const shortPrompt = prompt.substring(0, 40);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">
-    <defs>
-      <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="${colors[0]}"/>
-        <stop offset="100%" stop-color="${colors[1]}"/>
-      </linearGradient>
-    </defs>
-    <rect width="1024" height="1024" fill="url(#g)"/>
-    <text x="50%" y="50%" font-family="sans-serif" font-size="36" fill="white" text-anchor="middle" dominant-baseline="middle">${shortPrompt.replace(/[<>&]/g, "")}</text>
-  </svg>`;
-  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
-}
-
-function generateColorPaletteFromPrompt(prompt: string): [string, string, string] {
-  // Generate colors based on prompt keywords
-  const lowerPrompt = prompt.toLowerCase();
-  
-  const colorMaps: Record<string, [string, string, string]> = {
-    'sunset': ['#FF6B6B', '#FFA94D', '#FFD93D'],
-    'ocean': ['#1E90FF', '#00BFFF', '#87CEEB'],
-    'forest': ['#2D5016', '#3D7D3D', '#7ECA82'],
-    'night': ['#0B1929', '#2D4059', '#EA5455'],
-    'fire': ['#FF4500', '#FF8C00', '#FFD700'],
-    'space': ['#0B1F35', '#090C9B', '#30127D'],
-    'flower': ['#FF1493', '#FF69B4', '#FFB6C1'],
-    'mountain': ['#8B7355', '#A0826D', '#BFA68F'],
-  };
-
-  for (const [key, colors] of Object.entries(colorMaps)) {
-    if (lowerPrompt.includes(key)) {
-      return colors;
-    }
-  }
-
-  // Default gradient palette
-  return ['#667eea', '#764ba2', '#f093fb'];
-}
-
 async function geminiModelId(heavy = false): Promise<string> {
   const { pickGeminiModel } = await import("./aiRouter");
   return pickGeminiModel(heavy);
@@ -1425,8 +1303,8 @@ export async function transcribeAudio(audioFilePath: string): Promise<{ text: st
 
 // Generate speech placeholder - Gemini 2.0 Live API handles this natively
 export async function generateSpeech(text: string): Promise<Buffer> {
-  // Gemini 2.0 Multimodal Live API handles real-time speech directly
-  // This is a placeholder for backward compatibility
+  // Gemini 2.0 Multimodal Live API handles real-time speech directly.
+  if (!text.trim()) throw new Error("Speech text is required");
   throw new Error("Use Gemini 2.0 Multimodal Live API for real-time speech");
 }
 

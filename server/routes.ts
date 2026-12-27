@@ -54,7 +54,6 @@ import {
 } from "./gemini";
 import { analyzeFilesWithOpenRouterVision } from "./imageProviders";
 import { nanoid } from "nanoid";
-import { learnFromUserMessage, mergePreferences } from "./memoryLearner";
 import { initializePayment, verifyPayment, convertNairaToKobo } from "./paystack";
 import { nanoid as generateId } from "nanoid";
 
