@@ -44,7 +44,7 @@ export function GoogleDocsBrowser({
   const { toast } = useToast();
   const [files, setFiles] = useState<GoogleDocFile[]>([]);
   const [loading, setLoading] = useState(true);
-  const [currentFolder, setCurrentFolder] = useState<string>("root");
+  const [currentFolder, setCurrentFolder] = useState<string>(folderId);
   const [path, setPath] = useState<{ id: string; name: string }[]>([{ id: "root", name: "My Drive" }]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selected, setSelected] = useState<string[]>(selectedFiles);
@@ -63,7 +63,7 @@ export function GoogleDocsBrowser({
       const data = await res.json();
       setIsConnected(data.connected);
       if (data.connected) {
-        fetchFiles("root");
+        fetchFiles(folderId);
       }
     } catch (e) {
       setIsConnected(false);
@@ -158,12 +158,7 @@ export function GoogleDocsBrowser({
     return <FileText className="h-5 w-5 text-blue-500" />;
   };
 
-  const formatFileSize = (bytes: string) => {
-    const size = parseInt(bytes);
-    if (size < 1024) return `${size} B`;
-    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-  };
+
 
   // ─── UI ────────────────────────────────────────────────────
 
