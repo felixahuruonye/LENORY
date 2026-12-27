@@ -46,7 +46,7 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 ### Critical
 1. **`POST /api/vapi/tool-call`** — If `VAPI_SERVER_SECRET` unset, webhook was open. Body `metadata.userId` could target another user’s chats/credits/admin tools.  
 2. **`storage.upsertUser`** — Upsert always wrote `role: student` and `subscription_tier: free`, risking **paid-tier / role downgrade** on every login sync.  
-3. **Admin routes without admin check** — `GET /api/admin/stability-balance`, `GET/PUT /api/admin/image-services*`, `PUT /api/admin/image-caps`, `POST /api/admin/cbt/import-questions` only required any authenticated user.
+3. **Admin routes without consistent admin check** — several `/api/admin/*` handlers relied on ordinary authentication or duplicated inline checks. Phase 1 follow-up now mounts `supabaseAuth` + `requireAdmin` on the entire `/api/admin` namespace before any route modules register, covering existing and future admin endpoints.
 
 ### High
 4. **Device token** — `SESSION_SECRET` fell back to hardcoded `lernory-device-secret`; no expiry enforcement.  
@@ -69,8 +69,11 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 |-----|---------|
 | Fail-closed Vapi tool-call without secret | `server/routes.ts` |
 | `requireAdmin` middleware | `server/supabaseAuth.ts` |
-| Wire admin checks on previously open image/CBT admin routes | `server/routes.ts` |
-| Device token: require `SESSION_SECRET`, TTL, timing-safe verify | `server/supabaseAuth.ts` |
+| Global admin guard for every `/api/admin/*` route (including image, CBT, credit, user, provider, and payment admin endpoints) | `server/routes.ts` |
+| Device token: require `SESSION_SECRET`, mandatory bounded `iat`/`exp`, timing-safe verify | `server/supabaseAuth.ts` |
+| Vapi tool execution disabled unconditionally (HTTP 410) | `server/routes.ts` |
+| User profile lookup errors fail closed; new accounts always start student/free | `server/storage.ts` |
+| Admin source-contract tests assert the actual source files, not copied helper logic | `server/security/phase1.security.test.mjs` |
 | `upsertUser` preserves existing role + subscription | `server/storage.ts` |
 | Security headers + disable `X-Powered-By` | `server/index.ts` |
 | Light rate limit on auth/account-lookup paths | `server/index.ts` |
@@ -107,4 +110,4 @@ Target UX: **Login with LENORY** on `auth.lenory.ai` (OIDC-style, PKCE, state, n
 
 ## 8. Tests
 
-See `server/security/phase1.security.test.mjs` — pure policy tests for admin gate, device token TTL, vapi fail-closed, upsert preserve semantics (logic mirrors).
+See `server/security/phase1.security.test.mjs` — source-contract tests that inspect the actual route, auth, and storage implementation. These are static regression checks, not a substitute for runtime integration tests or a production smoke test.
