@@ -32,15 +32,6 @@ interface AppProject {
   updated_at: string;
 }
 
-interface FileNode {
-  id: string;
-  name: string;
-  type: "file" | "folder";
-  content?: string;
-  children?: FileNode[];
-  isOpen?: boolean;
-}
-
 // ─── MAIN COMPONENT ──────────────────────────────────────────────────────────
 
 export default function WebsiteEditor() {
@@ -62,7 +53,6 @@ export default function WebsiteEditor() {
   });
   const [activeFile, setActiveFile] = useState<"html" | "css" | "js">("html");
   const [codeHistory, setCodeHistory] = useState<any[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
   const [isMobilePreview, setIsMobilePreview] = useState(false);
   const [isDarkPreview, setIsDarkPreview] = useState(false);
 
