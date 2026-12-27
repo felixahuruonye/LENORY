@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ChevronLeft, Loader2, Sparkles, CheckCircle2, Code2, Eye, Crown, Play, Brain, Lightbulb, ArrowRight, ArrowLeft } ;
+import { ChevronLeft, Loader2, Sparkles, CheckCircle2, Code2, Eye, Crown, Play, Brain, Lightbulb, ArrowRight, ArrowLeft, Circle } from "lucide-react";
 
 // ─── TYPES ─────────────────────────────────────────────────────────────────────
 
