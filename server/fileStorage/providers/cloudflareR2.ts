@@ -241,6 +241,7 @@ export function createCloudflareR2Provider(cfg?: R2Config | null): FileStoragePr
     },
 
     async head(input) {
+      assertKeyOwnedByUser(input.key, input.ownerUserId);
       assertSafeStorageKey(input.key);
       try {
         const client = await getS3(config);
