@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 
-const root = new URL("../../", import.meta.url);
+const root = new URL("../../../", import.meta.url);
 const [workerSource, bannerSource, htmlSource, offlineSource] = await Promise.all([
   readFile(new URL("client/public/sw.js", root), "utf8"),
   readFile(new URL("client/src/components/UpdateAvailableBanner.tsx", root), "utf8"),
