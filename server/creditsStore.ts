@@ -427,10 +427,11 @@ export async function addCredits(
   _uncapped = false,
   options: WalletCreditOptions = {},
 ): Promise<number> {
-  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("Invalid wallet credit amount");
-  if (!supabaseAdmin) throw new Error("Wallet is unavailable; credits were not added");
+  if (!Number.isSafeInteger(amount) || amount === 0) throw new Error("Invalid wallet adjustment amount");
+  if (!supabaseAdmin) throw new Error("Wallet is unavailable; credits were not adjusted");
   const reference = options.reference || `admin-adjustment:${randomUUID()}`;
   const eventType = options.eventType || "admin_adjustment";
+  if (amount < 0 && eventType !== "admin_adjustment") throw new Error("Only an audited admin adjustment may debit the wallet through this operation");
   try {
     const { data, error } = await supabaseAdmin.rpc("apply_wallet_transaction", {
       p_user_id: userId,
