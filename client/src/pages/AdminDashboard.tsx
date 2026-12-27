@@ -151,13 +151,6 @@ export default function AdminDashboard() {
   });
 
   const { data: stabBal, refetch: refetchStab } = useQuery({ queryKey: ["/api/admin/stability-balance"], queryFn: async () => (await apiRequest("GET", "/api/admin/stability-balance")).json(), enabled: !!user });
-  const [imgCaps, setImgCaps] = useState<{ free: number; pro: number; premium: number }>({ free: 5, pro: 50, premium: 150 });
-  const [capStatus, setCapStatus] = useState<{ state?: "saving"|"saved"|"error"; msg?: string }>({});
-  useEffect(() => { if (imgData?.caps) setImgCaps(imgData.caps); }, [imgData]);
-  const saveCaps = async () => { setCapStatus({ state: "saving" }); try { const r = await apiRequest("PUT", "/api/admin/image-caps", imgCaps); if (!r.ok) throw new Error("Failed"); setCapStatus({ state: "saved" }); refetchImg(); } catch (e: any) { setCapStatus({ state: "error", msg: e.message }); } };
-  const toggleImg = async (id: string, enabled: boolean) => { await apiRequest("PUT", `/api/admin/image-services/${id}`, { enabled }); refetchImg(); };
-  const saveImgCost = async (id: string, credits: string) => { const n = Number(credits); if (!Number.isFinite(n)) return; await apiRequest("PUT", `/api/admin/image-services/${id}`, { credits: Math.round(n) }); refetchImg(); };
-
   // ─── TIER CONFIG (daily/monthly credit amounts, DB-backed) ────────────────
   const { data: featureCostsData, isLoading: featureCostsLoading, refetch: refetchFeatureCosts } = useQuery({
     queryKey: ["/api/admin/feature-costs"],
