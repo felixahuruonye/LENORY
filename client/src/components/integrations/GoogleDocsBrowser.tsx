@@ -74,7 +74,7 @@ export function GoogleDocsBrowser({
 
   // ─── FETCH FILES (ONLY GOOGLE DOCS) ─────────────────────
 
-  const fetchFiles = async (_folderId: string) => {
+  const fetchFiles = async (folderId: string) => {
     setLoading(true);
     try {
       const res = await apiRequest("GET", `/api/integrations/google-docs/files?folderId=${folderId}`);
@@ -140,7 +140,7 @@ export function GoogleDocsBrowser({
     try {
       const res = await apiRequest("POST", "/api/integrations/google-docs/extract", {
         fileId: file.id,
-        _folderId: currentFolder
+        folderId: currentFolder
       });
       const data = await res.json();
       toast({ title: "Content extracted!", description: `Imported ${data.wordCount || 'text'} from ${file.name}` });
