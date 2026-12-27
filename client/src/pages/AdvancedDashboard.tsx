@@ -15,7 +15,6 @@ import { Search, Sparkles, MessageSquare, Code2, Mic, ImageIcon, Brain, Zap, Clo
 
 function getGreeting(name: string): { greeting: string; subtitle: string } {
   const hour = new Date().getHours();
-  const day = new Date().toLocaleDateString("en-US", { weekday: "long" });
   const firstName = (name || "Learner").split(" ")[0];
 
   let greeting: string;
@@ -57,17 +56,14 @@ export default function AdvancedDashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
   const [showSearchDropdown, setShowSearchDropdown] = useState(false);
-  const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [selectedImage, setSelectedImage] = useState<any>(null);
   const [showImageGrid, setShowImageGrid] = useState(false);
-  const [showAllCategories, setShowAllCategories] = useState(false);
   const [showChatHistoryModal, setShowChatHistoryModal] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { data: chatSessions = [], isLoading: sessionsLoading } = useChatSessions();
-  const { data: dashboardStats, isLoading: statsLoading } = useDashboardStats();
   const { data: subscription } = useSubscription();
+  const subscriptionTierName = (subscription as unknown as { pricing_tiers?: { name?: string } } | null | undefined)?.pricing_tiers?.name;
   const { data: unreadNotifications = [] } = useUnreadNotifications();
-  const categoryScrollRef = useRef<HTMLDivElement>(null);
 
   const aiTools = [
     { id: "chat", name: "LENORY Chat", icon: MessageSquare, description: "Multi-mode conversational AI", color: "from-blue-500 to-cyan-500", href: "/chat", keywords: ["chat", "ask", "ai", "tutor", "help"] },
@@ -88,18 +84,7 @@ export default function AdvancedDashboard() {
     { label: "CBT Practice", icon: Sparkles, href: "/cbt-mode", color: "bg-amber-500/10" },
   ];
 
-  const searchCategories = [
-    { label: "All", value: "all", icon: Search },
-    { label: "Chat History", value: "chat", icon: MessageSquare },
-    { label: "Notes", value: "notes", icon: FileText },
-    { label: "Memory", value: "memory", icon: Brain },
-    { label: "Study Plans", value: "study_plan", icon: BookOpen },
-    { label: "Exams", value: "exam", icon: Monitor },
-    { label: "Websites", value: "website", icon: Code2 },
-    { label: "Images", value: "image", icon: ImageIcon },
-    { label: "Projects", value: "project", icon: FolderOpen },
-    { label: "Lessons", value: "lesson", icon: BookOpen },
-  ];
+
 
   useEffect(() => {
     try {
@@ -157,13 +142,9 @@ export default function AdvancedDashboard() {
     navigate("/");
   };
 
-  const getIconComponent = (iconName: string) => {
-    const iconMap: Record<string, any> = { MessageSquare, Brain, BookOpen, Monitor, Code2, ImageIcon, FolderOpen, Search };
-    return iconMap[iconName] || Search;
-  };
+
 
   const { greeting, subtitle } = getGreeting(user?.firstName || user?.email?.split("@")[0] || "");
-  const creditPercent = credits ? Math.min(100, Math.round((credits.balance / Math.max(1, credits.maxMonthly)) * 100)) : 0;
   const creditColor = !credits || credits.balance > 10 ? "text-green-500" : credits.balance > 3 ? "text-amber-500" : "text-red-500";
 
   if (authLoading) {
@@ -287,10 +268,10 @@ export default function AdvancedDashboard() {
                   </div>
                 </Link>
               )}
-              {(subscription as { pricing_tiers?: unknown } | undefined)?.pricing_tiers?.name && subscription.pricing_tiers.name !== 'free' && (
+              {subscriptionTierName && subscriptionTierName !== 'free' && (
                 <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-full bg-primary/10 border border-primary/20 text-xs" data-testid="badge-subscription">
                   <Crown className="h-3 w-3 text-primary" />
-                  <span className="font-medium text-primary capitalize">{subscription.pricing_tiers.name}</span>
+                  <span className="font-medium text-primary capitalize">{subscriptionTierName}</span>
                 </div>
               )}
               <Link href="/pricing">
