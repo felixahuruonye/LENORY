@@ -101,10 +101,6 @@ export default function WebsiteTemplates() {
     setSelectedTemplate(template);
   };
 
-  const handleCloseModal = () => {
-    setSelectedTemplate(null);
-  };
-
   // ─── RENDER ──────────────────────────────────────────────────────────────────
 
   return (
