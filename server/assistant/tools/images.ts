@@ -1,7 +1,7 @@
 /** Chat tools for pictures. Ultra/Fast use Stability; Vision uses Google Nano Banana. Nothing is claimed unless an image was really made and saved. */
 import type { ToolContext, ToolResult } from "../types";
 import { IMAGE_SERVICES, MAX_IMAGES_AT_ONCE } from "../../imageDefaults";
-import { getService, runImageService, saveImage, loadOwnImage, imageGate, chargeImages, type ImgInput, type ImgOut } from "../../imageStudio";
+import { getService, runImageService, runNanoBanana, runStability, saveImage, loadOwnImage, imageGate, chargeImages, type ImgInput, type ImgOut } from "../../imageStudio";
 import { storeArtifact } from "./index";
 
 const SWITCH = "Switch to LENORY Fast or Ultra for this (Vision makes and edits pictures with Nano Banana, but cannot do this specific job).";
@@ -14,7 +14,7 @@ async function source(ctx: ToolContext, ref?: string): Promise<{ buffer: Buffer;
 }
 const fail = (tool: string, msg: string, error = "FAILED"): ToolResult => ({ tool, success: false, summary: msg, error });
 
-async function make(ctx: ToolContext, svcId: string, input: ImgInput): Promise<ImgOut> {
+async function make(svcId: string, input: ImgInput): Promise<ImgOut> {
   const svc = getService(svcId)!;
   return runImageService(svc, input);
 }
@@ -44,7 +44,7 @@ export async function toolGenerateImage(ctx: ToolContext, args: { prompt: string
     let out: ImgOut | null = null; const tried: string[] = [];
     for (const id of order.slice(order.indexOf(used))) {
       const label = getService(id)!.label;
-      try { out = await make(ctx, id, { prompt, aspectRatio: args?.aspect_ratio }); used = id; break; }
+      try { out = await make(id, { prompt, aspectRatio: args?.aspect_ratio }); used = id; break; }
       catch (e) {
         const msg = String((e as any)?.message || e);
         // Every provider's own reason is kept, so the student sees WHY each one failed (not just the last fallback's error).

@@ -5,7 +5,7 @@
 import type { ToolContext, ToolResult } from "../types";
 import { loadUserCapabilities } from "../capabilities";
 import { createActionTask, getActionTask, updateTaskStatus, appendEvent, setWorkflowState } from "../../actions/taskService";
-import { assertPublicHttpUrlResolved, browserRequestDecision } from "../../actions/security";
+import { assertPublicHttpUrl, assertPublicHttpUrlResolved, browserRequestDecision } from "../../actions/security";
 import {
   openBrowserSessionForTask,
   liveViewForTask,

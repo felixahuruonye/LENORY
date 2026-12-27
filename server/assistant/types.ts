@@ -32,6 +32,7 @@ export type FileFormat =
   | "markdown"
   | "pptx"
   | "xlsx"
+  | "ods"
   | "csv"
   | "json"
   | "xml"
