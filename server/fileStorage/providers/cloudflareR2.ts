@@ -42,11 +42,13 @@ export function readR2Config(): R2Config | null {
     ? Math.min(604800, Math.max(60, Math.floor(configuredTtl)))
     : 300;
   const publicBaseUrl = String(process.env.R2_PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
-  if (publicBaseUrl) {
-    let parsed: URL;
-    try { parsed = new URL(publicBaseUrl); } catch { return null; }
-    if (parsed.protocol !== "https:") return null;
-  }
+  // Public Knowledge Base media needs a durable HTTPS custom domain. Requiring
+  // it before auto-activation prevents a partially configured R2 bucket from
+  // accepting uploads whose URLs cannot be used by the app.
+  if (!publicBaseUrl) return null;
+  let parsed: URL;
+  try { parsed = new URL(publicBaseUrl); } catch { return null; }
+  if (parsed.protocol !== "https:" || !parsed.hostname) return null;
   return {
     accountId,
     accessKeyId,

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createCloudflareR2Provider, readR2Config } from "./providers/cloudflareR2";
 import { FileStorageError } from "./types";
+import { resolveStorageProviderId, resetFileStorageProviderCache } from "./index";
 
 const ENV_KEYS = [
   "CLOUDFLARE_ACCOUNT_ID",
@@ -11,6 +12,7 @@ const ENV_KEYS = [
   "R2_ENDPOINT",
   "R2_PUBLIC_BASE_URL",
   "R2_SIGNED_URL_TTL_SECONDS",
+  "FILE_STORAGE_PROVIDER",
 ] as const;
 
 function withR2Env(overrides: Record<string, string | undefined>, run: () => void) {
@@ -70,4 +72,21 @@ test("unconfigured R2 provider fails closed instead of pretending an upload work
     }),
     (error: unknown) => error instanceof FileStorageError && error.code === "NOT_CONFIGURED",
   );
+});
+
+
+test("automatic provider selection activates R2 only after complete configuration", () => {
+  withR2Env({ ...configured, R2_PUBLIC_BASE_URL: "https://files.example.com" }, () => {
+    assert.equal(resolveStorageProviderId(), "r2");
+  });
+  withR2Env({ ...configured }, () => {
+    assert.equal(resolveStorageProviderId(), "supabase");
+  });
+  withR2Env({ ...configured, R2_PUBLIC_BASE_URL: "https://files.example.com", FILE_STORAGE_PROVIDER: "supabase" }, () => {
+    assert.equal(resolveStorageProviderId(), "supabase");
+  });
+  withR2Env({ ...configured, R2_PUBLIC_BASE_URL: "https://files.example.com", FILE_STORAGE_PROVIDER: "r2" }, () => {
+    assert.equal(resolveStorageProviderId(), "r2");
+  });
+  resetFileStorageProviderCache();
 });
