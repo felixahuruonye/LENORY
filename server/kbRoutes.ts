@@ -48,7 +48,7 @@ async function uploadKbMediaBuffer(
   stableKey?: string
 ): Promise<string | null> {
   try {
-    const { uploadFile, deleteFile, FileStorageError } = await import("./fileStorage");
+    const { uploadFile, deleteFile } = await import("./fileStorage");
     // Legacy KB media remains public-compatible so existing topic photo links keep working.
     const ref = await uploadFile({
       buffer,
@@ -321,7 +321,7 @@ export function registerKbRoutes(app: Express) {
           share_permission: perm,
         },
         files: safeFiles,
-        ownerName: owner?.firstName || owner?.first_name || "A Lenory user",
+        ownerName: owner?.firstName || "A Lenory user",
         isOwnFolder: !!userId && (folder.user_id === userId || folder.userId === userId),
         isPublic,
         requiresAuth: !isPublic,
@@ -458,6 +458,7 @@ export function registerKbRoutes(app: Express) {
         const prior = existingFiles.find((item: any) => item.external_id === externalId);
         if (prior) return res.status(200).json(prior);
       }
+      if (!buffer) return res.status(400).json({ message: "No valid file content received" });
       const room = await assertFolderStorageRoom(req.params.id, buffer.length);
       if (!room.ok) {
         return res.status(413).json({ message: room.message, error: "STORAGE_FULL", used: room.used, folderLimit: FOLDER_STORAGE_LIMIT, fileLimit: TOPIC_FILE_LIMIT });
