@@ -43,6 +43,8 @@ jobs:
         run: npm run test:file-storage
       - name: Production build
         run: npm run build
+      - name: Phase 1 function hardening migration contracts
+        run: node --test server/security/phase1.function-hardening.test.mjs
       - name: Phase 1 database hardening migration contracts
         run: node --test server/security/phase1.database-hardening.test.mjs
       - name: Phase 1 security source tests
