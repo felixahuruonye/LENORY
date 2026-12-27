@@ -46,6 +46,7 @@ describe("Phase 4 authentication and monetisation contracts", () => {
     assert.match(migration, /reference text NOT NULL UNIQUE/);
     assert.match(migration, /CREATE TRIGGER lenory_welcome_grant_after_user_insert/);
     assert.match(migration, /welcome_credit_grant_amount', 0/);
+    assert.match(migration, /REVOKE ALL ON FUNCTION public\\.apply_lenory_welcome_grant_on_user_insert\\(\\) FROM PUBLIC, anon, authenticated/);
     assert.match(migration, /REVOKE ALL ON TABLE public\.wallet_ledger FROM anon, authenticated/);
   });
 
