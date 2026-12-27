@@ -5,24 +5,45 @@ import { readFile } from "node:fs/promises";
 const root = new URL("../../", import.meta.url);
 const [source, migration] = await Promise.all([
   readFile(new URL("server/creditsStore.ts", root), "utf8"),
-  readFile(new URL("migrations/20261227_phase4_pro_wallet_separation.sql", root), "utf8"),
+  readFile(new URL("migrations/20261227_phase4_wallet_atomic_trials.sql", root), "utf8"),
 ]);
 
-describe("Phase 4 paid-plan and wallet separation", () => {
-  it("does not grant recurring credits to Pro or legacy Premium", () => {
+describe("Phase 4 Free, Pro and wallet policy", () => {
+  it("does not grant welcome or recurring credits to any subscription tier", () => {
+    assert.match(source, /free: \{ dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE \}/);
     assert.match(source, /pro: \{ dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE \}/);
     assert.match(source, /premium: \{ dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE \}/);
-    assert.match(source, /if \(tier === "pro" \|\| tier === "premium"\) return CREDIT_TIERS\[tier\]/);
-    assert.match(source, /if \(tier === "pro" \|\| tier === "premium"\) return false/);
+    assert.match(source, /if \(tier === "free" \|\| tier === "pro" \|\| tier === "premium"\) return CREDIT_TIERS\[tier\]/);
+    assert.match(source, /dailyAdd !== 0/);
     assert.match(migration, /SET daily_add = 0/);
+    assert.match(migration, /value_int = 0/);
   });
 
-  it("monthly reset preserves purchased/welcome balance instead of replacing it", () => {
+  it("creates new wallet records at zero and preserves existing balances", () => {
+    assert.match(source, /balance: 0,[\s\S]{0,100}monthly_used: 0,[\s\S]{0,100}daily_given: 0/);
+    assert.match(migration, /legacy-balance:/);
+    assert.match(migration, /pre_ledger_user_credits/);
+    assert.doesNotMatch(migration, /DELETE FROM public\.user_credits/);
+  });
+
+  it("uses atomic ledger-backed debits and credits", () => {
+    assert.match(source, /rpc\("apply_wallet_transaction"/);
+    assert.match(source, /p_event_type: "usage_debit"/);
+    assert.match(source, /p_event_type: eventType/);
+    assert.match(migration, /FOR UPDATE/);
+    assert.match(migration, /wallet idempotency reference conflict/);
+  });
+
+  it("keeps monthly bookkeeping from replacing purchased balances", () => {
     assert.doesNotMatch(source, /monthly_used: 0, last_monthly_reset: currentMonth, balance: limits\.dailyAdd/);
-    assert.match(source, /monthly_used: 0, last_monthly_reset: currentMonth, daily_given: 0/);
+    assert.match(source, /balance: newBalance/);
   });
 
-  it("keeps free refill unchanged until the welcome amount is approved", () => {
-    assert.match(source, /free: \{ dailyAdd: 10, maxBalance: 30 \}/);
+  it("uses separate configurable 28-day counters for the approved free trials", () => {
+    assert.match(migration, /'image_generation', 3, 28/);
+    assert.match(migration, /'image_edit', 3, 28/);
+    assert.match(migration, /'live_ai', 3, 28/);
+    assert.match(migration, /CREATE OR REPLACE FUNCTION public\.consume_feature_trial/);
+    assert.match(migration, /CREATE OR REPLACE FUNCTION public\.claim_trial_reset_notice/);
   });
 });
