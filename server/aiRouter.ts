@@ -9,8 +9,8 @@
 // used as one extra branch that still fell straight back to Gemini on
 // failure.
 //
-// V1 routing is strict: Free uses Groq only, Paid uses Gemini with Groq fallback.
-// Ultra/OpenRouter is disabled; a failed Free request never falls through to a paid provider.
+// V1 routing: Free uses Gemini Flash-Lite first, then Groq. Paid uses Gemini reasoning models.
+// Ultra/OpenRouter is disabled; Free never falls through to paid Gemini models.
 //
 // A model that comes back rate-limited or over quota is put on a cooldown
 // so we don't keep re-trying it on every message — we just skip straight to
@@ -28,8 +28,7 @@ interface ModelSpec {
 }
 
 // V1 has two user-facing modes. Ultra/OpenRouter remains deliberately disabled.
-// Free mode: Groq only. No Gemini or OpenRouter fallback can create unexpected provider charges.
-// Paid mode: Gemini reasoning first, with Groq's Qwen model as fallback.
+// Free mode: Gemini Flash-Lite first, then Groq. Paid mode: Gemini reasoning first, then Groq.
 const M = (provider: ModelSpec["provider"], model: string, label: string): ModelSpec => ({ provider, model, label });
 const OSS120 = M("groq", "openai/gpt-oss-120b", "GPT-OSS 120B");
 const QWEN = M("groq", "qwen/qwen3.8-27b", "Qwen3.8 27B");
@@ -42,8 +41,8 @@ export type ChatLane = "ultra" | "fast" | "vision";
 export const LANE_ORDER: Record<ChatLane, { heavy: ModelSpec[]; simple: ModelSpec[] }> = {
   ultra: { heavy: [], simple: [] },
   fast: {
-    heavy: [OSS120, QWEN, OSS20],
-    simple: [OSS20, QWEN, OSS120],
+    heavy: [G35L, OSS120, QWEN, OSS20],
+    simple: [G35L, OSS20, QWEN, OSS120],
   },
   vision: {
     heavy: [G38, G36, G35L, G31L, QWEN],

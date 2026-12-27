@@ -96,8 +96,13 @@ function falImageSize(ratio?: string) {
     default: return "square_hd";
   }
 }
-const ASPECTS = new Set(["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
-const aspect = (value?: string) => value && ASPECTS.has(value) ? value : "1:1";
+const FULL_ASPECTS = new Set(["auto", "21:9", "2:1", "16:9", "3:2", "7:5", "4:3", "5:4", "1:1", "4:5", "3:4", "5:7", "2:3", "9:16", "1:2"]);
+const NANO_ASPECTS = new Set(["auto", "21:9", "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "4:1", "1:4", "8:1", "1:8"]);
+const aspect = (value: string | undefined, editing: boolean, model: "full" | "nano") => {
+  if (!value && editing) return "auto";
+  const allowed = model === "full" ? FULL_ASPECTS : NANO_ASPECTS;
+  return value && allowed.has(value) ? value : "1:1";
+};
 
 export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> {
   configure();
@@ -131,7 +136,8 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
       if (kleinEdit && !referenceImages.length) throw new Error("Image editing requires a reference image.");
       if (kleinT2I && referenceImages.length) throw new Error("Use the FLUX Klein edit model for reference-image editing.");
       Object.assign(payload, {
-        prompt, image_size: input.aspectRatio ? falImageSize(input.aspectRatio) : "square_hd",
+        prompt,
+        ...(input.aspectRatio || kleinT2I ? { image_size: input.aspectRatio ? falImageSize(input.aspectRatio) : "square_hd" } : {}),
         num_images: 1, enable_safety_checker: true, enable_prompt_expansion: true, output_format: "png",
         ...(input.seed !== undefined ? { seed: input.seed } : {}),
         ...(kleinEdit ? { image_urls: referenceImages } : {}),
@@ -141,9 +147,8 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
       if (fullFluxEdit && !referenceImages.length) throw new Error("Image editing requires a reference image.");
       if (fullFluxT2I && referenceImages.length) throw new Error("Use the FLUX image edit model for reference-image editing.");
       Object.assign(payload, {
-        prompt, aspect_ratio: aspect(input.aspectRatio), resolution: "1k",
-        enable_prompt_expansion: true, safety_tolerance: 2, output_format: "png", num_images: 1,
-        ...(input.seed !== undefined ? { seed: input.seed } : {}),
+        prompt, aspect_ratio: aspect(input.aspectRatio, fullFluxEdit, "full"), resolution: "1k",
+        enable_prompt_expansion: true, safety_tolerance: 2, output_format: "png",
         ...(fullFluxEdit ? { image_urls: referenceImages } : {}),
       });
     } else if (nanoT2I || nanoEdit) {
@@ -151,7 +156,7 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
       if (nanoEdit && !referenceImages.length) throw new Error("Image editing requires a reference image.");
       if (nanoT2I && referenceImages.length) throw new Error("Use the Nano Banana 2 edit model for reference-image editing.");
       Object.assign(payload, {
-        prompt, aspect_ratio: aspect(input.aspectRatio), resolution: "1K",
+        prompt, aspect_ratio: aspect(input.aspectRatio, nanoEdit, "nano"), resolution: "1K",
         num_images: 1, safety_tolerance: "4", output_format: "png", limit_generations: true,
         ...(input.seed !== undefined ? { seed: input.seed } : {}),
         ...(nanoEdit ? { image_urls: referenceImages } : {}),
@@ -167,7 +172,7 @@ export async function runFal(modelId: string, input: ImgInput): Promise<ImgOut> 
     } else if (fill) {
       if (!prompt || !input.image || !input.mask) throw new Error("FLUX fill requires a prompt, source image and mask.");
       maskUrl = await uploadInput(input.mask);
-      Object.assign(payload, { prompt, image_url: referenceImages[0], mask_url: maskUrl, num_images: 1, output_format: "png" });
+      Object.assign(payload, { prompt, image_url: referenceImages[0], mask_url: maskUrl, output_format: "png" });
     }
 
     const lifecycle = JSON.stringify({ expiration_duration_seconds: 3600, initial_acl: { default: "forbid", rules: [] } });
