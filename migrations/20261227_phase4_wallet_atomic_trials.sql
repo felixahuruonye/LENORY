@@ -398,3 +398,20 @@ $$;
 
 REVOKE ALL ON FUNCTION public.claim_trial_reset_notice(text, text, timestamptz) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_trial_reset_notice(text, text, timestamptz) TO service_role;
+
+-- Plan 6: a single weekly Full FLUX 3 Image free test. The limit is admin-adjustable.
+ALTER TABLE public.feature_trial_usage
+  DROP CONSTRAINT IF EXISTS feature_trial_usage_feature_check;
+ALTER TABLE public.feature_trial_usage
+  ADD CONSTRAINT feature_trial_usage_feature_check
+  CHECK (feature IN ('image_generation', 'image_edit', 'image_full_generation', 'live_ai', 'cbt_generation', 'study_plan_generation'));
+
+ALTER TABLE public.feature_trial_config
+  DROP CONSTRAINT IF EXISTS feature_trial_config_feature_check;
+ALTER TABLE public.feature_trial_config
+  ADD CONSTRAINT feature_trial_config_feature_check
+  CHECK (feature IN ('image_generation', 'image_edit', 'image_full_generation', 'live_ai', 'cbt_generation', 'study_plan_generation'));
+
+INSERT INTO public.feature_trial_config (feature, free_limit, window_days, enabled)
+VALUES ('image_full_generation', 1, 7, true)
+ON CONFLICT (feature) DO NOTHING;
