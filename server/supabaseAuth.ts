@@ -6,7 +6,7 @@ export function generateLenoryId(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let id = 'LRN-';
   for (let i = 0; i < 6; i++) {
-    id += chars.charAt(Math.floor(Math.random() * chars.length));
+    id += chars.charAt(crypto.randomInt(chars.length));
   }
   return id;
 }
@@ -37,9 +37,13 @@ export function verifyDeviceToken(token: string): { userId: string; lenoryId: st
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString());
     if (!payload?.userId || !payload?.email) return null;
-    if (typeof payload.exp === 'number' && Date.now() > payload.exp) return null;
-    // Legacy tokens without exp: reject after long idle (iat older than TTL)
-    if (typeof payload.iat === 'number' && Date.now() - payload.iat > DEVICE_TOKEN_TTL_MS) return null;
+    // Require both timestamps. Tokens without exp are not safe to accept.
+    if (!Number.isFinite(payload.iat) || !Number.isFinite(payload.exp)) return null;
+    const now = Date.now();
+    if (payload.iat > now + 60_000) return null;
+    if (payload.exp <= now || payload.exp <= payload.iat) return null;
+    if (payload.exp - payload.iat > DEVICE_TOKEN_TTL_MS) return null;
+    if (now - payload.iat > DEVICE_TOKEN_TTL_MS) return null;
     return { userId: payload.userId, lenoryId: payload.lenoryId || '', email: payload.email };
   } catch {
     return null;
@@ -145,6 +149,10 @@ export const supabaseAuth: RequestHandler = async (
   next: NextFunction
 ) => {
   try {
+    // The /api/admin router authenticates once at its mount point. Do not repeat
+    // the expensive Supabase verification/user sync on each admin handler.
+    if (req.userId) return next();
+
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -217,7 +225,7 @@ export const requireAdmin: RequestHandler = async (req: AuthenticatedRequest, re
     const { storage } = await import('./storage');
     const { ADMIN_EMAIL } = await import('./adminTools');
     const user = await storage.getUser(req.userId);
-    if (!user?.email || user.email !== ADMIN_EMAIL) {
+    if (!user?.email || user.email.trim().toLowerCase() !== String(ADMIN_EMAIL || '').trim().toLowerCase()) {
       return res.status(403).json({ message: 'Forbidden' });
     }
     next();

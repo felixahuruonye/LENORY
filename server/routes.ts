@@ -27,7 +27,6 @@ import { getLaneStatuses, isWebSearchExhausted, setExternalCooldown, parseRetryD
 import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
-import { registerVapiCustomTtsRoutes } from "./vapiCustomTts";
 import { tryClaimReference } from "./paymentLedger";
 import { supabaseAuth, optionalSupabaseAuth, requireAdmin, type AuthenticatedRequest, generateLenoryId, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
 import {
@@ -192,9 +191,14 @@ function getGitHubAuthUrl(userId: string): string {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // Every endpoint under /api/admin is privileged. Apply one shared guard
+  // before any route module registers handlers, so newly added admin routes
+  // cannot accidentally omit authorization. Existing per-route supabaseAuth
+  // calls short-circuit after this verified pass has populated req.userId.
+  app.use("/api/admin", supabaseAuth, requireAdmin);
+
   registerKbRoutes(app);
   registerDigitizeRoutes(app);
-  registerVapiCustomTtsRoutes(app);
   // Wire up Replit AI Integrations
   registerChatRoutes(app);
 
@@ -401,17 +405,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.json({ success: true });
   });
 
-  app.get('/api/vapi-config', supabaseAuth, (req: Request, res: Response) => {
-    try {
-      const publicKey = process.env.VAPI_PUBLIC_KEY;
-      if (!publicKey) return res.status(500).json({ message: "Vapi not configured" });
-      res.json({ publicKey });
-    } catch (error) {
-      res.status(500).json({ message: "Failed to fetch Vapi config" });
-    }
+  app.get('/api/vapi-config', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: "Vapi integration has been retired" });
   });
-
-  // ─── CHAT ROUTES ──────────────────────────────────────────────────────────
 
   app.get('/api/chat/messages', supabaseAuth, async (req: any, res: Response) => {
     try {
@@ -925,7 +921,7 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
 When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
 `;
       if (isAdminUser && adminName) {
-        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${adminName} (${REAL_ADMIN_EMAIL}).`;
+        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${adminName} (authenticated admin account).`;
         // This import existed but was never actually called anywhere in
         // this file — meaning ADMIN MODE said "you're talking to the
         // admin" but injected ZERO real data. Faced with a request like
@@ -963,7 +959,7 @@ When a structured UI would help (comparisons, stats, study plans, checklists, mu
       if (isAdminUser) {
         systemMessage += `
 
-## 🔐 ADMIN-ONLY CAPABILITIES (ACTIVE — verified as ${REAL_ADMIN_EMAIL}):
+## 🔐 ADMIN-ONLY CAPABILITIES (ACTIVE — verified as an authorized administrator):
 You have FULL access to the system. You can:
 - View and manage all users, credits, and subscriptions
 - Access the Admin Panel at /admin
@@ -1513,7 +1509,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
 `;
       if (isAdminUser) {
-        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${user?.firstName || "Felix"} (${REAL_ADMIN_EMAIL}).`;
+        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${user?.firstName || "Felix"} (authenticated admin account).`;
         // Same fix as /api/chat/send above — this was imported but never
         // called here either, so this endpoint had the identical
         // fabricated-data problem.
@@ -4908,284 +4904,19 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.post('/api/vapi/log-call', supabaseAuth, async (req: any, res: Response) => {
-    logApiUsage("vapi", req.userId, "/api/vapi/log-call");
-    res.json({ logged: true });
+  app.post('/api/vapi/log-call', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: "Vapi integration has been retired" });
   });
 
-  // Vapi calls this DIRECTLY (its own servers, not the browser) whenever the
-  // live voice assistant wants to invoke a tool — no Supabase bearer token
-  // is available here, since the browser isn't the caller. The user is
-  // identified from `metadata.userId`, which is set on the assistant config
-  // when the call starts (see VapiPanel in Chat.tsx) and echoed back by
-  // Vapi on every webhook call for that call. If VAPI_SERVER_SECRET is set,
-  // requests are verified against it — set the same value in the
-  // assistant's `server.secret` field to enable this.
-  // Phase 1 security: Vapi tool-call is retired / fail-closed.
-  // Without VAPI_SERVER_SECRET the endpoint rejects all callers (no open webhook).
-  // Even with a secret, user identity must not be taken from untrusted body alone for admin tools.
-  app.post('/api/vapi/tool-call', async (req: any, res: Response) => {
-    try {
-      const expectedSecret = process.env.VAPI_SERVER_SECRET;
-      if (!expectedSecret) {
-        console.warn('[vapi] tool-call rejected: VAPI_SERVER_SECRET not configured (fail closed)');
-        return res.status(503).json({ error: "Voice tool webhook disabled" });
-      }
-      if (req.headers['x-vapi-secret'] !== expectedSecret) {
-        return res.status(401).json({ error: "Invalid signature" });
-      }
-
-      const message = req.body?.message;
-      const toolCalls: any[] = message?.toolCallList || message?.toolCalls || [];
-      if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
-        return res.json({ results: [] });
-      }
-
-      // Defensive: the exact nesting of metadata in Vapi's webhook payload
-      // isn't independently verifiable without a live call to test against,
-      // so check several plausible paths rather than assume one.
-      const userId =
-        message?.call?.metadata?.userId ||
-        message?.call?.assistant?.metadata?.userId ||
-        message?.assistant?.metadata?.userId ||
-        message?.metadata?.userId ||
-        null;
-
-      const results = await Promise.all(toolCalls.map(async (tc: any) => {
-        const toolCallId = tc.id;
-        const name = tc.function?.name;
-        let args = tc.function?.arguments;
-        if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
-        args = args || {};
-
-        try {
-          if (name === "search_web") {
-            const query = String(args.query || "").trim();
-            if (!query) return { toolCallId, result: "No search query provided." };
-            const { searchInternetWithGemini } = await import('./gemini');
-            const searchData = await searchInternetWithGemini(query);
-            const summary = (searchData as any)?.summary || (searchData as any)?.answer || JSON.stringify(searchData).slice(0, 800);
-            return { toolCallId, result: `Web search results for "${query}": ${summary}` };
-          }
-
-          if (name === "search_past_chats") {
-            if (!userId) return { toolCallId, result: "Couldn't identify the user to search their past chats." };
-            const query = String(args.query || "").trim().toLowerCase();
-            if (!query) return { toolCallId, result: "No search query provided." };
-            const sessions = (await storage.getChatSessionsByUser(userId)).slice(0, 25);
-            const matches: string[] = [];
-            for (const session of sessions) {
-              if (matches.length >= 5) break;
-              const msgs = await storage.getChatMessagesBySession(session.id).catch(() => []);
-              for (const m of msgs.slice(0, 60)) {
-                if ((m.content || "").toLowerCase().includes(query)) {
-                  matches.push(`From "${session.title || "a past chat"}" (${new Date(session.createdAt as any).toLocaleDateString()}): ${(m.content || "").slice(0, 300)}`);
-                  break;
-                }
-              }
-            }
-            return { toolCallId, result: matches.length > 0 ? `Found ${matches.length} relevant past conversation(s):\n\n${matches.join("\n\n")}` : `No past conversations found mentioning "${query}".` };
-          }
-
-          // Read-only account visibility — available to every user, about
-          // their OWN account only. "Full account visibility... it should
-          // know what's going on on the account."
-          if (name === "get_my_account_info") {
-            if (!userId) return { toolCallId, result: "Couldn't identify the user." };
-            const user = await storage.getUser(userId);
-            const tier = (user as any)?.subscriptionTier || 'free';
-            const credits = await getOrCreateCredits(userId, tier);
-            const limits = await getTierLimits(tier);
-            const images = await storage.getGeneratedImagesByUser(userId).catch(() => []);
-            const sessions = await storage.getChatSessionsByUser(userId).catch(() => []);
-            return {
-              toolCallId,
-              result: `Account info for ${(user as any)?.firstName || "this student"}: plan = ${tier}, credit balance = ${credits.balance} (monthly cap ${limits.maxBalance}), images generated = ${images.length}, chat sessions = ${sessions.length}, member since ${user?.createdAt ? new Date(user.createdAt as any).toLocaleDateString() : "unknown"}.`,
-            };
-          }
-
-          // Admin-only tools below — only usable when the call's userId is
-          // the platform admin (matches the same REAL_ADMIN_EMAIL check
-          // used everywhere else in this codebase). A non-admin caller
-          // simply can't trigger these since the assistant only offers
-          // them when metadata.isAdmin was true at call start (see
-          // VoiceCallContext) — but this is re-checked here server-side
-          // too, since the client-side gate alone isn't trustworthy.
-          if (name === "get_admin_overview" || name === "adjust_user_credits" || name === "list_user_credits") {
-            const caller = userId ? await storage.getUser(userId) : null;
-            const isRealAdmin = caller?.email === REAL_ADMIN_EMAIL;
-            if (!isRealAdmin) return { toolCallId, result: "This action is only available to the platform admin." };
-
-            if (name === "get_admin_overview") {
-              const { getAdminOverview } = await import('./adminTools');
-              const overview = await getAdminOverview();
-              return {
-                toolCallId,
-                result: `Platform overview: ${overview.totalUsers} total users (${overview.signupsToday} today, ${overview.signupsThisWeek} this week). By tier — free: ${overview.usersByTier.free}, pro: ${overview.usersByTier.pro}, premium: ${overview.usersByTier.premium}. Estimated monthly revenue: ₦${overview.estimatedMonthlyRevenueNaira.toLocaleString()}${overview.realRevenueNaira ? `, real Paystack revenue this period: ₦${overview.realRevenueNaira.toLocaleString()}` : ""}.`,
-              };
-            }
-
-            // Real per-user credit list, pulled live from Supabase — added
-            // because a text-chat request for exactly this ("pull all user
-            // credit balance") got fabricated data (fake user1@example.com
-            // style emails) instead of real numbers, since nothing existed
-            // to answer it with. Same underlying function powers both.
-            if (name === "list_user_credits") {
-              const { getAllUserCredits } = await import('./adminTools');
-              const data = await getAllUserCredits(50);
-              if (data.users.length === 0) return { toolCallId, result: "No users found." };
-              const lines = data.users.map(u => `${u.email} (${u.firstName || "no name"}, ${u.tier}): ${u.balance} credits`).join("; ");
-              return {
-                toolCallId,
-                result: `Real credit balances, ${data.truncated ? `first ${data.users.length} of ${data.totalCount}` : `all ${data.users.length}`} users: ${lines}.${data.truncated ? " There are more users than shown — check the Admin Dashboard for the complete list." : ""}`,
-              };
-            }
-
-            if (name === "adjust_user_credits") {
-              const identifier = String(args.identifier || args.userEmail || "").trim();
-              const amount = Number(args.amount);
-              if (!identifier || !Number.isFinite(amount)) {
-                return { toolCallId, result: "I need both a way to identify the user (email, name, or ID) and a credit amount to adjust." };
-              }
-              // Flexible lookup: email -> exact match; looks like an
-              // account id -> direct lookup; otherwise treat as a name and
-              // search first names (case-insensitive). "Username" isn't a
-              // real field in this schema — firstName is the closest
-              // equivalent to what an admin would call someone by.
-              let targetUser: any = null;
-              if (identifier.includes("@")) {
-                targetUser = await storage.getUserByEmail(identifier).catch(() => null);
-              } else {
-                targetUser = await storage.getUser(identifier).catch(() => null);
-                if (!targetUser) {
-                  const allUsers = await storage.getUsers().catch(() => []);
-                  const lower = identifier.toLowerCase();
-                  const matches = allUsers.filter((u: any) => (u.firstName || "").toLowerCase().includes(lower) || (u.email || "").toLowerCase().includes(lower));
-                  if (matches.length === 1) targetUser = matches[0];
-                  else if (matches.length > 1) {
-                    return { toolCallId, result: `Found ${matches.length} users matching "${identifier}" — ${matches.slice(0, 5).map((u: any) => u.email).join(", ")}. Ask which email to use.` };
-                  }
-                }
-              }
-              if (!targetUser) return { toolCallId, result: `Couldn't find a user matching "${identifier}".` };
-              const targetTier = (targetUser as any)?.subscriptionTier || 'free';
-              const newBalance = amount >= 0
-                ? await addCredits(targetUser.id, amount, targetTier, true)
-                : await deductCredits(targetUser.id, Math.abs(amount));
-              return { toolCallId, result: `Done — ${targetUser.email || identifier}'s balance is now ${newBalance} credits (${amount >= 0 ? "added" : "deducted"} ${Math.abs(amount)}).` };
-            }
-          }
-
-          return { toolCallId, result: `Unknown tool: ${name}` };
-        } catch (e) {
-          const reason = e instanceof Error ? e.message : String(e);
-          console.error(`Vapi tool-call '${name}' failed:`, reason.slice(0, 300));
-          return { toolCallId, result: `Sorry, I couldn't complete that (${name}) right now.` };
-        }
-      }));
-
-      res.json({ results });
-    } catch (error) {
-      console.error("Vapi tool-call webhook error:", error);
-      res.json({ results: [] });
-    }
+  app.post('/api/vapi/tool-call', (_req: any, res: Response) => {
+    // Vapi is retired from the approved V1 voice architecture. Do not accept
+    // tool calls even when an old VAPI_SERVER_SECRET remains configured.
+    return res.status(410).json({ error: "Vapi tool integration has been retired" });
   });
 
-  // Called when a Live AI voice call ends: Groq cleans up the raw message
-  // list into a readable transcript, saves it into the chat session it
-  // belongs to, and deducts real credits for the call (20 credits/minute,
-  // matching what the UI has always shown but never actually charged).
-  app.post('/api/vapi/end-call', supabaseAuth, async (req: any, res: Response) => {
-    try {
-      const userId = req.userId;
-      const { sessionId, messages, durationSeconds } = req.body;
-      if (!Array.isArray(messages) || messages.length === 0) return res.json({ saved: false, reason: "No messages to save" });
-
-      // Credit deduction — 20 credits per minute, matching the UI's stated rate
-      const user = await storage.getUser(userId);
-      if (user?.email !== REAL_ADMIN_EMAIL) {
-        const minutes = Math.max(1, Math.ceil((durationSeconds || 60) / 60));
-        await deductCredits(userId, minutes * 20);
-      }
-
-      // Groq cleans up the raw turn-by-turn messages into a readable
-      // transcript. Previously saved as ONE giant message blob — now
-      // parsed back into individual turns and saved as separate chat
-      // messages (matching real user/assistant roles), so it renders in
-      // the normal chat bubble UI instead of one dense wall of text, with
-      // bold speaker names as requested.
-      const rawTranscript = messages.map((m: any) => `${m.role === "user" ? "STUDENT" : "LENORY"}: ${m.content}`).join("\n");
-      let cleanedTurns: { role: "user" | "assistant"; content: string }[] = messages
-        .filter((m: any) => m.role === "user" || m.role === "assistant")
-        .map((m: any) => ({ role: m.role, content: String(m.content || "").trim() }))
-        .filter((m: any) => m.content);
-
-      const groqKey = process.env.GROQ_API_KEY;
-      if (groqKey) {
-        try {
-          const OpenAI = (await import("openai")).default;
-          const groq = new OpenAI({ apiKey: groqKey, baseURL: "https://api.groq.com/openai/v1" });
-          const completion = await groq.chat.completions.create({
-            model: "llama-3.3-70b-versatile",
-            messages: [
-              {
-                role: "system",
-                content: "You clean up a raw voice call transcript. Fix obvious speech-to-text errors, remove filler words (um, uh), keep it faithful to what was actually said — do not add or remove meaning. Output ONLY alternating lines, each starting with exactly \"STUDENT:\" or \"LENORY:\" (uppercase, one per line, no blank lines between, no extra commentary before or after) — the same number of turns as the input, in the same order.",
-              },
-              { role: "user", content: rawTranscript },
-            ],
-            temperature: 0.2,
-          });
-          const cleaned = completion.choices[0]?.message?.content || "";
-          const parsed = cleaned
-            .split("\n")
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .map((line) => {
-              const m = line.match(/^(STUDENT|LENORY):\s*(.*)$/i);
-              if (!m) return null;
-              return { role: (m[1].toUpperCase() === "STUDENT" ? "user" : "assistant") as "user" | "assistant", content: m[2].trim() };
-            })
-            .filter((x): x is { role: "user" | "assistant"; content: string } => !!x && !!x.content);
-          // Only trust Groq's cleaned version if it actually parsed into a
-          // sane number of turns — otherwise silently keep the raw
-          // (already-perfectly-usable) turns rather than risk garbling the
-          // transcript with a malformed cleanup response.
-          if (parsed.length >= Math.max(1, cleanedTurns.length - 2)) {
-            cleanedTurns = parsed;
-          }
-        } catch (e) {
-          console.warn("Groq call-cleanup failed, saving raw transcript instead:", e);
-        }
-      }
-
-      const studentName = (user as any)?.firstName || "You";
-      if (sessionId && cleanedTurns.length > 0) {
-        await storage.createChatMessage({
-          userId, sessionId, role: "assistant",
-          content: `🎙️ *Live voice call — ${Math.max(1, Math.round((durationSeconds || 60) / 60))} min*`,
-          attachments: null,
-        } as any);
-        // Sequential (not Promise.all) so each message gets a genuinely
-        // later timestamp than the last, preserving conversation order.
-        for (const turn of cleanedTurns) {
-          await storage.createChatMessage({
-            userId, sessionId,
-            role: turn.role,
-            content: turn.role === "user" ? `**${studentName}:** ${turn.content}` : `**LENORY:** ${turn.content}`,
-            attachments: null,
-          } as any);
-        }
-      }
-      const cleanTranscript = cleanedTurns.map(t => `${t.role === "user" ? "Student" : "LENORY"}: ${t.content}`).join("\n");
-      res.json({ saved: !!sessionId, transcript: cleanTranscript });
-    } catch (error) {
-      console.error("End-call save error:", error);
-      res.status(500).json({ message: "Failed to save call summary" });
-    }
+  app.post('/api/vapi/end-call', (_req: Request, res: Response) => {
+    return res.status(410).json({ message: "Vapi integration has been retired" });
   });
-
-  // ─── YARNGPT TTS ────────────────────────────────────────────────────────────
 
   app.post('/api/tts/openai', supabaseAuth, async (req: any, res: Response) => {
     try {

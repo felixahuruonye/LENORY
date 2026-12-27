@@ -44,14 +44,14 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 ## 3. Findings ranked by severity
 
 ### Critical
-1. **`POST /api/vapi/tool-call`** — If `VAPI_SERVER_SECRET` unset, webhook was open. Body `metadata.userId` could target another user’s chats/credits/admin tools.  
+1. **Legacy Vapi webhook and voice routes** — the tool-call endpoint previously trusted webhook metadata when its secret was unset, creating cross-account risk. Phase 1 follow-up disables the Vapi config, tool-call, log-call, end-call, and custom-TTS route registration; Vapi is not part of the approved V1 voice stack.  
 2. **`storage.upsertUser`** — Upsert always wrote `role: student` and `subscription_tier: free`, risking **paid-tier / role downgrade** on every login sync.  
-3. **Admin routes without admin check** — `GET /api/admin/stability-balance`, `GET/PUT /api/admin/image-services*`, `PUT /api/admin/image-caps`, `POST /api/admin/cbt/import-questions` only required any authenticated user.
+3. **Admin routes without consistent admin check** — several `/api/admin/*` handlers relied on ordinary authentication or duplicated inline checks. Phase 1 follow-up now mounts `supabaseAuth` + `requireAdmin` on the entire `/api/admin` namespace before any route modules register, covering existing and future admin endpoints.
 
 ### High
-4. **Device token** — `SESSION_SECRET` fell back to hardcoded `lernory-device-secret`; no expiry enforcement.  
-5. **Admin email in model prompts** — `REAL_ADMIN_EMAIL` injected into system prompts (support copy + admin mode).  
-6. **No centralized `requireAdmin`** — Checks duplicated; easy to miss on new routes.  
+4. **Device token** — `SESSION_SECRET` previously fell back to a hardcoded secret and expiry was not enforced. Phase 1 follow-up now requires a strong configured secret and bounded mandatory expiry timestamps.  
+5. **Admin email in model prompts** — admin email was injected into model system prompts. Phase 1 follow-up removes the email from those prompt strings.  
+6. **No centralized `requireAdmin`** — now addressed by a global `/api/admin/*` authorization mount.  
 7. **Broad JSON body limit (~140mb)** — Large attack surface for DoS (document for Phase 1.1; not blindly reduced without media-path analysis).
 
 ### Medium
@@ -61,7 +61,7 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 
 ### Lower / design
 11. Shared identity still product-local sessions (no OIDC `auth.lenory.ai` yet).  
-12. Legacy LENORY ID device tokens — migration plan required before removal.
+12. Legacy LENORY ID device tokens — migration plan required before removal; the old unsigned/legacy token format is rejected by the new expiry checks.
 
 ## 4. Code fixes in this branch
 
@@ -69,12 +69,15 @@ Not present in this workspace clone. Assumed same Supabase project per product b
 |-----|---------|
 | Fail-closed Vapi tool-call without secret | `server/routes.ts` |
 | `requireAdmin` middleware | `server/supabaseAuth.ts` |
-| Wire admin checks on previously open image/CBT admin routes | `server/routes.ts` |
-| Device token: require `SESSION_SECRET`, TTL, timing-safe verify | `server/supabaseAuth.ts` |
+| Global admin guard for every `/api/admin/*` route (including image, CBT, credit, user, provider, and payment admin endpoints) | `server/routes.ts` |
+| Device token: require `SESSION_SECRET`, mandatory bounded `iat`/`exp`, timing-safe verify | `server/supabaseAuth.ts` |
+| Vapi tool execution disabled unconditionally (HTTP 410) | `server/routes.ts` |
+| User profile lookup errors fail closed; new accounts always start student/free | `server/storage.ts` |
+| Admin source-contract tests assert the actual source files, not copied helper logic | `server/security/phase1.security.test.mjs` |
 | `upsertUser` preserves existing role + subscription | `server/storage.ts` |
 | Security headers + disable `X-Powered-By` | `server/index.ts` |
 | Light rate limit on auth/account-lookup paths | `server/index.ts` |
-| Soften support-email leakage in non-admin prompt text | `server/routes.ts` |
+| Remove admin email from AI system prompts | `server/routes.ts` |
 
 ## 5. Database changes proposed (NOT applied)
 
@@ -98,7 +101,7 @@ Target UX: **Login with LENORY** on `auth.lenory.ai` (OIDC-style, PKCE, state, n
 
 ## 7. Unresolved risks / external config still required
 
-- Set strong unique `SESSION_SECRET` and `VAPI_SERVER_SECRET` on Render (or leave Vapi disabled).  
+- Set a strong unique `SESSION_SECRET` (at least 32 random characters recommended) on Render. Vapi tool execution is disabled and does not require `VAPI_SERVER_SECRET`.  
 - Live Supabase policy dump + RLS review with backup.  
 - Confirm Social app table ownership.  
 - CAPTCHA on public auth (Turnstile) — integration point only.  
@@ -107,4 +110,4 @@ Target UX: **Login with LENORY** on `auth.lenory.ai` (OIDC-style, PKCE, state, n
 
 ## 8. Tests
 
-See `server/security/phase1.security.test.mjs` — pure policy tests for admin gate, device token TTL, vapi fail-closed, upsert preserve semantics (logic mirrors).
+See `server/security/phase1.security.test.mjs` — source-contract tests that inspect the actual route, auth, and storage implementation. These are static regression checks, not a substitute for runtime integration tests or a production smoke test.

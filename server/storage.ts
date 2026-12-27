@@ -1797,7 +1797,10 @@ class SupabaseStorage extends DatabaseStorage {
     if (supabaseDb) {
       try {
         // Preserve existing role + subscription on login sync — never downgrade a paid user.
-        const { data: existing } = await supabaseDb.from('users').select('*').eq('id', userData.id).maybeSingle();
+        const { data: existing, error: lookupError } = await supabaseDb.from('users').select('id,email,first_name,last_name,profile_image_url,role,subscription_tier').eq('id', userData.id).maybeSingle();
+        // Never fall through to an insert/upsert if the lookup failed: that
+        // could apply schema defaults to an existing account during login.
+        if (lookupError) throw lookupError;
         const row: Record<string, unknown> = {
           id: userData.id,
           email: userData.email || existing?.email || '',
@@ -1807,8 +1810,9 @@ class SupabaseStorage extends DatabaseStorage {
           updated_at: now,
         };
         if (!existing) {
-          row.role = (userData as any).role || 'student';
-          row.subscription_tier = (userData as any).subscriptionTier || 'free';
+          // Auth metadata is not an authority for privilege or billing tier.
+          row.role = 'student';
+          row.subscription_tier = 'free';
         }
         // If existing: do NOT touch role or subscription_tier here.
         const { data, error } = await supabaseDb.from('users').upsert(row, { onConflict: 'id' }).select().single();
