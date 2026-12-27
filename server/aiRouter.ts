@@ -251,6 +251,7 @@ export async function chatCompletionWithFailover(
 ): Promise<{ text: string; modelUsed: string }> {
   const ctx = laneContext.getStore();
   const trail: string[] = [];
+  // Shared complexity classification is used by both contextual and explicit lane routing.
   const heavy = messages.reduce((n, m) => n + (m.content?.length || 0), 0) > 6000;
   if (ctx) {
     const result = await runChain(laneChain(ctx.lane, heavy), messages, trail);
