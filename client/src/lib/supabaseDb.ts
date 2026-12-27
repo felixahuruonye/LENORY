@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import type { Database } from './database.types';
 
 // Chat Sessions
 export const chatSessionsDb = {
@@ -128,7 +129,7 @@ export const notificationsDb = {
     return { error };
   },
 
-  async create(notification: { user_id: string; type: string; title: string; message: string; icon?: string; action_url?: string }) {
+  async create(notification: { user_id: string; type: Database["public"]["Enums"]["notification_type"]; title: string; message: string; icon?: string; action_url?: string }) {
     const { data, error } = await supabase
       .from('notifications')
       .insert(notification)
@@ -158,7 +159,7 @@ export const studyPlansDb = {
     return { data, error };
   },
 
-  async create(plan: { user_id: string; title: string; subjects: string[]; exam_type?: string; deadline?: string; hours_per_day?: number }) {
+  async create(plan: { user_id: string; title: string; subjects: string[]; exam_type?: Database["public"]["Enums"]["exam_type"]; deadline?: string; hours_per_day?: number }) {
     const { data, error } = await supabase
       .from('study_plans')
       .insert(plan)
@@ -395,7 +396,7 @@ export const projectsDb = {
 
 // Project Tasks
 export const projectTasksDb = {
-  async create(task: { project_id: string; title: string; description?: string; priority?: number; due_date?: string }) {
+  async create(task: { project_id: string; title: string; description?: string; priority?: string; status?: string }) {
     const { data, error } = await supabase
       .from('project_tasks')
       .insert(task)
@@ -404,7 +405,7 @@ export const projectTasksDb = {
     return { data, error };
   },
 
-  async update(id: string, updates: Partial<{ title: string; description: string; status: string; priority: number }>) {
+  async update(id: string, updates: Partial<{ title: string; description: string; status: string; priority: string }>) {
     const { data, error } = await supabase
       .from('project_tasks')
       .update({ ...updates, updated_at: new Date().toISOString() })
@@ -476,7 +477,7 @@ export const subscriptionsDb = {
     return { data, error };
   },
 
-  async create(subscription: { user_id: string; tier_id: string; paystack_subscription_code?: string; current_period_start?: string; current_period_end?: string }) {
+  async create(subscription: { user_id: string; tier_id: string; started_at?: string; expires_at: string; paystack_reference?: string; status?: string; auto_renew?: boolean | null }) {
     const { data, error } = await supabase
       .from('subscriptions')
       .insert(subscription)
@@ -485,7 +486,7 @@ export const subscriptionsDb = {
     return { data, error };
   },
 
-  async update(id: string, updates: Partial<{ status: string; current_period_end: string }>) {
+  async update(id: string, updates: Partial<{ status: string; expires_at: string; auto_renew: boolean | null }>) {
     const { data, error } = await supabase
       .from('subscriptions')
       .update({ ...updates, updated_at: new Date().toISOString() })
@@ -516,7 +517,7 @@ export const generatedLessonsDb = {
     return { data, error };
   },
 
-  async create(lesson: { user_id: string; title: string; subject: string; topic: string; content: string; summary?: string }) {
+  async create(lesson: { user_id: string; title: string; objectives: string[]; key_points: string[]; summary: string; original_text?: string | null; recording_id?: string | null }) {
     const { data, error } = await supabase
       .from('generated_lessons')
       .insert(lesson)
