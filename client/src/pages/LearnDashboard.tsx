@@ -231,6 +231,7 @@ const learningPaths: LearningPath[] = [
 // ─── MAIN COMPONENT ──────────────────────────────────────────────────────────
 
 export default function LearnDashboard() {
+  const [, setSelectedPath] = useState<LearningPath | null>(null);
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const { user } = useAuth();
