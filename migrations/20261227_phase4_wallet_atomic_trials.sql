@@ -48,6 +48,21 @@ UPDATE public.users
 SET subscription_tier = 'pro', updated_at = now()
 WHERE lower(coalesce(subscription_tier, '')) = 'premium';
 
+-- Live AI sessions track whether the user is spending a Free trial or wallet credits.
+CREATE TABLE IF NOT EXISTS public.live_ai_session_billing (
+  session_id text PRIMARY KEY,
+  user_id text NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  is_trial boolean NOT NULL DEFAULT false,
+  trial_resets_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS live_ai_session_billing_user_created_idx
+  ON public.live_ai_session_billing (user_id, created_at DESC);
+ALTER TABLE public.live_ai_session_billing ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.live_ai_session_billing FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.live_ai_session_billing TO service_role;
+
 -- Pro payment idempotency and entitlement update commit in one transaction.
 -- A duplicate verified reference never adds another 30 days.
 CREATE OR REPLACE FUNCTION public.apply_pro_purchase(
