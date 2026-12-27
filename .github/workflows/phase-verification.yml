@@ -6,6 +6,8 @@ on:
     paths:
       - "server/**"
       - "client/**"
+      - "migrations/**"
+      - "docs/security/**"
       - "scripts/**"
       - "package.json"
       - "package-lock.json"
@@ -41,6 +43,8 @@ jobs:
         run: npm run test:file-storage
       - name: Production build
         run: npm run build
+      - name: Phase 1 database hardening migration contracts
+        run: node --test server/security/phase1.database-hardening.test.mjs
       - name: Phase 1 security source tests
         run: node --test server/security/phase1.security.test.mjs
       - name: Phase 2 service-worker runtime tests (when present)
