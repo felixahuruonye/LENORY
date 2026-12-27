@@ -44,7 +44,7 @@ export default function WebsiteDeploy() {
   const { user } = useAuth();
   const [selectedApp, setSelectedApp] = useState<string | null>(null);
   const [customDomain, setCustomDomain] = useState("");
-  const [isDeploying, setIsDeploying] = useState(false);
+  const [, setIsDeploying] = useState(false);
 
   const isPro = user?.subscriptionTier === 'pro' || user?.subscriptionTier === 'premium';
 
