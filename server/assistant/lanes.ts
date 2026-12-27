@@ -69,7 +69,7 @@ export function classifyChatTask(input: {
 }): ChatTaskLevel {
   const question = String(input.question || "").trim();
   const extra = String(input.extraContext || "");
-  const heavyIntent = /\\b(web\\s*search|search the web|research|browse|latest|current sources|generate (?:an )?(?:image|file|document)|create (?:an )?(?:image|file|document)|run code|execute|debug code|step by step|multi[- ]step|prove|derive|integral|differentiat|matrix|statistics|regression|chemical equation|physics problem|complex calculation|solve for)\\b/i;
+  const heavyIntent = /\b(web\s*search|search the web|research|browse|latest|current sources|generate (?:an )?(?:image|file|document)|create (?:an )?(?:image|file|document)|run code|execute|debug code|step by step|multi[- ]step|prove|derive|integral|differentiat|matrix|statistics|regression|chemical equation|physics problem|complex calculation|solve for|essay|long report|comprehensive|write (?:at least )?\\d{4,} words)\b/i;
   if (
     input.hasMedia ||
     input.hasKbContext ||
@@ -81,7 +81,7 @@ export function classifyChatTask(input: {
 
   if (
     question.length > 280 ||
-    /\\b(in detail|with examples|compare and contrast|outline|break down|explain why|summarize this material)\\b/i.test(question)
+    /\b(in detail|with examples|compare and contrast|outline|break down|explain why|summarize this material)\b/i.test(question)
   ) return "medium";
 
   return "simple";
