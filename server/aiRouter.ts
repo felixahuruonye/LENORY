@@ -96,10 +96,11 @@ function setCooldown(spec: ModelSpec, retryAfterSeconds: number | null, reason: 
   const isHardQuota =
     /insufficient_quota|billing_not_active|payment.?required|exceeded your.+quota|quota exceeded/i.test(reason)
     && !/\b429\b/.test(reason);
-  // 429 → short rest (rate limit). 402 → re-check soon after top-up. Hard quota → 30 min max.
+  // Honour the provider's stated reset. Do not shorten a one-hour/day quota
+  // to 15 minutes; users must see the actual next retry window.
   const seconds = Math.min(
-    retryAfterSeconds ?? (is402 ? 180 : isHardQuota ? 30 * 60 : 45),
-    isHardQuota ? 30 * 60 : 15 * 60, // never park a chat model longer than 15–30 min automatically
+    retryAfterSeconds ?? (is402 ? 180 : isHardQuota ? 30 * 60 : 60),
+    24 * 60 * 60,
   );
   const until = Date.now() + Math.max(15, seconds) * 1000;
   cooldowns.set(cooldownKey(spec), { until, reason });
@@ -140,9 +141,29 @@ function handleProviderHttpError(spec: ModelSpec, status: number, text: string, 
 export const __cooldownsForTest = () => cooldowns;
 
 function parseRetryAfterSeconds(headers: Headers): number | null {
-  const ra = headers.get("retry-after");
-  if (ra && !isNaN(Number(ra))) return Number(ra);
-  return null;
+  const parse = (raw: string | null): number | null => {
+    if (!raw) return null;
+    const value = raw.trim();
+    if (/^\\d+(?:\\.\\d+)?$/.test(value)) return Number(value);
+    const duration = value.match(/^(\\d+(?:\\.\\d+)?)(ms|s|sec|m|min|h|hr|d)$/i);
+    if (duration) {
+      const n = Number(duration[1]);
+      const unit = duration[2].toLowerCase();
+      return n * (unit === "ms" ? 0.001 : unit === "m" || unit === "min" ? 60 : unit === "h" || unit === "hr" ? 3600 : unit === "d" ? 86400 : 1);
+    }
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) return Math.max(0, (date - Date.now()) / 1000);
+    return null;
+  };
+  const values = [
+    headers.get("retry-after"),
+    headers.get("x-ratelimit-reset-requests"),
+    headers.get("x-ratelimit-reset-tokens"),
+    headers.get("ratelimit-reset"),
+    headers.get("x-ratelimit-reset"),
+    headers.get("x-goog-ratelimit-reset"),
+  ].map(parse).filter((value): value is number => value !== null && value > 0);
+  return values.length ? Math.max(...values) : null;
 }
 
 async function callOpenAICompatible(
