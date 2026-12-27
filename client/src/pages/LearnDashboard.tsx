@@ -245,7 +245,7 @@ export default function LearnDashboard() {
   // ─── QUERIES ────────────────────────────────────────────────────────────────
 
   // Get user's learning progress
-  const { data: progress, refetch: refetchProgress } = useQuery<Record<string, LearningProgress>>({
+  const { data: progress } = useQuery<Record<string, LearningProgress>>({
     queryKey: ["/api/learn/progress"],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/learn/progress");
