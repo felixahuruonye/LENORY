@@ -3,7 +3,7 @@ import type { ToolContext, ToolResult } from "../types";
 import { MAX_IMAGES_AT_ONCE } from "../../imageDefaults";
 import {
   getService, runImageService, saveImage, loadOwnImage, imageGate,
-  chargeImages, releaseImageTrial, type ImgInput, type ImgOut,
+  reserveImageBilling, settleImageBilling, releaseImageTrial, type ImgInput, type ImgOut,
 } from "../../imageStudio";
 
 const fail = (tool: string, msg: string, error = "FAILED"): ToolResult => ({ tool, success: false, summary: msg, error });
@@ -43,6 +43,12 @@ export async function toolGenerateImage(ctx: ToolContext, args: { prompt: string
   const gate = await imageGate(ctx.userId, service, count);
   if (!gate.ok) return fail("generate_image", gate.message, "GATE");
 
+  let reservationId: string | null = null;
+  try { reservationId = await reserveImageBilling(ctx.userId, service, gate, count); }
+  catch (error: any) {
+    if (gate.trial) await releaseImageTrial(ctx.userId, gate);
+    return fail("generate_image", error?.message || "Image billing could not be confirmed.", "BILLING");
+  }
   ctx.onStatus?.("generating_image", count + " image" + (count > 1 ? "s" : ""));
   const results = await Promise.allSettled(Array.from({ length: count }, async () => {
     const out = await make(chosen, { prompt, aspectRatio: args?.aspect_ratio });
@@ -51,10 +57,17 @@ export async function toolGenerateImage(ctx: ToolContext, args: { prompt: string
   const ok = results.filter((result): result is PromiseFulfilledResult<{ id: string; url: string }> => result.status === "fulfilled").map((result) => result.value);
   const firstError = (results.find((result) => result.status === "rejected") as PromiseRejectedResult | undefined)?.reason?.message;
   if (!ok.length) {
+    if (reservationId) {
+      try { await settleImageBilling(reservationId, 0, firstError || "No output was saved"); }
+      catch (error) { console.error("[imageBilling] failed to refund image reservation:", error); }
+    }
     if (gate.trial) await releaseImageTrial(ctx.userId, gate);
     return fail("generate_image", "No image was created. " + (firstError || "Please try again later."), "PROVIDER");
   }
-  if (!gate.admin && gate.unit > 0) await chargeImages(ctx.userId, gate.unit, ok.length, chosen);
+  if (reservationId) {
+    try { await settleImageBilling(reservationId, ok.length, firstError); }
+    catch (error) { console.error("[imageBilling] image settlement requires admin review:", error); }
+  }
   return {
     tool: "generate_image",
     success: true,
@@ -86,7 +99,13 @@ export async function toolEditImage(ctx: ToolContext, args: { operation: string;
   const gate = await imageGate(ctx.userId, service, 1);
   if (!gate.ok) return fail("edit_image", gate.message, "GATE");
 
-  ctx.onStatus?.("generating_image", `Editing image - ${service.label}`);
+  let reservationId: string | null = null;
+  try { reservationId = await reserveImageBilling(ctx.userId, service, gate, 1); }
+  catch (error: any) {
+    if (gate.trial) await releaseImageTrial(ctx.userId, gate);
+    return fail("edit_image", error?.message || "Image billing could not be confirmed.", "BILLING");
+  }
+  ctx.onStatus?.("generating_image", "Editing image");
   try {
     const out = await runImageService(service, {
       prompt: args.prompt || args.background_prompt || args.search_prompt,
@@ -99,13 +118,20 @@ export async function toolEditImage(ctx: ToolContext, args: { operation: string;
       },
     });
     const saved = await saveImage(ctx.userId, out, { prompt: `Edit: ${args.prompt || args.background_prompt || operation}`, provider: `fal:${id}` });
-    if (!gate.admin && gate.unit > 0) await chargeImages(ctx.userId, gate.unit, 1, id);
+    if (reservationId) {
+      try { await settleImageBilling(reservationId, 1); }
+      catch (error) { console.error("[imageBilling] image settlement requires admin review:", error); }
+    }
     return {
       tool: "edit_image", success: true,
       images: [{ url: saved.url, id: saved.id, title: `Edited: ${service.label}` }],
       summary: "The picture was edited successfully. The original is unchanged.",
     };
   } catch (error: any) {
+    if (reservationId) {
+      try { await settleImageBilling(reservationId, 0, error?.message); }
+      catch (settleError) { console.error("[imageBilling] failed to refund image reservation:", settleError); }
+    }
     if (gate.trial) await releaseImageTrial(ctx.userId, gate);
     return fail("edit_image", `The edit failed: ${error?.message || "provider error"}`, "PROVIDER");
   }
@@ -118,13 +144,23 @@ export async function toolUpscaleImage(ctx: ToolContext, args: { mode?: string; 
   if (!img) return fail("upscale_image", "I could not find that picture in your image history.", "NO_SOURCE");
   const gate = await imageGate(ctx.userId, service, 1);
   if (!gate.ok) return fail("upscale_image", gate.message, "GATE");
-  ctx.onStatus?.("generating_image", `Upscaling - ${service.label}`);
+  let reservationId: string | null = null;
+  try { reservationId = await reserveImageBilling(ctx.userId, service, gate, 1); }
+  catch (error: any) { return fail("upscale_image", error?.message || "Image billing could not be confirmed.", "BILLING"); }
+  ctx.onStatus?.("generating_image", "Upscaling");
   try {
     const out = await runImageService(service, { prompt: args.prompt, image: { buffer: img.buffer, mime: img.mime } });
     const saved = await saveImage(ctx.userId, out, { prompt: service.label, provider: `fal:${service.id}` });
-    if (!gate.admin && gate.unit > 0) await chargeImages(ctx.userId, gate.unit, 1, service.id);
+    if (reservationId) {
+      try { await settleImageBilling(reservationId, 1); }
+      catch (error) { console.error("[imageBilling] image settlement requires admin review:", error); }
+    }
     return { tool: "upscale_image", success: true, images: [{ url: saved.url, id: saved.id, title: service.label }], summary: "The image operation completed successfully." };
   } catch (error: any) {
+    if (reservationId) {
+      try { await settleImageBilling(reservationId, 0, error?.message); }
+      catch (settleError) { console.error("[imageBilling] failed to refund image reservation:", settleError); }
+    }
     return fail("upscale_image", `Upscaling failed: ${error?.message || "provider error"}`, "PROVIDER");
   }
 }
@@ -137,7 +173,10 @@ export async function toolControlImage(ctx: ToolContext, args: { mode: string; s
   if (!img) return fail("control_image", "I could not find that picture in your image history.", "NO_SOURCE");
   const gate = await imageGate(ctx.userId, service, 1);
   if (!gate.ok) return fail("control_image", gate.message, "GATE");
-  ctx.onStatus?.("generating_image", service.label);
+  let reservationId: string | null = null;
+  try { reservationId = await reserveImageBilling(ctx.userId, service, gate, 1); }
+  catch (error: any) { return fail("control_image", error?.message || "Image billing could not be confirmed.", "BILLING"); }
+  ctx.onStatus?.("generating_image", "Applying image control");
   try {
     const out = await runImageService(service, {
       prompt: args.prompt,
@@ -145,9 +184,16 @@ export async function toolControlImage(ctx: ToolContext, args: { mode: string; s
       params: { control_strength: args.strength },
     });
     const saved = await saveImage(ctx.userId, out, { prompt: `${service.label}: ${args.prompt || ""}`, provider: `fal:${id}` });
-    if (!gate.admin && gate.unit > 0) await chargeImages(ctx.userId, gate.unit, 1, id);
+    if (reservationId) {
+      try { await settleImageBilling(reservationId, 1); }
+      catch (error) { console.error("[imageBilling] image settlement requires admin review:", error); }
+    }
     return { tool: "control_image", success: true, images: [{ url: saved.url, id: saved.id, title: service.label }], summary: `${service.label} completed. Charged ${gate.admin ? 0 : gate.unit} credits.` };
   } catch (error: any) {
+    if (reservationId) {
+      try { await settleImageBilling(reservationId, 0, error?.message); }
+      catch (settleError) { console.error("[imageBilling] failed to refund image reservation:", settleError); }
+    }
     return fail("control_image", `${service.label} failed: ${error?.message || "provider error"}`, "PROVIDER");
   }
 }
