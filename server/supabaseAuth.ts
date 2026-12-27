@@ -6,7 +6,7 @@ export function generateLenoryId(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let id = 'LRN-';
   for (let i = 0; i < 6; i++) {
-    id += chars.charAt(Math.floor(Math.random() * chars.length));
+    id += chars.charAt(crypto.randomInt(chars.length));
   }
   return id;
 }
