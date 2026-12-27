@@ -3676,7 +3676,9 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       const { name, description } = req.body;
       const user: any = await storage.getUser(req.userId);
       const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
-      const projectLimit = user?.email === REAL_ADMIN_EMAIL || tier === "pro" ? 20 : 5;
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const activePro = tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+      const projectLimit = user?.email === REAL_ADMIN_EMAIL || activePro ? 20 : 5;
       const existingProjects = await storage.getProjectsByUser(req.userId);
       const clientOperationId = String(req.headers['idempotency-key'] || req.headers['x-lenory-offline-operation'] || '');
       if (clientOperationId) {
