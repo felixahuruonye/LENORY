@@ -63,3 +63,27 @@ create table if not exists processed_payment_references (
   created_at timestamptz not null default now()
 );
 */
+
+
+/**
+ * Release a claimed payment reference when the corresponding database update
+ * fails, allowing a verified Paystack callback/webhook retry to complete.
+ */
+export async function releasePaymentReference(
+  reference: string,
+  purpose: "credit_topup" | "tier_upgrade",
+  userId: string,
+): Promise<void> {
+  if (!supabaseAdmin) return;
+  try {
+    const { error } = await supabaseAdmin
+      .from("processed_payment_references")
+      .delete()
+      .eq("reference", reference)
+      .eq("purpose", purpose)
+      .eq("user_id", userId);
+    if (error) console.error("[paymentLedger] Could not release failed payment claim:", error.message);
+  } catch (error: any) {
+    console.error("[paymentLedger] Could not release failed payment claim:", error?.message);
+  }
+}
