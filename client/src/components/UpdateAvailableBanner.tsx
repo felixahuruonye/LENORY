@@ -58,20 +58,23 @@ export default function UpdateAvailableBanner() {
   if (!available || dismissed) return null;
 
   const applyUpdate = () => {
+    const worker = window.__lenoryWaitingWorker;
+    if (!worker) {
+      // The waiting worker may have activated between the banner event and tap.
+      // Recheck registration instead of forcing a reload against the old controller.
+      void checkLenoryAppUpdate();
+      return;
+    }
+
     setApplying(true);
     window.__lenoryUpdateConfirmed = true;
-    const worker = window.__lenoryWaitingWorker;
-    if (worker) {
-      worker.postMessage({ type: "SKIP_WAITING" });
-      window.setTimeout(() => {
-        if (!window.__lenorySwReloadingForUpdate) {
-          window.__lenorySwReloadingForUpdate = true;
-          window.location.reload();
-        }
-      }, 2000);
-    } else {
-      window.location.reload();
-    }
+    worker.postMessage({ type: "SKIP_WAITING" });
+
+    // index.html owns the single controllerchange reload. Never race it with a
+    // fixed-delay reload; if activation stalls, restore the button for retry.
+    window.setTimeout(() => {
+      if (!window.__lenorySwReloadingForUpdate) setApplying(false);
+    }, 15_000);
   };
 
   return (
