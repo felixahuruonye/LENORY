@@ -48,7 +48,7 @@ describe("Phase 4 authentication and monetisation contracts", () => {
     assert.match(migration, /RETURN NEW;\\nEND;\\n\\$\\$;/);
     assert.match(migration, /welcome_credit_grant_amount', 0/);
     assert.match(migration, /REVOKE ALL ON FUNCTION public\.apply_lenory_welcome_grant_on_user_insert\(\) FROM PUBLIC, anon, authenticated/);
-    assert.match(migration, /REVOKE ALL ON TABLE public\.wallet_ledger FROM anon, authenticated/);
+    assert.match(migration, /REVOKE ALL ON TABLE public\.wallet_ledger FROM PUBLIC, anon, authenticated/);
   });
 
   it("supports releasing a payment claim when a verified subscription update fails", () => {
