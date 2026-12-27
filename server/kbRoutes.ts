@@ -5,7 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { supabaseAuth } from "./supabaseAuth";
-import { deductCredits } from "./creditsStore";
+import { deductCredits, hasPurchasedCreditPack } from "./creditsStore";
 import { chatWithAI } from "./gemini";
 import { storage } from "./storage";
 const kbUpload = multer({
