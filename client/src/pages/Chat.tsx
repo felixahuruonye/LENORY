@@ -404,7 +404,7 @@ export default function Chat() {
   const [streamImages, setStreamImages] = useState<{ url: string; title: string; id?: string }[]>([]);
   const [workStartedAt, setWorkStartedAt] = useState<number | null>(null);
   const [chatSteps, setChatSteps] = useState<{ status: string; detail?: string }[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
+  const [isSearching] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   // Default to Vision — the one model every tier has unlocked — until we know
