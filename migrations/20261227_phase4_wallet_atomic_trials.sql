@@ -224,6 +224,16 @@ ALTER TABLE public.feature_trial_usage ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.feature_trial_usage FROM PUBLIC, anon, authenticated;
 GRANT ALL ON TABLE public.feature_trial_usage TO service_role;
 
+-- Central server-owned catalogue for feature prices and switches.
+CREATE TABLE IF NOT EXISTS public.feature_costs (
+  feature text PRIMARY KEY,
+  cost integer NOT NULL CHECK (cost >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.feature_costs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.feature_costs FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.feature_costs TO service_role;
+
 -- Initial customer tariffs for the fal image catalogue. Existing admin overrides win.
 INSERT INTO public.feature_costs (feature, cost, updated_at) VALUES
   ('img_master', 1, now()),
