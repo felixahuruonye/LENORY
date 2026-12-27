@@ -1,0 +1,35 @@
+name: LENORY Plan 6 verification
+
+on:
+  push:
+    branches: [feat/plan6-image-math-engine]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-plan6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VITE_SUPABASE_URL: https://example.supabase.co
+      VITE_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --legacy-peer-deps
+      - name: TypeScript check
+        run: npm run check
+      - name: Server TypeScript check
+        run: npm run check:server
+      - name: Existing file-storage tests
+        run: npm run test:file-storage
+      - name: Cost and concurrency tests
+        run: npm run test:cost
+      - name: Plan 6 deterministic SVG tests
+        run: npx tsx --test server/assistant/tools/svgDiagram.test.ts
+      - name: Production build
+        run: npm run build
