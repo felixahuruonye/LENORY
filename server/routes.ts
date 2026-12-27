@@ -3830,15 +3830,11 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   const applyTierUpgrade = async (userId: string, tierId: string, reference: string, customerEmail?: string): Promise<boolean> => {
     if (tierId !== "pro") return false; // Premium is retired for new V1 purchases.
     const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    const claimed = await tryClaimReference(reference, "tier_upgrade", userId, 0);
-    if (!claimed) {
-      // A webhook and browser callback may race. A previously applied,
-      // still-active Pro subscription is success; never extend it again for
-      // the same payment reference.
-      const current = await storage.getUser(userId);
-      const stillActive = current?.subscriptionTier === "pro" &&
-        (!current.subscriptionExpiresAt || new Date(current.subscriptionExpiresAt) > new Date());
-      return !!stillActive;
+    const claim = await tryClaimReference(reference, "tier_upgrade", userId, 0);
+    if (claim === "unavailable") return false;
+    if (claim === "duplicate") {
+      // A repeated callback/webhook must never extend the same 30-day purchase again.
+      return true;
     }
     const updated = await storage.updateUser(userId, { subscriptionTier: tierId, subscriptionExpiresAt: expiresAt, ...(customerEmail ? { paystackCustomerId: customerEmail } : {}) } as any);
     const persisted = !!updated && (updated as any).subscriptionTier === tierId;
@@ -3924,11 +3920,14 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         // never a client-supplied value — otherwise a user could claim any tier for any payment.
         const verifiedTierId = paystackResponse.data.metadata?.tierId;
         const verifiedUserId = paystackResponse.data.metadata?.userId;
-        if (!verifiedTierId || verifiedUserId !== userId) {
-          return res.status(403).json({ message: "This payment reference doesn't match your account or plan." });
+        if (verifiedTierId !== "pro" || verifiedUserId !== userId) {
+          return res.status(403).json({ message: "This payment reference doesn't match your account or the V1 Pro plan." });
+        }
+        if (paystackResponse.data.currency !== "NGN" || Number(paystackResponse.data.amount) !== 500000) {
+          return res.status(400).json({ message: "The verified payment amount or currency does not match Pro (₦5,000)." });
         }
         const persisted = await applyTierUpgrade(userId, verifiedTierId, reference, paystackResponse.data.customer?.email);
-        if (!persisted) return res.status(500).json({ message: "Payment verified but upgrade failed to save. Contact support with your reference." });
+        if (!persisted) return res.status(503).json({ message: "Payment verified, but the subscription could not be committed yet. Retry verification with your reference." });
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
         res.json({ success: true, message: "Subscription activated", tier: verifiedTierId });
       } else {
@@ -3944,73 +3943,70 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   app.post('/api/webhooks/paystack', async (req: any, res: Response) => {
     try {
-      const crypto = await import('crypto');
+      const crypto = await import("crypto");
       const secret = process.env.PAYSTACK_SECRET_KEY;
-      const signature = req.headers['x-paystack-signature'];
-      if (!secret) {
-        console.error("Paystack webhook received but PAYSTACK_SECRET_KEY is not set");
-        return res.status(500).send("Not configured");
-      }
+      const signature = String(req.headers["x-paystack-signature"] || "");
+      if (!secret) return res.status(500).send("Not configured");
       if (!req.rawBody) {
         logAdminError("paystack-webhook", "Missing rawBody — signature cannot be verified");
         return res.status(400).send("Bad request");
       }
-      const expectedSignature = crypto
-        .createHmac('sha512', secret)
-        .update(req.rawBody)
-        .digest('hex');
-      if (expectedSignature !== signature) {
-        logAdminError("paystack-webhook", `Signature mismatch — possible spoofed request from ${req.ip}`);
+      const expected = crypto.createHmac("sha512", secret).update(req.rawBody).digest();
+      const supplied = Buffer.from(signature, "hex");
+      if (supplied.length !== expected.length || !crypto.timingSafeEqual(expected, supplied)) {
+        logAdminError("paystack-webhook", "Signature mismatch — request rejected");
         return res.status(401).send("Invalid signature");
       }
-      res.status(200).send("OK");
-      const event = req.body;
+
+      const event = req.body || {};
       if (event.event === "charge.success") {
-        const meta = event.data.metadata || {};
+        const data = event.data || {};
+        const meta = data.metadata || {};
         const { userId, tierId, type, creditAmount } = meta;
-        const reference = event.data.reference;
+        const reference = String(data.reference || "");
+        if (!reference) return res.status(400).send("Missing payment reference");
+        if (data.status !== "success" || data.currency !== "NGN") return res.status(400).send("Invalid payment status or currency");
 
         if (type === "credit_topup") {
-          // Credit top-up purchase — previously NOT handled by the webhook
-          // at all (only tier upgrades were), meaning the ONLY thing that
-          // ever credited a top-up was the browser landing back on
-          // /api/credits/topup/callback. If that redirect never completes
-          // (closed tab, dropped connection — common on mobile), the user
-          // paid and got nothing, with no server-side fallback.
-          if (!userId || !creditAmount) {
-            logAdminError("paystack-webhook", `credit_topup missing metadata: ${JSON.stringify(meta)}`);
-            return;
+          const packCredits = Number(creditAmount);
+          const allowedPacks = [10, 25, 50, 100];
+          const expectedKobo = packCredits * 100 * 100;
+          if (!userId || !allowedPacks.includes(packCredits) || Number(data.amount) !== expectedKobo) {
+            logAdminError("paystack-webhook", "Credit top-up metadata/amount did not match the approved pack catalogue");
+            return res.status(400).send("Invalid top-up metadata or amount");
           }
-          const claimed = await tryClaimReference(reference, "credit_topup", userId, Number(creditAmount));
-          if (!claimed) {
-            console.log(`Paystack webhook: credit_topup ${reference} already processed (likely by the callback), skipping.`);
-            return;
-          }
-          const user = await storage.getUser(userId);
-          const tier = (user as any)?.subscriptionTier || "free";
-          await getOrCreateCredits(userId, tier);
-          await addCredits(userId, Number(creditAmount), tier, true);
-          console.log(`✅ Paystack webhook: user ${userId} topped up ${creditAmount} credits (ref: ${reference})`);
-          return;
+          const targetUser = await storage.getUser(userId);
+          if (!targetUser) return res.status(404).send("Account not found");
+          // The unique wallet-ledger reference is the idempotency guard. The balance
+          // mutation and ledger row commit atomically in Postgres.
+          await addCredits(userId, packCredits, targetUser.subscriptionTier || "free", true, {
+            eventType: "credit_purchase",
+            reference: `paystack:${reference}`,
+            paymentReference: reference,
+            feature: "credit_topup",
+            metadata: { packCredits, amountKobo: expectedKobo, currency: "NGN" },
+          });
+          return res.status(200).send("OK");
         }
 
-        if (!userId || !tierId) {
-          logAdminError("paystack-webhook", `charge.success missing metadata: ${JSON.stringify(meta)}`);
-          return;
+        if (tierId !== "pro" || !userId || Number(data.amount) !== 500000) {
+          logAdminError("paystack-webhook", "Pro payment metadata/amount did not match the approved ₦5,000 plan");
+          return res.status(400).send("Invalid Pro payment metadata or amount");
         }
-        await applyTierUpgrade(userId, tierId, reference, event.data.customer?.email);
+        const targetUser = await storage.getUser(userId);
+        if (!targetUser) return res.status(404).send("Account not found");
+        const applied = await applyTierUpgrade(userId, "pro", reference, data.customer?.email);
+        if (!applied) return res.status(503).send("Subscription application failed; retry webhook");
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
-        console.log(`Paystack webhook: user ${userId} upgraded to ${tierId}`);
-      } else if (event.event === "subscription.disable" || event.event === "subscription.not_renew") {
-        const { userId } = event.data.metadata || event.data || {};
-        if (userId) {
-          await storage.updateUser(userId, { subscriptionTier: "free" } as any);
-          console.log(`Paystack webhook: user ${userId} downgraded to free (${event.event})`);
-        }
+        return res.status(200).send("OK");
       }
+
+      // LENORY Pro is a one-time 30-day purchase, not a recurring Paystack subscription.
+      // Ignore legacy recurring-subscription callbacks; expiry is enforced from our own timestamp.
+      return res.status(200).send("OK");
     } catch (error) {
       logAdminError("paystack-webhook", error);
-      if (!res.headersSent) res.status(500).send("Error");
+      return res.status(503).send("Payment processing unavailable; retry webhook");
     }
   });
 
@@ -4140,61 +4136,60 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     try {
       const userId = req.userId;
       const user = await storage.getUser(userId);
-      const { amount = 10 } = req.body;
-      const nairaAmount = amount * 100;
-      const paystackKey = process.env.PAYSTACK_SECRET_KEY;
-      if (!paystackKey) return res.status(500).json({ error: "Payment not configured" });
-      const response = await fetch('https://api.paystack.co/transaction/initialize', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${paystackKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email: user?.email || 'unknown@lenory.ai',
-          amount: nairaAmount * 100,
-          metadata: { userId, creditAmount: amount, type: 'credit_topup' },
-          callback_url: `${req.protocol}://${req.get('host')}/api/credits/topup/callback`,
-        }),
-      });
-      const data = await response.json();
-      if (data.data?.authorization_url) {
-        res.json({ authorizationUrl: data.data.authorization_url, reference: data.data.reference });
-      } else {
-        res.status(500).json({ error: "Payment initialization failed" });
+      if (!user?.email) return res.status(400).json({ error: "User email not found" });
+      const credits = Number(req.body?.amount);
+      const packs: Record<number, number> = { 10: 1000, 25: 2500, 50: 5000, 100: 10000 };
+      const nairaAmount = packs[credits];
+      if (!nairaAmount) return res.status(400).json({ error: "Choose one of the approved credit packs." });
+      const reference = `topup_${generateId()}`;
+      const initialized = await initializePayment(
+        user.email,
+        await convertNairaToKobo(nairaAmount),
+        reference,
+        { userId, creditAmount: credits, type: "credit_topup", amountNaira: nairaAmount },
+        "/api/credits/topup/callback"
+      );
+      if (!initialized.status || !initialized.data?.authorization_url) {
+        return res.status(502).json({ error: "Payment initialization failed" });
       }
+      return res.json({ authorizationUrl: initialized.data.authorization_url, reference: initialized.data.reference });
     } catch (error) {
-      res.status(500).json({ message: "Failed to initialize top-up" });
+      console.error("Credit top-up initialization failed:", error);
+      return res.status(500).json({ message: "Failed to initialize top-up" });
     }
   });
 
   app.get('/api/credits/topup/callback', async (req: Request, res: Response) => {
     try {
-      const { reference } = req.query as { reference: string };
-      const paystackKey = process.env.PAYSTACK_SECRET_KEY;
-      const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
-        headers: { Authorization: `Bearer ${paystackKey}` },
-      });
-      const data = await verifyRes.json();
-      if (data.data?.status === 'success') {
-        const { userId, creditAmount } = data.data.metadata;
-        // Shared with the webhook: whichever of the two gets here first
-        // credits the account; the other sees the reference already
-        // claimed and skips, so a payment is never credited twice even if
-        // both the webhook and this redirect fire for the same charge.
-        const claimed = await tryClaimReference(reference, "credit_topup", userId, Number(creditAmount));
-        if (claimed) {
-          const user = await storage.getUser(userId);
-          const tier = (user as any)?.subscriptionTier || 'free';
-          await getOrCreateCredits(userId, tier);
-          await addCredits(userId, Number(creditAmount), tier, true);
-        }
-        res.redirect('/dashboard?topup=success');
-      } else {
-        res.redirect('/pricing?topup=failed');
+      const reference = String(req.query.reference || "");
+      if (!reference) return res.redirect("/pricing?topup=failed");
+      const verification = await verifyPayment(reference);
+      if (!verification.status || verification.data?.status !== "success") {
+        return res.redirect("/pricing?topup=failed");
       }
+      const meta = verification.data.metadata || {};
+      const userId = String(meta.userId || "");
+      const credits = Number(meta.creditAmount);
+      const packs: Record<number, number> = { 10: 1000, 25: 2500, 50: 5000, 100: 10000 };
+      const nairaAmount = packs[credits];
+      const expectedKobo = nairaAmount ? nairaAmount * 100 : 0;
+      if (!userId || !nairaAmount || verification.data.currency !== "NGN" || Number(verification.data.amount) !== expectedKobo || meta.type !== "credit_topup") {
+        logAdminError("credit-topup-callback", "Verified Paystack data did not match an approved credit pack");
+        return res.redirect("/pricing?topup=verification-error");
+      }
+      const targetUser = await storage.getUser(userId);
+      if (!targetUser) return res.redirect("/pricing?topup=account-error");
+      await addCredits(userId, credits, targetUser.subscriptionTier || "free", true, {
+        eventType: "credit_purchase",
+        reference: `paystack:${reference}`,
+        paymentReference: reference,
+        feature: "credit_topup",
+        metadata: { packCredits: credits, amountKobo: expectedKobo, currency: "NGN" },
+      });
+      return res.redirect("/dashboard?topup=success");
     } catch (error) {
-      res.redirect('/pricing?topup=error');
+      logAdminError("credit-topup-callback", error);
+      return res.redirect("/pricing?topup=processing");
     }
   });
 
@@ -4249,24 +4244,35 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       const adminUser = await storage.getUser(req.userId);
       if (adminUser?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ error: "Forbidden" });
       const { userId } = req.params;
-      const { amount, action } = req.body;
+      const { amount, action, reason } = req.body || {};
+      const numericAmount = Number(amount);
+      if (!["set", "add", "deduct"].includes(action) || !Number.isSafeInteger(numericAmount) || numericAmount < 0) {
+        return res.status(400).json({ error: "Invalid wallet adjustment" });
+      }
+      if (typeof reason !== "string" || reason.trim().length < 4) {
+        return res.status(400).json({ error: "A reason is required for every manual wallet adjustment." });
+      }
       const targetUser = await storage.getUser(userId);
-      const tier = (targetUser as any)?.subscriptionTier || 'free';
+      if (!targetUser) return res.status(404).json({ error: "User not found" });
+      const tier = targetUser.subscriptionTier || "free";
       const credits = await getOrCreateCredits(userId, tier);
       let newBalance = credits.balance;
-      if (action === 'set') {
-        newBalance = Number(amount);
-        await addCredits(userId, newBalance - credits.balance, tier, true);
-      } else if (action === 'add') {
-        await addCredits(userId, Number(amount), tier, true);
-        newBalance = credits.balance + Number(amount);
-      } else if (action === 'deduct') {
-        const deducted = await deductCredits(userId, Math.min(Number(amount), credits.balance));
-        newBalance = deducted ?? Math.max(0, credits.balance - Number(amount));
+      const delta = action === "set"
+        ? numericAmount - credits.balance
+        : action === "add" ? numericAmount : -numericAmount;
+      if (delta !== 0) {
+        newBalance = await addCredits(userId, delta, tier, true, {
+          eventType: "admin_adjustment",
+          reference: `admin-adjustment:${generateId()}`,
+          feature: "admin_wallet_adjustment",
+          adminActor: req.userId,
+          metadata: { reason: reason.trim(), action },
+        });
       }
-      res.json({ success: true, balance: newBalance });
+      return res.json({ success: true, balance: newBalance });
     } catch (error) {
-      res.status(500).json({ message: "Failed to adjust credits" });
+      logAdminError("admin-wallet-adjustment", error);
+      return res.status(500).json({ message: "Failed to adjust credits" });
     }
   });
 
