@@ -38,8 +38,6 @@ export interface DownloadInput {
   bucket: string;
   key: string;
   ownerUserId: string;
-  /** When true, skip owner check (admin only — caller must enforce). */
-  bypassOwnerCheck?: boolean;
 }
 
 export interface DeleteInput {
@@ -64,7 +62,7 @@ export interface FileStorageProvider {
   delete(input: DeleteInput): Promise<void>;
   getSignedDownloadUrl(input: SignedUrlInput): Promise<{ url: string; expiresAt: Date }>;
   /** Lightweight existence / metadata probe. */
-  head(input: { bucket: string; key: string }): Promise<{ sizeBytes: number; contentType: string } | null>;
+  head(input: { bucket: string; key: string; ownerUserId: string }): Promise<{ sizeBytes: number; contentType: string } | null>;
 }
 
 export class FileStorageError extends Error {
