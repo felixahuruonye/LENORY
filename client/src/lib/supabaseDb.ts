@@ -78,7 +78,7 @@ export const chatMessagesDb = {
         await supabase
           .from('chat_sessions')
           .update({ 
-            message_count: (session.message_count || 0) + 1,
+            message_count: Number(session.message_count || 0) + 1,
             updated_at: new Date().toISOString()
           })
           .eq('id', message.session_id);
