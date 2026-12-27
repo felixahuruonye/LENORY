@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS file_storage_objects (
   UNIQUE (provider, bucket, object_key)
 );
 
+ALTER TABLE file_storage_objects ENABLE ROW LEVEL SECURITY;
+
+-- No client-facing policies are created. Only the trusted server service role may access these records.
+
 CREATE INDEX IF NOT EXISTS file_storage_objects_user_id_idx ON file_storage_objects (user_id);
 CREATE INDEX IF NOT EXISTS file_storage_objects_namespace_idx ON file_storage_objects (user_id, namespace);
 
