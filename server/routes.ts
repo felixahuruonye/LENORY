@@ -206,6 +206,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   };
 
+  const consumeFreeFeatureTrial = async (
+    userId: string,
+    feature: "cbt_generation" | "study_plan_generation",
+    label: string,
+    icon: string,
+  ): Promise<{ allowed: boolean; isTrial: boolean; resetsAt: string | null }> => {
+    const user: any = await storage.getUser(userId);
+    const admin = user?.email === REAL_ADMIN_EMAIL;
+    const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+    const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+    const activePro = tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+    if (admin || activePro) return { allowed: true, isTrial: false, resetsAt: null };
+    const trial = await consumeFeatureTrial(userId, feature);
+    if (trial.allowed) return { allowed: true, isTrial: true, resetsAt: trial.resetsAt };
+    if (trial.resetsAt && await claimTrialResetNotice(userId, feature, trial.resetsAt)) {
+      await storage.createNotification({
+        userId, type: "system", title: `Your free ${label} allowance is used`,
+        message: `Your free ${label} generations reset on ${new Date(trial.resetsAt).toLocaleDateString("en-NG")}.`,
+        icon, actionUrl: "/pricing",
+      } as any).catch(() => {});
+    }
+    return { allowed: false, isTrial: false, resetsAt: trial.resetsAt };
+  };
+
   // Every endpoint under /api/admin is privileged. Apply one shared guard
   // before any route module registers handlers, so newly added admin routes
   // cannot accidentally omit authorization. Existing per-route supabaseAuth
@@ -2775,21 +2799,31 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   });
 
   app.post('/api/study-plans/generate', supabaseAuth, async (req: any, res: Response) => {
+    let trialAccess: { allowed: boolean; isTrial: boolean; resetsAt: string | null } | null = null;
     try {
       const { subjects, examType, deadline, hoursPerDay, weakAreas, goal } = req.body;
       if (!subjects || subjects.length === 0) return res.status(400).json({ message: "Subjects are required" });
+      trialAccess = await consumeFreeFeatureTrial(req.userId, "study_plan_generation", "Study Plan", "book-open");
+      if (!trialAccess.allowed) return res.status(402).json({ error: "FREE_TRIAL_EXHAUSTED", message: "Your free Study Plan generations are used. Subscribe to Pro for expanded access or wait for the reset.", resetsAt: trialAccess.resetsAt });
       const daysUntilDeadline = deadline ? Math.ceil((new Date(deadline).getTime() - Date.now()) / (1000 * 60 * 60 * 24)) : 30;
-      const prompt = `Generate a detailed study plan for a student preparing for ${examType || 'exams'}.\n\nSubjects: ${subjects.join(', ')}\nDays available: ${daysUntilDeadline} days\nStudy hours per day: ${hoursPerDay || 3} hours\n${weakAreas?.length ? `Weak areas: ${weakAreas.join(', ')}` : ''}\n${goal ? `Goal: ${goal}` : ''}\n\nRespond in JSON format: { "title": "...", "summary": "...", "days": [...], "tips": [...], "weeklyGoals": [...] }`;
-      const aiResponse = await chatWithGemini([{ role: "system", content: "You are an expert educational planner. Always respond with valid JSON." }, { role: "user", content: prompt }]);
-      let schedule;
-      try {
-        const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
-        schedule = jsonMatch ? JSON.parse(jsonMatch[0]) : { title: `Study Plan for ${subjects.join(', ')}`, days: subjects.map((subj: string, i: number) => ({ day: i + 1, date: `Day ${i + 1}`, subjects: [subj], topics: [`${subj} fundamentals`], duration: hoursPerDay || 3, activities: ["Study", "Practice", "Review"], focus: "Core concepts" })), tips: ["Stay consistent", "Take breaks"], weeklyGoals: ["Complete all topics"] };
-      } catch (parseError) {
-        schedule = { title: `Study Plan for ${subjects.join(', ')}`, days: subjects.map((subj: string, i: number) => ({ day: i + 1, date: `Day ${i + 1}`, subjects: [subj], topics: [`${subj} fundamentals`], duration: hoursPerDay || 3, activities: ["Study", "Practice", "Review"], focus: "Core concepts" })), tips: ["Stay consistent"], weeklyGoals: ["Complete all topics"] };
-      }
-      res.json(await storage.createStudyPlan({ userId: req.userId, title: schedule.title, subjects, examType, deadline: deadline ? new Date(deadline) : null, hoursPerDay, weakAreas, schedule, progress: { completedDays: 0, totalDays: schedule.days?.length || 0 } }));
-    } catch (error) { res.status(500).json({ message: "Failed to generate study plan" }); }
+      const prompt = `Generate a detailed study plan for a student preparing for ${examType || "exams"}.\n\nSubjects: ${subjects.join(", ")}\nDays available: ${daysUntilDeadline} days\nStudy hours per day: ${hoursPerDay || 3} hours\n${weakAreas?.length ? `Weak areas: ${weakAreas.join(", ")}` : ""}\n${goal ? `Goal: ${goal}` : ""}\n\nRespond in JSON with title, summary, days, tips and weeklyGoals.`;
+      const aiResponse = await chatWithGemini([
+        { role: "system", content: "You are an expert educational planner. Always respond with valid JSON." },
+        { role: "user", content: prompt },
+      ]);
+      const first = aiResponse.indexOf("{");
+      const last = aiResponse.lastIndexOf("}");
+      const parsed = first >= 0 && last > first ? JSON.parse(aiResponse.slice(first, last + 1)) : null;
+      if (!parsed || !Array.isArray(parsed.days)) throw new Error("The study-plan model returned invalid JSON.");
+      return res.json(await storage.createStudyPlan({
+        userId: req.userId, title: parsed.title || `Study Plan for ${subjects.join(", ")}`, subjects, examType,
+        deadline: deadline ? new Date(deadline) : null, hoursPerDay, weakAreas, schedule: parsed,
+        progress: { completedDays: 0, totalDays: parsed.days.length },
+      }));
+    } catch (error) {
+      if (trialAccess?.isTrial && trialAccess.resetsAt) await releaseFeatureTrial(req.userId, "study_plan_generation", trialAccess.resetsAt);
+      return res.status(500).json({ message: "Failed to generate study plan" });
+    }
   });
 
   app.patch('/api/study-plans/:id', supabaseAuth, async (req: any, res: Response) => {
@@ -3637,21 +3671,24 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   // ─── CBT MODE ───────────────────────────────────────────────────────────────
 
   app.post('/api/cbt/generate-questions', supabaseAuth, async (req: any, res: Response) => {
+    let trialAccess: { allowed: boolean; isTrial: boolean; resetsAt: string | null } | null = null;
     try {
       const { examType, subject, count = 250 } = req.body;
       const userId = req.userId;
-      if (!examType || !subject) return res.status(400).json({ message: 'Exam type and subject required' });
-      const user = await storage.getUser(userId);
-      const tier = (user as any)?.subscriptionTier || 'free';
-      const gate = await checkCreditGate(userId, user?.email, tier, 5, "CBT question generation");
-      if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
-      console.log(`📚 Generating ${count} questions for ${subject} (${examType})...`);
-      const questions = await generateQuestionsWithLENORY(examType, subject, Math.min(count, 250));
-      if (user?.email !== REAL_ADMIN_EMAIL) await deductCredits(userId, 5);
-      res.json({ questions });
+      if (!examType || !subject) return res.status(400).json({ message: "Exam type and subject required" });
+      trialAccess = await consumeFreeFeatureTrial(userId, "cbt_generation", "CBT question", "graduation-cap");
+      if (!trialAccess.allowed) return res.status(402).json({ error: "FREE_TRIAL_EXHAUSTED", message: "Your free CBT question generations are used. Subscribe to Pro for expanded access or wait for the reset.", resetsAt: trialAccess.resetsAt });
+      const user: any = await storage.getUser(userId);
+      const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const activePro = user?.email === REAL_ADMIN_EMAIL || (tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now())));
+      const safeCount = Math.min(Math.max(1, Number(count) || 1), activePro ? 250 : 20);
+      const questions = await generateQuestionsWithLENORY(examType, subject, safeCount);
+      return res.json({ questions, freeTrial: trialAccess.isTrial, maxQuestions: activePro ? 250 : 20 });
     } catch (error: any) {
+      if (trialAccess?.isTrial && trialAccess.resetsAt) await releaseFeatureTrial(req.userId, "cbt_generation", trialAccess.resetsAt);
       console.error("Question generation error:", error);
-      res.status(500).json({ message: error?.message || 'Failed to generate questions' });
+      return res.status(500).json({ message: error?.message || "Failed to generate questions" });
     }
   });
 
