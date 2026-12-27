@@ -147,7 +147,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 
 REVOKE ALL ON FUNCTION public.apply_lenory_welcome_grant_on_user_insert() FROM PUBLIC, anon, authenticated;
 
