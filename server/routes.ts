@@ -28,7 +28,7 @@ import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
 import { tryClaimReference, releasePaymentReference } from "./paymentLedger";
-import { supabaseAuth, requireAdmin, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
+import { supabaseAuth, requireAdmin, createDeviceToken, verifyDeviceToken, createWebSocketTicket, verifyWebSocketTicket } from "./supabaseAuth";
 import {
   chatWithAI,
   generateLesson,
@@ -3026,11 +3026,16 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   const geminiLiveWss = new WebSocketServer({ server: httpServer, path: '/ws/gemini-live' });
 
   geminiLiveWss.on('connection', (ws: WebSocket, req) => {
-    console.log('New Gemini Live WebSocket connection');
     const url = new URL(req.url || '', `http://${req.headers.host}`);
-    const userId = url.searchParams.get('userId') || 'anonymous';
-    const sessionId = url.searchParams.get('sessionId') || '';
-    handleGeminiLiveConnection(ws, userId, sessionId);
+    const ticket = url.searchParams.get('ticket') || '';
+    const auth = verifyWebSocketTicket(ticket);
+    if (!auth) {
+      console.warn("Rejected unauthenticated Gemini Live WebSocket handshake");
+      ws.close(4401, "Unauthorized");
+      return;
+    }
+    const chatSessionId = url.searchParams.get('sessionId') || '';
+    handleGeminiLiveConnection(ws, auth.userId, chatSessionId);
   });
 
   wss.on('connection', (ws: WebSocket) => {
@@ -3208,6 +3213,16 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   });
 
   // ─── LIVE AI ROUTES ─────────────────────────────────────────────────────────
+
+  // A short-lived, signed ticket authenticates the browser WebSocket without trusting a userId query parameter.
+  app.post('/api/live-ai/ws-ticket', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      return res.json({ ticket: createWebSocketTicket(req.userId), expiresInSeconds: 60 });
+    } catch (error) {
+      logAdminError("live-ai-ws-ticket", error);
+      return res.status(503).json({ message: "Live AI connection authentication is unavailable." });
+    }
+  });
 
   app.post('/api/live-ai/voice-start', supabaseAuth, async (req: any, res: Response) => {
     try {
