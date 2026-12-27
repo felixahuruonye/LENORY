@@ -61,7 +61,8 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET" && request.method !== "HEAD") return;
+  // Only GET responses may enter Cache Storage. HEAD and all mutations bypass the worker.
+  if (request.method !== "GET") return;
 
   if (request.headers.get("x-lenory-connectivity-check") === "1") return;
 
