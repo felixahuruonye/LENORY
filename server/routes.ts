@@ -3316,13 +3316,16 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
       const amount = usedTool ? 5 : 1;
       const reference = `live-ai-turn:${sessionId}:${turnId}`;
-      const ok = await deductCredits(req.userId, amount, reference, usedTool ? "live_ai_tool_turn" : "live_ai_simple_turn");
-      if (!ok) {
-        const balance = await getOrCreateCredits(req.userId, "free");
-        return res.status(402).json({ error: "INSUFFICIENT_CREDITS", required: amount, balance: balance.balance });
+      try {
+        const balanceAfter = await deductCredits(req.userId, amount, reference, usedTool ? "live_ai_tool_turn" : "live_ai_simple_turn");
+        return res.json({ charged: amount, trial: false, balance: balanceAfter });
+      } catch (debitError: any) {
+        if (/insufficient credits/i.test(String(debitError?.message || debitError))) {
+          const balance = await getOrCreateCredits(req.userId, "free");
+          return res.status(402).json({ error: "INSUFFICIENT_CREDITS", required: amount, balance: balance.balance });
+        }
+        throw debitError;
       }
-      const balance = await getOrCreateCredits(req.userId, "free");
-      return res.json({ charged: amount, trial: false, balance: balance.balance });
     } catch (error) {
       logAdminError("live-ai-turn-billing", error);
       return res.status(500).json({ message: "Could not settle Live AI turn." });
