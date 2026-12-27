@@ -1386,7 +1386,8 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
       const lpLive = (req as any).laneProfile || (await getLaneProfile(userId));
       const wantLive = String(req.body?.model || "").replace(/^lenory-/, "");
-      const laneIdLive: "ultra" | "fast" | "vision" = (["ultra", "fast", "vision"].includes(wantLive) && lpLive.allowed.includes(wantLive as any) ? wantLive : lpLive.lane) as any;
+      if (wantLive === "ultra") return res.status(403).json({ error: "MODE_DISABLED", message: "LENORY Ultra is disabled in V1." });
+      const laneIdLive: "fast" | "vision" = (["fast", "vision"].includes(wantLive) && lpLive.allowed.includes(wantLive as any) ? wantLive : lpLive.lane) as any;
       const liveInfo = getLaneStatuses().find((l) => l.lane === laneIdLive)!;
       if (!liveInfo.available) {
         return res.status(429).json({ success: false, code: "LANE_UNAVAILABLE", lane: laneIdLive, label: liveInfo.label, resetsAt: liveInfo.resetsAt, resetsInSeconds: liveInfo.resetsInSeconds, message: laneUnavailableMessage(laneIdLive) });
@@ -1585,14 +1586,13 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       // Full inventory: every lane model + key presence + cooldowns (not only models currently resting)
       const { getLaneStatuses, LANE_ORDER, getProviderCooldownStatus: gps } = await import("./aiRouter");
       const keys = {
-        openrouter: !!process.env.OPENROUTER_API_KEY,
         groq: !!process.env.GROQ_API_KEY,
         gemini: !!(process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY),
       };
       const models: any[] = [];
-      for (const lane of ["ultra", "fast", "vision"] as const) {
+      for (const lane of ["fast", "vision"] as const) {
         for (const spec of LANE_ORDER[lane].heavy) {
-          const keyOk = spec.provider === "openrouter" ? keys.openrouter : spec.provider === "groq" ? keys.groq : keys.gemini;
+          const keyOk = spec.provider === "groq" ? keys.groq : keys.gemini;
           const cd = gps().find((c: any) => c.model === `${spec.provider}:${spec.model}`);
           models.push({
             lane,
@@ -1607,7 +1607,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           });
         }
       }
-      res.json({ keys, models, lanes: getLaneStatuses(), cooldowns: gps() });
+      res.json({ keys, models, lanes: getLaneStatuses().filter((lane) => lane.lane !== "ultra"), cooldowns: gps() });
     } catch (error) {
       console.error("ai-provider-status", error);
       res.status(500).json({ message: "Failed to fetch provider status" });
@@ -2197,7 +2197,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!prompt?.trim()) return res.status(400).json({ message: "Prompt is required" });
       const user = await storage.getUser(userId);
       const tier = (user as any)?.subscriptionTier || 'free';
-      if (tier === 'free' && user?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Website Builder is available on Pro and Premium plans.", error: "TIER_LOCKED", requiredTier: "pro" });
+      if (tier !== 'pro' && user?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Website Builder is available on Pro.", error: "TIER_LOCKED", requiredTier: "pro" });
       const gate = await checkCreditGate(userId, user?.email, tier, 10, "Website generation");
       if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
       const generated = await generateWebsiteWithGemini(prompt);
@@ -2294,7 +2294,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const tier = (user as any)?.subscriptionTier || 'free';
       if (mode === 'build' && tier === 'free' && user?.email !== REAL_ADMIN_EMAIL) {
         return res.status(403).json({
-          message: "Build mode is available on Pro and Premium plans.",
+          message: "Build mode is available on Pro.",
           error: "TIER_LOCKED",
           requiredTier: "pro"
         });
@@ -4011,13 +4011,13 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     try {
       const userId = req.userId;
       const { targetTier } = req.body;
-      const VALID_TIERS = ['free', 'pro', 'premium'];
+      const VALID_TIERS = ['free', 'pro'];
       if (!VALID_TIERS.includes(targetTier)) {
         return res.status(400).json({ message: "Invalid target tier" });
       }
       const user = await storage.getUser(userId);
       const currentTier = user?.subscriptionTier || 'free';
-      const tierRank: Record<string, number> = { free: 0, pro: 1, premium: 2 };
+      const tierRank: Record<string, number> = { free: 0, pro: 1, premium: 1 };
       if ((tierRank[targetTier] ?? 0) >= (tierRank[currentTier] ?? 0)) {
         return res.status(400).json({ message: "Use the upgrade flow to move to a higher tier" });
       }
@@ -4494,7 +4494,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
 
       if (!streamedAny) {
-        const apiKey = process.env.OPENROUTER_API_KEY;
+        const apiKey = undefined; // OpenRouter vision fallback is disabled in V1.
         if (!apiKey) {
           failures.push("openrouter: OPENROUTER_API_KEY not configured");
         } else {
@@ -5360,7 +5360,7 @@ Omit sections that do not apply. Prefer clarity over length.`;
         // Keep Gemini as the primary formatter, but don't make a temporary Gemini
         // empty response take down the student's saved lecture transcript.
         const { chatWithLane } = await import('./aiRouter');
-        const fallbackLanes = ["fast", "ultra", "vision"] as const;
+        const fallbackLanes = ["fast", "vision"] as const;
         for (const lane of fallbackLanes) {
           try {
             const fallback = await chatWithLane([{ role: "user", content: prompt }], [], lane, true);
@@ -5495,7 +5495,7 @@ ${segmentHint}`;
       } catch (primaryError: any) {
         console.warn('[smart-note] Gemini failed; fallback lanes', primaryError?.message || primaryError);
         const { chatWithLane } = await import('./aiRouter');
-        for (const lane of ["fast", "ultra", "vision"] as const) {
+        for (const lane of ["fast", "vision"] as const) {
           try {
             const fallback = await chatWithLane([{ role: "user", content: prompt }], [], lane, true);
             raw = fallback.content;
