@@ -29,9 +29,8 @@ void LenoryMarkdown;
 
 // ─── Models ──────────────────────────────────────────────────────────────────
 const AI_MODELS = [
-  { id: "lenory-ultra", label: "LENORY Ultra", description: "Most capable" },
-  { id: "lenory-fast", label: "LENORY Fast", description: "Quick responses" },
-  { id: "lenory-vision", label: "LENORY Vision", description: "Images & files" },
+  { id: "lenory-free", label: "LENORY Free Mode", description: "Everyday chat with free providers" },
+  { id: "lenory-paid", label: "LENORY Paid Mode", description: "Advanced reasoning and tools; credits apply" },
 ];
 
 // ─── Typing animation ──────────────────────────────────────────────────────────
@@ -407,12 +406,9 @@ export default function Chat() {
   const [isSearching] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  // Default to Vision — the one model every tier has unlocked — until we know
-  // the user's real tier, then upgrade to their tier's actual default model
-  // (see effect below). Previously always defaulted to Ultra, so Free and Pro
-  // users landed on a model selector showing "LENORY Ultra" even though it
-  // was locked for them the moment they tried to send a message.
-  const [selectedModel, setSelectedModel] = useState(AI_MODELS.find(m => m.id === "lenory-vision") || AI_MODELS[0]);
+  // Everyone starts in Free Mode. The server restores the user's saved mode
+  // after identity and paid-mode eligibility have been loaded.
+  const [selectedModel, setSelectedModel] = useState(AI_MODELS[0]);
   const aiStatus = useAiStatus();
   const [toolsOpen, setToolsOpen] = useState(false);
   const selectedLane = aiStatus.laneOf(selectedModel.id);
@@ -1545,15 +1541,13 @@ export default function Chat() {
   // ALL hooks must be called unconditionally on every render, never after a
   // conditional return, or React throws and unmounts the whole page) ────────
   const isAdmin = (user as any)?.email === "felixahuruonye@gmail.com";
-  const userPlan: "free" | "pro" | "premium" = isAdmin ? "premium" : ((user as any)?.subscriptionTier || "free");
+  const userPlan: "free" | "pro" = isAdmin ? "pro" : ((user as any)?.subscriptionTier === "premium" ? "pro" : ((user as any)?.subscriptionTier || "free"));
 
-  // Sets the model selector to what a user on this tier would actually use,
-  // the first time we know their real tier — never overrides a manual pick.
-  // Free → Vision (Ultra/Fast are locked). Pro → Fast (Ultra is locked, but
-  // Fast is their real "main" model, not a fallback). Premium/admin → Ultra.
+  // Restore the saved internal lane using the new public mode names.
   useEffect(() => {
     if (authLoading || userPickedModelRef.current || !aiStatus.profile) return;
-    const m = AI_MODELS.find((x) => x.id === `lenory-${aiStatus.profile!.lane}`);
+    const modeId = aiStatus.profile.lane === "vision" ? "lenory-paid" : "lenory-free";
+    const m = AI_MODELS.find((x) => x.id === modeId);
     if (m) setSelectedModel(m);
   }, [authLoading, aiStatus.profile?.lane]);
   useEffect(() => {
@@ -1584,9 +1578,10 @@ export default function Chat() {
   const getModelLock = (modelId: string): string | null => {
     const allowed = aiStatus.profile?.allowed;
     if (!allowed) return null;
-    const lane = modelId.replace("lenory-", "") as any;
+    const selected = modelId.replace("lenory-", "");
+    const lane = selected === "free" ? "fast" : selected === "paid" ? "vision" : selected;
     if (allowed.includes(lane)) return null;
-    return lane === "ultra" ? "Requires Premium" : "Requires Pro";
+    return lane === "vision" ? "Requires Pro or purchased credits" : "Unavailable";
   };
 
   const quickSuggestions = [
@@ -2271,7 +2266,7 @@ export default function Chat() {
                       </DropdownMenuItem>
                       <DropdownMenuSeparator className="my-2" />
                       <div className="px-4 py-2 text-sm text-muted-foreground cursor-default select-none">
-                        {userPlan === "free" ? "Upgrade to Pro/Premium to unlock all models" : "Model controls AI capabilities"}
+                        {userPlan === "free" ? "Buy credits or subscribe to Pro to unlock Paid Mode" : "Paid Mode uses credits for metered AI work"}
                       </div>
                     </DropdownMenuContent>
                   </DropdownMenu>
