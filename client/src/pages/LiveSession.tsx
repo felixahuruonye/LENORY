@@ -1643,7 +1643,7 @@ export default function LiveSession() {
             if (uploadedAudio?.url) {
               recordingUrl = uploadedAudio.url;
               setAudioUrl(uploadedAudio.url);
-            } else mediaUploadFailed = true;
+            }
           } catch (error) {
             console.warn("Recording saved locally; cloud upload will retry:", error);
 
