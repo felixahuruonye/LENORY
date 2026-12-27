@@ -69,7 +69,6 @@ export const LANE_NAMES: Record<ChatLane, string> = { ultra: "Disabled", fast: "
 const laneKeyOk = (spec: ModelSpec) => (spec.provider === "openrouter" ? !!process.env.OPENROUTER_API_KEY : spec.provider === "groq" ? !!process.env.GROQ_API_KEY : !!(process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY));
 export const laneChain = (lane: ChatLane, heavy = true): ModelSpec[] => (heavy ? LANE_ORDER[lane].heavy : LANE_ORDER[lane].simple);
 // Legacy names (kept so older callers/tests still work)
-const FAST_CHAIN = LANE_ORDER.fast.heavy;
 
 const cooldowns = new Map<string, { until: number; reason: string }>();
 
