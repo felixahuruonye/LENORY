@@ -60,7 +60,8 @@ function inspectText(input: string): { value: string; blocked?: string; redactio
 function walk(value: unknown, redactions: Set<string>): { value: unknown; blocked?: string } {
   if (typeof value === "string") {
     // Binary payloads are inspected after OCR/transcription extraction, not as base64.
-    if (value.length > 2_000_000 || /^data:(?:image|audio|application)\//i.test(value)) return { value };
+    if (/^data:(?:image|audio|application)\//i.test(value)) return { value };
+    if (value.length > 2_000_000) return { value, blocked: "payload_too_large" };
     const result = inspectText(value);
     result.redactions.forEach((x) => redactions.add(x));
     return { value: result.value, blocked: result.blocked };
@@ -95,7 +96,9 @@ export function inspectAndRedactAiPayload<T>(payload: T): PrivacyInspection<T> {
       action: "block",
       value: payload,
       redactions: [],
-      blockedReason: "This request appears to contain credentials or payment details. Remove them before sending the request to an AI provider.",
+      blockedReason: result.blocked === "payload_too_large"
+        ? "This input is too large for a safe privacy scan. Split the document into smaller parts and try again."
+        : "This request appears to contain credentials or payment details. Remove them before sending the request to an AI provider.",
     };
   }
   return {
