@@ -41,7 +41,7 @@ export function readR2Config(): R2Config | null {
   const signedUrlTtlSeconds = Number.isFinite(configuredTtl)
     ? Math.min(604800, Math.max(60, Math.floor(configuredTtl)))
     : 300;
-  const publicBaseUrl = String(process.env.R2_PUBLIC_BASE_URL || "").trim().replace(/\\/+$/, "");
+  const publicBaseUrl = String(process.env.R2_PUBLIC_BASE_URL || "").trim().replace(/\/+$/, "");
   if (publicBaseUrl) {
     let parsed: URL;
     try { parsed = new URL(publicBaseUrl); } catch { return null; }
