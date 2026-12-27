@@ -43,8 +43,8 @@ export interface CreditRecord {
 const WALLET_MAX_BALANCE = 2_147_483_647;
 
 export const CREDIT_TIERS: Record<string, { dailyAdd: number; maxBalance: number }> = {
-  // Free keeps its legacy refill until the one-time welcome amount is approved.
-  free: { dailyAdd: 10, maxBalance: 30 },
+  // Free users receive no recurring or welcome credits. Free-mode access is quota-based.
+  free: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE },
   // Paid tiers unlock features; credits are purchased/granted separately.
   pro: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE },
   premium: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE }, // legacy tier only
@@ -83,9 +83,8 @@ async function loadTierConfigFromDb(): Promise<Record<string, TierLimits> | null
 // The ONLY function that should be used to read tier limits anywhere in the
 // app. DB-backed with a 30s cache, always falling back to CREDIT_TIERS.
 export async function getTierLimits(tier: string): Promise<TierLimits> {
-  // Pro (and grandfathered Premium) never receives automatic daily/monthly
-  // credit allowances. Ignore stale admin-config rows for these retired limits.
-  if (tier === "pro" || tier === "premium") return CREDIT_TIERS[tier];
+  // No tier receives automatic daily/monthly credit allowances. Ignore stale DB rows.
+  if (tier === "free" || tier === "pro" || tier === "premium") return CREDIT_TIERS[tier];
   const now = Date.now();
   if (!tierConfigCache || now - tierConfigCacheAt > TIER_CONFIG_CACHE_MS) {
     const fromDb = await loadTierConfigFromDb();
@@ -99,8 +98,9 @@ export async function getTierLimits(tier: string): Promise<TierLimits> {
 // invalidates the cache immediately so the change is visible on the very next
 // request (not after the 30s window).
 export async function setTierLimits(tier: string, dailyAdd: number, maxBalance: number): Promise<boolean> {
-  // Paid-tier credit refills are retired. Pro access and credit balance are separate.
-  if (tier === "pro" || tier === "premium") return false;
+  // Automatic refills are retired for every tier. Keep the admin API for compatibility,
+  // but reject any attempt to configure a non-zero daily allowance.
+  if (!CREDIT_TIERS[tier] || dailyAdd !== 0) return false;
   if (!supabaseAdmin) return false;
   try {
     const { error } = await supabaseAdmin
@@ -130,6 +130,7 @@ export async function getAllTierLimits(): Promise<Record<string, TierLimits>> {
   return {
     ...CREDIT_TIERS,
     ...(tierConfigCache || {}),
+    free: CREDIT_TIERS.free,
     pro: CREDIT_TIERS.pro,
     premium: CREDIT_TIERS.premium,
   };
@@ -155,9 +156,9 @@ function fallbackGetOrCreate(userId: string, tier: string): CreditRecord {
   const limits = CREDIT_TIERS[tier] || CREDIT_TIERS.free;
   if (!emergencyFallbackStore.has(userId)) {
     emergencyFallbackStore.set(userId, {
-      balance: limits.dailyAdd,
+      balance: 0,
       monthlyUsed: 0,
-      dailyGiven: limits.dailyAdd,
+      dailyGiven: 0,
       lastDailyReset: today,
       lastMonthlyReset: monthKey(),
     });
@@ -220,9 +221,9 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
         .from("user_credits")
         .insert({
           user_id: userId,
-          balance: limits.dailyAdd,
+          balance: 0,
           monthly_used: 0,
-          daily_given: limits.dailyAdd,
+          daily_given: 0,
           last_daily_reset: today,
           last_monthly_reset: monthKey(),
         })
@@ -447,16 +448,17 @@ export const DEFAULT_FEATURE_COSTS: Record<string, number> = {
   // Chat by mode: simple = quick answer, heavy = tools / long work. Edit in Admin > Credit Usage.
   "chat_ultra_simple": 3,
   "chat_ultra_heavy": 25,
-  "chat_fast_simple": 1,
-  "chat_fast_heavy": 4,
+  "chat_fast_simple": 0,
+  "chat_fast_heavy": 0, // Free-mode heavy jobs are blocked before provider execution.
   "chat_vision_simple": 1,
+  "chat_vision_medium": 3,
   "chat_vision_heavy": 6,
   // Extras that used to be hard-coded in the chat route
   "chat_kb_context_extra": 1,
   "chat_long_paste_extra": 12,
   "image_generate": 5,
   "image_edit": 6,
-  "live_ai_voice_gate": 20,
+  "live_ai_voice_gate": 0, // Live AI uses trial sessions or per-turn billing.
   "kb_folder_chat": 2,
   "kb_quiz": 3,
   "kb_flashcards": 2,
