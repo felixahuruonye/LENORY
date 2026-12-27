@@ -3,7 +3,7 @@ import OfflineSyncFooter from "@/components/OfflineSyncFooter";
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useCredits } from "@/hooks/useCredits";
-import { useDashboardStats, useSubscription, useUnreadNotifications, useChatSessions } from "@/hooks/useSupabaseData";
+import { useSubscription, useUnreadNotifications, useChatSessions } from "@/hooks/useSupabaseData";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
