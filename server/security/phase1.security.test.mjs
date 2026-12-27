@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [authSource, routeSource, storageSource] = await Promise.all([
+const [authSource, routeSource, storageSource, indexSource] = await Promise.all([
   readFile(new URL("server/supabaseAuth.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("server/storage.ts", root), "utf8"),
+  readFile(new URL("server/index.ts", root), "utf8"),
 ]);
 
 describe("Phase 1 source security contracts", () => {
@@ -62,5 +63,31 @@ describe("Phase 1 source security contracts", () => {
     assert.match(method, /if \(!existing\)\s*\{[\s\S]*?row\.role = 'student'[\s\S]*?row\.subscription_tier = 'free'/);
     assert.match(method, /If existing: do NOT touch role or subscription_tier here/);
     assert.match(method, /if \(lookupError\) throw lookupError/);
+  });
+});
+
+
+describe("Phase 1 edge hardening contracts", () => {
+  it("uses a single trusted Render proxy hop and never trusts raw forwarded headers directly", () => {
+    assert.match(indexSource, /app\.set\("trust proxy", 1\)/);
+    assert.match(indexSource, /const ip = req\.ip \|\| req\.socket\.remoteAddress/);
+    assert.doesNotMatch(indexSource, /req\.headers\["x-forwarded-for"\]/);
+  });
+
+  it("does not allow arbitrary Vercel preview origins", () => {
+    assert.doesNotMatch(indexSource, /hostname\.endsWith\("\.vercel\.app"\)/);
+    assert.match(indexSource, /new URL\(process\.env\.APP_URL\)\.origin/);
+    assert.match(indexSource, /envCorsOrigins/);
+  });
+
+  it("applies bounded global API and stricter authentication rate limits", () => {
+    assert.match(indexSource, /app\.use\("\/api", createIpRateLimit\("api", 60_000, 600\)\)/);
+    assert.match(indexSource, /createIpRateLimit\("auth", 15 \* 60 \* 1000, 60\)/);
+    assert.match(indexSource, /rateBuckets\.size > 50000/);
+  });
+
+  it("sets HSTS only when the request is HTTPS", () => {
+    assert.match(indexSource, /req\.secure \|\| req\.headers\["x-forwarded-proto"\] === "https"/);
+    assert.match(indexSource, /Strict-Transport-Security/);
   });
 });

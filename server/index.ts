@@ -8,14 +8,20 @@ import path from "path";
 
 const app = express();
 app.disable("x-powered-by");
+// Render terminates TLS at one trusted proxy hop; req.ip then resolves the
+// client address without trusting a client-supplied left-most X-Forwarded-For.
+app.set("trust proxy", 1);
 
 // Baseline security headers (Phase 1 containment).
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  if (req.secure || req.headers["x-forwarded-proto"] === "https") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
   next();
 });
 
@@ -25,24 +31,21 @@ const DEFAULT_CORS_ORIGINS = [
   "http://localhost:3000",
   "http://localhost:5173",
 ];
+const appUrlOrigin = (() => {
+  try { return process.env.APP_URL ? new URL(process.env.APP_URL).origin : ""; }
+  catch { return ""; }
+})();
 const envCorsOrigins = (process.env.CORS_ORIGINS || "")
   .split(",")
   .map((o) => o.trim().replace(/\/+$/, ""))
   .filter(Boolean);
 const allowedCorsOrigins = new Set(
-  [...DEFAULT_CORS_ORIGINS, ...envCorsOrigins].map((o) => o.replace(/\/+$/, ""))
+  [...DEFAULT_CORS_ORIGINS, appUrlOrigin, ...envCorsOrigins].filter(Boolean).map((o) => o.replace(/\/+$/, ""))
 );
 
 function isAllowedCorsOrigin(origin: string): boolean {
   const normalized = origin.replace(/\/+$/, "");
   if (allowedCorsOrigins.has(normalized)) return true;
-  // Vercel preview deployments: https://<project>-<hash>-<team>.vercel.app
-  try {
-    const u = new URL(normalized);
-    if (u.protocol === "https:" && u.hostname.endsWith(".vercel.app")) return true;
-  } catch {
-    /* ignore */
-  }
   return false;
 }
 
@@ -71,25 +74,43 @@ declare module 'http' {
   }
 }
 
-// Lightweight IP rate limit for auth / account-lookup paths (Phase 1).
-const authHits = new Map<string, { n: number; reset: number }>();
-function authRateLimit(req: Request, res: Response, next: NextFunction) {
-  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
-  const now = Date.now();
-  const windowMs = 15 * 60 * 1000;
-  const max = 60;
-  let row = authHits.get(ip);
-  if (!row || now > row.reset) {
-    row = { n: 0, reset: now + windowMs };
-    authHits.set(ip, row);
-  }
-  row.n += 1;
-  if (row.n > max) {
-    return res.status(429).json({ message: "Too many requests. Try again later." });
-  }
-  next();
+// Bounded per-process IP rate limits. Render runs one trusted proxy hop (above),
+// so req.ip is used instead of trusting a client-provided X-Forwarded-For value.
+type RateBucket = { count: number; resetAt: number };
+const rateBuckets = new Map<string, RateBucket>();
+function createIpRateLimit(scope: string, windowMs: number, max: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.path === "/api/health") return next();
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const key = `${scope}:${ip}`;
+    const now = Date.now();
+    let row = rateBuckets.get(key);
+    if (!row || now >= row.resetAt) {
+      row = { count: 0, resetAt: now + windowMs };
+      rateBuckets.set(key, row);
+    }
+    row.count += 1;
+    // Bound memory under high-cardinality source traffic; expired buckets are
+    // discarded opportunistically without a background timer.
+    if (rateBuckets.size > 50000) {
+      for (const [bucketKey, bucket] of rateBuckets) {
+        if (now >= bucket.resetAt) rateBuckets.delete(bucketKey);
+        if (rateBuckets.size <= 40000) break;
+      }
+    }
+    res.setHeader("RateLimit-Limit", String(max));
+    res.setHeader("RateLimit-Remaining", String(Math.max(0, max - row.count)));
+    res.setHeader("RateLimit-Reset", String(Math.ceil(row.resetAt / 1000)));
+    if (row.count > max) {
+      return res.status(429).json({ message: "Too many requests. Try again later." });
+    }
+    next();
+  };
 }
-app.use(["/api/auth", "/api/account-lookup", "/api/check-email"], authRateLimit);
+
+// Apply a generous platform-wide ceiling, then a stricter auth/account ceiling.
+app.use("/api", createIpRateLimit("api", 60_000, 600));
+app.use(["/api/auth", "/api/account-lookup", "/api/check-email"], createIpRateLimit("auth", 15 * 60 * 1000, 60));
 
 app.use(express.json({
   // Gemini's own generateContent API caps total inline request size (all
