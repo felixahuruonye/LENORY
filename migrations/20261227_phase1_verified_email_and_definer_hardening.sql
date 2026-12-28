@@ -190,8 +190,12 @@ BEGIN
     -- to authenticated after PUBLIC is revoked.
     v_auth := r.auth_explicit;
     v_service := r.service_explicit;
-    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', r.signature);
-    IF v_auth THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.signature); END IF;
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', r.signature);
+    -- Administrative RPCs are invoked only through the backend's requireAdmin
+    -- routes using service_role; browser sessions must not call them directly.
+    IF v_auth AND r.proname NOT LIKE 'admin\\_%' ESCAPE '\\\\' THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.signature);
+    END IF;
     IF v_service THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', r.signature); END IF;
     IF r.proname IN ('get_public_profile_preview', 'resolve_founder_account', 'resolve_referrer') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO anon', r.signature);
