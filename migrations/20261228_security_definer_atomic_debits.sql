@@ -35,8 +35,7 @@ BEGIN
     RETURN jsonb_build_object('success', true, 'credits', v_voice_credits - 1);
   END IF;
 END;
-$function$
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.record_post_first_view(p_post_id text)
  RETURNS jsonb
@@ -197,8 +196,7 @@ BEGIN
     'musician_amount', v_musician_amt
   );
 END;
-$function$
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.unlock_creator_analytics(p_user_id uuid)
  RETURNS jsonb
@@ -231,8 +229,7 @@ BEGIN
 
   RETURN jsonb_build_object('success', true, 'expires_at', v_expires);
 END;
-$function$
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.unlock_post_insights(p_post_id text, p_user_id uuid)
  RETURNS jsonb
@@ -271,8 +268,7 @@ BEGIN
 
   RETURN jsonb_build_object('success', true, 'expires_at', v_expires);
 END;
-$function$
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.use_ai_credit(p_user_id uuid)
  RETURNS json
@@ -314,8 +310,7 @@ BEGIN
 
   RETURN json_build_object('success', false, 'error', 'Insufficient stars for AI credits', 'required_stars', 100, 'available_stars', v_star_balance);
 END;
-$function$
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.use_voice_credit(p_user_id uuid)
  RETURNS json
