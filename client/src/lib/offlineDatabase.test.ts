@@ -11,6 +11,8 @@ import {
   loadQueryRecords,
   enqueueOfflineOperation,
   deleteOfflineBlob,
+  claimOfflineOperation,
+  putLocalRecord,
 } from "./offlineDatabase";
 
 const DB_NAME = "lenory-local-first";
@@ -255,4 +257,43 @@ test("deleting one media item does not remove others in the same session", async
   const remaining = await getOfflineBlobs("user-del");
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].id, "live-recording-" + session);
+});
+
+test("keeps local records isolated between accounts on the same device", async () => {
+  await putLocalRecord("account-a", "notes", "shared-id", { title: "Account A note" });
+  await putLocalRecord("account-b", "notes", "shared-id", { title: "Account B note" });
+
+  assert.deepEqual(await getLocalRecord("account-a", "notes", "shared-id"), { title: "Account A note" });
+  assert.deepEqual(await getLocalRecord("account-b", "notes", "shared-id"), { title: "Account B note" });
+  assert.deepEqual(await getLocalRecord("account-c", "notes", "shared-id"), null);
+});
+
+test("claims outbox operations atomically and recovers only expired sync leases", async () => {
+  await enqueueOfflineOperation({
+    userId: "claim-user", operationId: "claim-op", entity: "generic", action: "update",
+    recordId: "record-1", payload: { url: "/api/test", method: "PATCH", body: { value: 1 } },
+  });
+
+  const claims = await Promise.all([
+    claimOfflineOperation("claim-user", "claim-op"),
+    claimOfflineOperation("claim-user", "claim-op"),
+  ]);
+  assert.equal(claims.filter(Boolean).length, 1, "only one concurrent tab may claim an operation");
+  assert.equal((await getPendingOfflineOperations("claim-user")).length, 0, "an active lease must not be reset by another sync scan");
+
+  // Simulate a tab that crashed long ago. The five-minute lease should expire.
+  const { updateOfflineOperation } = await import("./offlineDatabase");
+  await updateOfflineOperation("claim-user", "claim-op", {
+    status: "syncing",
+    syncStartedAt: Date.now() - 6 * 60 * 1000,
+  });
+  const recovered = await getPendingOfflineOperations("claim-user");
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].status, "pending");
+  const staleClaims = await Promise.all([
+    claimOfflineOperation("claim-user", "claim-op"),
+    claimOfflineOperation("claim-user", "claim-op"),
+  ]);
+  assert.equal(staleClaims.filter(Boolean).length, 1, "only one tab may recover and claim an expired lease");
+  assert.equal((await getPendingOfflineOperations("claim-user")).length, 0);
 });
