@@ -15,7 +15,8 @@
     "check:server": "tsc -p tsconfig.server.json --noEmit",
     "test:file-storage": "tsx --test server/fileStorage/validation.test.ts server/fileStorage/cloudflareR2.test.ts",
     "test:privacy": "tsx --test server/security/sensitiveGateway.test.ts",
-    "test:svg": "tsx --test server/assistant/tools/svgDiagram.test.ts"
+    "test:svg": "tsx --test server/assistant/tools/svgDiagram.test.ts",
+    "test:payments": "tsx --test server/paystack.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.0.0",
