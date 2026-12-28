@@ -1,6 +1,7 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import {
   convertNairaToKobo,
   initializePayment,
@@ -14,6 +15,12 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   delete process.env.PAYSTACK_SECRET_KEY;
 });
+
+const repoRoot = new URL("../", import.meta.url);
+const [paymentRoutes, walletMigration] = await Promise.all([
+  readFile(new URL("../server/routes.ts", import.meta.url), "utf8"),
+  readFile(new URL("../migrations/20261227_phase4_wallet_atomic_trials.sql", import.meta.url), "utf8"),
+]);
 
 describe("Paystack integration without live charges", () => {
   it("converts NGN to kobo without rounding errors", async () => {
@@ -69,6 +76,20 @@ describe("Paystack integration without live charges", () => {
     }) as typeof fetch;
     await assert.rejects(() => verifyPayment("../invalid"), /Invalid Paystack transaction reference/);
     assert.equal(calls, 0);
+  });
+
+  it("keeps webhook verification, account matching and wallet reconciliation server-owned", () => {
+    const signatureCheck = paymentRoutes.indexOf("verifyPaystackWebhookSignature(req.rawBody, signature, secret)");
+    const eventRead = paymentRoutes.indexOf("const event = req.body || {};", signatureCheck);
+    assert.ok(signatureCheck >= 0 && eventRead > signatureCheck, "raw-body HMAC must be checked before event processing");
+    assert.match(paymentRoutes, /data\.status !== "success" \|\| data\.currency !== "NGN"/);
+    assert.match(paymentRoutes, /Number\(data\.amount\) !== 500000/);
+    assert.match(paymentRoutes, /paymentEmailMatches\(targetUser\.email, data\.customer\?\.email\)/);
+    assert.ok(paymentRoutes.includes('reference: `paystack:${reference}`'));
+    assert.match(paymentRoutes, /rpc\("apply_pro_purchase"/);
+    assert.match(walletMigration, /CREATE OR REPLACE FUNCTION public\.apply_wallet_transaction/);
+    assert.match(walletMigration, /ON CONFLICT \(reference\) DO NOTHING/);
+    assert.match(walletMigration, /CREATE OR REPLACE FUNCTION public\.apply_pro_purchase/);
   });
 
   it("checks credentials with a read-only balance request and identifies test mode", async () => {
