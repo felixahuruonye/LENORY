@@ -357,5 +357,4 @@ BEGIN
 
   RETURN json_build_object('success', false, 'error', 'Insufficient stars for voice credits', 'required_stars', 300, 'available_stars', v_star_balance);
 END;
-$function$
-
+$function$;
