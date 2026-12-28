@@ -30,7 +30,10 @@ async function getFalCdnToken(): Promise<string> {
     body: "{}",
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new Error("Could not access the private image result.");
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 180);
+    throw new Error(`fal CDN auth failed (HTTP ${response.status})${detail ? `: ${detail}` : ""}`);
+  }
   const body = await response.json() as { token?: string; expires_at?: string };
   if (!body.token) throw new Error("The image provider returned no private-file token.");
   const expiry = body.expires_at ? new Date(body.expires_at).getTime() : Date.now() + 20 * 60_000;
@@ -39,8 +42,16 @@ async function getFalCdnToken(): Promise<string> {
 }
 
 /** No inference call: checks whether the configured key can mint private CDN tokens. */
-export async function testFalStorageAccess(): Promise<boolean> {
-  try { await getFalCdnToken(); return true; } catch { return false; }
+export async function testFalStorageAccess(): Promise<{ ok: boolean; reason?: string }> {
+  try {
+    await getFalCdnToken();
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message.slice(0, 220) : "Unknown fal storage authentication error.",
+    };
+  }
 }
 
 async function deleteFalInput(url: string): Promise<void> {
