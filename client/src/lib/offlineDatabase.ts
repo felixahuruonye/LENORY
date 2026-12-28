@@ -131,9 +131,10 @@ export async function getPendingOfflineOperations(userId: string): Promise<Offli
   // has expired (or legacy "syncing" records created before leases existed).
   const staleSyncing = rows.filter((operation) => operation.status === "syncing" &&
     (typeof operation.syncStartedAt !== "number" || now - operation.syncStartedAt >= STALE_SYNC_LEASE_MS));
-  const recovered = staleSyncing.map((operation) => ({ ...operation, status: "pending" as const, syncStartedAt: undefined }));
-  if (recovered.length) await localDb.outbox.bulkPut(recovered);
-  const eligible = [...rows.filter((operation) => operation.status === "pending"), ...recovered];
+  // Present expired records as ready, but leave the atomic status transition to
+  // claimOfflineOperation. Writing "pending" here would let two tabs race.
+  const readyAfterRecovery = staleSyncing.map((operation) => ({ ...operation, status: "pending" as const, syncStartedAt: undefined }));
+  const eligible = [...rows.filter((operation) => operation.status === "pending"), ...readyAfterRecovery];
   const priority = (operation: OfflineOperation) => {
     if (operation.action === "create-folder" || operation.action === "create-project") return 0;
     if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task" || operation.action === "upload-media") return 1;
