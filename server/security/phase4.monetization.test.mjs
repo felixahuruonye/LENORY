@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [login, signup, routes, auth, pricing, ledger, migration] = await Promise.all([
+const [login, signup, routes, auth, pricing, ledger, migration, walletMigration] = await Promise.all([
   readFile(new URL("client/src/pages/Login.tsx", root), "utf8"),
   readFile(new URL("client/src/pages/Signup.tsx", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
@@ -11,6 +11,7 @@ const [login, signup, routes, auth, pricing, ledger, migration] = await Promise.
   readFile(new URL("client/src/pages/Pricing.tsx", root), "utf8"),
   readFile(new URL("server/paymentLedger.ts", root), "utf8"),
   readFile(new URL("migrations/20261227_phase4_shared_wallet.sql", root), "utf8"),
+  readFile(new URL("migrations/20261227_phase4_wallet_atomic_trials.sql", root), "utf8"),
 ]);
 
 describe("Phase 4 authentication and monetisation contracts", () => {
@@ -35,8 +36,8 @@ describe("Phase 4 authentication and monetisation contracts", () => {
     assert.doesNotMatch(pricing, /id: "premium"/);
     assert.match(routes, /tierId !== "pro"/);
     assert.match(routes, /const priceNaira = 5000/);
-    assert.match(routes, /30 \* 24 \* 60 \* 60 \* 1000/);
-    assert.match(routes, /Pro is a feature subscription, not a credit bundle/);
+    assert.match(walletMigration, /interval '30 days'/);
+    assert.match(routes, /rpc\("apply_pro_purchase"/);
   });
 
   it("uses unique welcome-grant and wallet-ledger records with a new-user insert trigger", () => {
@@ -51,8 +52,11 @@ describe("Phase 4 authentication and monetisation contracts", () => {
     assert.match(migration, /REVOKE ALL ON TABLE public\.wallet_ledger FROM PUBLIC, anon, authenticated/);
   });
 
-  it("supports releasing a payment claim when a verified subscription update fails", () => {
-    assert.match(ledger, /export async function releasePaymentReference/);
-    assert.match(routes, /releasePaymentReference\(reference, "tier_upgrade", userId\)/);
+  it("applies Pro entitlement and payment idempotency in one database transaction", () => {
+    assert.match(walletMigration, /CREATE OR REPLACE FUNCTION public\.apply_pro_purchase/);
+    assert.match(walletMigration, /ON CONFLICT \(reference\) DO NOTHING/);
+    assert.match(walletMigration, /interval '30 days'/);
+    assert.match(walletMigration, /REVOKE ALL ON FUNCTION public\.apply_pro_purchase/);
+    assert.match(routes, /rpc\("apply_pro_purchase"/);
   });
 });

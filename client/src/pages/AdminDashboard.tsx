@@ -142,18 +142,14 @@ export default function AdminDashboard() {
       const res = await apiRequest("POST", `/api/admin/credits/${userId}/reset-daily`, {});
       return res.json();
     },
-    onSuccess: (data) => {
-      toast({ title: "Daily credits topped up", description: `New balance: ${data.newBalance}` });
+    onSuccess: () => {
+      toast({ title: "Daily reset completed", description: "No credits were added; wallet balance is unchanged." });
       setCreditAction(null);
       refetchUsers();
     },
     onError: () => toast({ title: "Reset failed", variant: "destructive" }),
   });
 
-  const [selfTest, setSelfTest] = useState<any>(null);
-  const [selfTestBusy, setSelfTestBusy] = useState(false);
-  const runSelfTest = async () => { setSelfTestBusy(true); setSelfTest(null); try { const r = await apiRequest("GET", "/api/admin/self-test"); setSelfTest(await r.json()); } catch (e: any) { setSelfTest({ error: e?.message || "self-test failed" }); } finally { setSelfTestBusy(false); } };
-  const { data: stabBal, refetch: refetchStab } = useQuery({ queryKey: ["/api/admin/stability-balance"], queryFn: async () => (await apiRequest("GET", "/api/admin/stability-balance")).json(), enabled: !!user });
   // ─── TIER CONFIG (daily/monthly credit amounts, DB-backed) ────────────────
   const { data: featureCostsData, isLoading: featureCostsLoading, refetch: refetchFeatureCosts } = useQuery({
     queryKey: ["/api/admin/feature-costs"],
@@ -1038,51 +1034,6 @@ export default function AdminDashboard() {
                   <div>
                     <CardTitle className="flex items-center gap-2">
                       <DollarSign className="h-5 w-5 text-emerald-500" />
-                      Stability AI (image provider)
-                    </CardTitle>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Live balance from STABILITY_API_KEY on Render. Changing the key on Stability&apos;s website only works after you paste it into Render Environment and restart the service.
-                    </p>
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => refetchStab()} data-testid="button-refresh-stability">
-                    <RefreshCcw className="h-4 w-4" />
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {!stabBal ? (
-                  <p className="text-sm text-muted-foreground">Loading…</p>
-                ) : stabBal.ok ? (
-                  <div className="flex items-center gap-3">
-                    <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                    <div>
-                      <div className="text-2xl font-bold">{Number(stabBal.credits).toLocaleString()} <span className="text-sm font-normal text-muted-foreground">provider credits</span></div>
-                      <p className="text-xs text-muted-foreground">1 Stability credit ≈ $0.01. Separate from student credits on /pricing.</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-red-500 text-sm font-medium">
-                      <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
-                      Balance unavailable
-                    </div>
-                    <p className="text-xs text-muted-foreground">{stabBal.error || "Unknown error"}</p>
-                    <p className="text-xs text-muted-foreground">Render → Environment → <code>STABILITY_API_KEY</code> → Save → Manual Deploy.</p>
-                  </div>
-                )}
-                <div className="mt-4 border-t pt-3 space-y-2">
-                  <Button size="sm" variant="outline" onClick={runSelfTest} disabled={selfTestBusy} data-testid="button-self-test">{selfTestBusy ? "Testing (about 20 seconds)..." : "Run model and image self-test"}</Button>
-                  {selfTest && <pre className="text-[11px] leading-snug bg-muted/50 rounded-md p-2 overflow-x-auto max-h-72 whitespace-pre-wrap">{JSON.stringify({ stabilityKey: selfTest.images?.stabilityKeyShape, stabilityAccount: selfTest.images?.stabilityAccount, stabilityGenerate: selfTest.images?.stabilityGenerate, geminiImageModels: selfTest.images?.geminiImageModelsOffered, geminiNote: selfTest.images?.geminiNote, laneModels: (selfTest.models || []).map((m: any) => `${m.lane}: ${m.label} - ${m.status}${m.detail ? " (" + m.detail + ")" : ""}`), error: selfTest.error }, null, 2)}</pre>}
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between flex-wrap gap-3">
-                  <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <DollarSign className="h-5 w-5 text-emerald-500" />
                       Total Monthly Burn Estimate
                     </CardTitle>
                     <p className="text-xs text-muted-foreground mt-1">
@@ -1224,7 +1175,7 @@ export default function AdminDashboard() {
             <p className="text-xs text-muted-foreground text-center px-4">
               Cost estimates are calculated from call counts in <code>api_usage_events</code> multiplied by fixed per-call 
               averages. Actual billed amounts may differ based on token length, model version, and provider pricing changes.
-              Only Stability AI reports a verified credit balance via API. All other providers require manual dashboard checks.
+              Image provider balances and usage estimates are shown from the approved provider configuration.
             </p>
           </div>
         )}

@@ -5,7 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { supabaseAuth } from "./supabaseAuth";
-import { deductCredits } from "./creditsStore";
+import { deductCredits, hasPurchasedCreditPack } from "./creditsStore";
 import { chatWithAI } from "./gemini";
 import { storage } from "./storage";
 const kbUpload = multer({
@@ -127,7 +127,7 @@ const TOPIC_FILE_LIMIT = 50 * 1024 * 1024; // 50 MB per topic/file
 // accepts one file per request, so "batch" is approximated as a rolling
 // 60s window: uploading more files than your tier's batch limit within
 // one minute is treated the same as selecting too many at once.
-const UPLOAD_BATCH_LIMITS: Record<string, number> = { free: 1, pro: 5, premium: 15 };
+const UPLOAD_BATCH_LIMITS: Record<string, number> = { free: 3, pro: 15 };
 const UPLOAD_WINDOW_MS = 60_000;
 const recentUploads = new Map<string, number[]>();
 
@@ -149,8 +149,10 @@ async function assertFolderStorageRoom(folderId: string, incomingBytes: number):
   return { ok: true };
 }
 
-function checkUploadRateLimit(userId: string, tier: string): { allowed: boolean; limit: number } {
-  const limit = UPLOAD_BATCH_LIMITS[tier] ?? UPLOAD_BATCH_LIMITS.free;
+async function checkUploadRateLimit(userId: string, tier: string): Promise<{ allowed: boolean; limit: number }> {
+  const normalizedTier = tier === "premium" ? "pro" : tier;
+  const limit = normalizedTier === "pro" ? UPLOAD_BATCH_LIMITS.pro
+    : (await hasPurchasedCreditPack(userId, 25) ? 5 : UPLOAD_BATCH_LIMITS.free);
   const now = Date.now();
   const timestamps = (recentUploads.get(userId) || []).filter((t) => now - t < UPLOAD_WINDOW_MS);
   if (timestamps.length >= limit) {
@@ -440,9 +442,11 @@ export function registerKbRoutes(app: Express) {
       if (!(await isOwnedKbFolder(req.params.id, req.userId))) return res.status(404).json({ message: "Folder not found" });
       if (!req.file) return res.status(400).json({ message: "No file uploaded" });
       const uploader = await storage.getUser(req.userId);
-      const uploaderTier = (uploader as any)?.subscriptionTier || 'free';
+      const storedTier = (uploader as any)?.subscriptionTier === "premium" ? "pro" : ((uploader as any)?.subscriptionTier || "free");
+      const expiry = (uploader as any)?.subscriptionExpiresAt ? new Date((uploader as any).subscriptionExpiresAt).getTime() : null;
+      const uploaderTier = storedTier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now())) ? "pro" : "free";
       if (uploader?.email !== REAL_ADMIN_EMAIL) {
-        const rate = checkUploadRateLimit(req.userId, uploaderTier);
+        const rate = await checkUploadRateLimit(req.userId, uploaderTier);
         if (!rate.allowed) {
           return res.status(403).json({
             message: `Your plan allows ${rate.limit} file${rate.limit === 1 ? "" : "s"} per minute. Upgrade to upload more at once.`,

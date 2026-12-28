@@ -91,18 +91,6 @@ export async function getTavilyBalance(): Promise<{ available: boolean; credits?
   }
 }
 
-export async function getStabilityBalance(): Promise<{ available: boolean; credits?: number; error?: string }> {
-  // Delegate to imageStudio so Providers + burn estimate always match live generation
-  try {
-    const { stabilityBalance } = await import("./imageStudio");
-    const b = await stabilityBalance();
-    if (b.ok) return { available: true, credits: b.credits };
-    return { available: false, error: b.error || "Unavailable" };
-  } catch (e) {
-    return { available: false, error: e instanceof Error ? e.message : String(e) };
-  }
-}
-
 // ─── OpenRouter Balance ──────────────────────────────────────────
 export async function getOpenRouterBalance(): Promise<{ credits: number; error?: string }> {
   const apiKey = process.env.OPENROUTER_API_KEY;
@@ -202,12 +190,6 @@ export async function getTotalPlatformCredits(): Promise<{
 }> {
   const result: Record<string, { balance: number; unit: string }> = {};
   let total = 0;
-
-  const stability = await getStabilityBalance();
-  if (stability.available && stability.credits !== undefined) {
-    result["stability"] = { balance: stability.credits, unit: "credits" };
-    total += stability.credits;
-  }
 
   const openrouter = await getOpenRouterBalance();
   if (openrouter.credits > 0) {
@@ -385,11 +367,9 @@ const PROVIDER_COST_PER_CALL_USD: Record<string, number> = {
   "gemini-nano-banana": 0.04,
   "openrouter-deepseek":0.0003,
   "openrouter":         0.002,
-  "stability-image":    0.04,
   "replicate-video":    0.15,
   "groq":               0.00005,
   "assemblyai":         0.005,
-  "vapi":               0.05,
   "tavily":             0.008,
 };
 
@@ -449,15 +429,12 @@ export async function getProviderBalances(): Promise<ProviderBalancesResult> {
     } catch { /* non-fatal — usage data just shows 0 */ }
   }
 
-  const stabilityResult = await getStabilityBalance();
   const openrouterResult = await getOpenRouterBalance();
   const tavilyResult = await getTavilyBalance();
 
   const PROVIDER_DEFS: { provider: string; displayName: string; hasRealApi: boolean; dashboardUrl: string }[] = [
     { provider: "gemini",              displayName: "Gemini (Google AI)",  hasRealApi: false, dashboardUrl: "https://console.cloud.google.com/apis/api/generativelanguage.googleapis.com/quotas" },
-    { provider: "stability-image",     displayName: "Stability AI",        hasRealApi: true,  dashboardUrl: "https://platform.stability.ai/account/credits" },
     { provider: "replicate-video",     displayName: "Replicate",           hasRealApi: false, dashboardUrl: "https://replicate.com/account/billing" },
-    { provider: "vapi",                displayName: "VAPI (Voice AI)",     hasRealApi: false, dashboardUrl: "https://dashboard.vapi.ai/billing" },
     { provider: "groq",                displayName: "Groq (Whisper STT)",  hasRealApi: false, dashboardUrl: "https://console.groq.com/settings/billing" },
     { provider: "openrouter-deepseek", displayName: "OpenRouter (DeepSeek)", hasRealApi: false, dashboardUrl: "https://openrouter.ai/settings/credits" },
     { provider: "openrouter",          displayName: "OpenRouter (Claude/DeepSeek)", hasRealApi: true, dashboardUrl: "https://openrouter.ai/settings/credits" },
@@ -482,16 +459,8 @@ export async function getProviderBalances(): Promise<ProviderBalancesResult> {
     let balanceError: string | undefined;
     let status: ProviderBalanceEntry["status"] = "unknown";
 
-    if (def.provider === "stability-image") {
-      if (stabilityResult.available) {
-        balance     = stabilityResult.credits;
-        balanceUnit = "credits";
-        status = (balance ?? 0) < 100 ? "red" : (balance ?? 0) < 500 ? "yellow" : "green";
-      } else {
-        balanceError = stabilityResult.error || "Unavailable";
-        status = "red";
-      }
-    } else if (def.provider === "openrouter") {
+
+    if (def.provider === "openrouter") {
       if (openrouterResult.credits > 0 || openrouterResult.error === undefined) {
         balance = openrouterResult.credits;
         balanceUnit = "credits";
@@ -542,11 +511,9 @@ const KEY_REGISTRY: { name: string; envVar: string; usedFor: string; critical: b
   { name: "Supabase URL (frontend build)", envVar: "VITE_SUPABASE_URL", usedFor: "Frontend Supabase client", critical: true },
   { name: "Supabase Anon (frontend build)", envVar: "VITE_SUPABASE_ANON_KEY", usedFor: "Frontend Supabase client", critical: true },
   { name: "Paystack", envVar: "PAYSTACK_SECRET_KEY", usedFor: "Payments and subscriptions", critical: true },
-  { name: "Vapi", envVar: "VAPI_PUBLIC_KEY", usedFor: "Live voice sessions", critical: false },
   { name: "Groq (Whisper)", envVar: "GROQ_API_KEY", usedFor: "Speech-to-text transcription", critical: false },
   { name: "AssemblyAI", envVar: "ASSEMBLYAI_API_KEY", usedFor: "Backup transcription", critical: false },
   { name: "ElevenLabs", envVar: "ELEVENLABS_API_KEY", usedFor: "Text-to-speech voices", critical: false },
-  { name: "Stability AI", envVar: "STABILITY_API_KEY", usedFor: "Image generation (alt engine)", critical: false },
   { name: "Replicate", envVar: "REPLICATE_API_TOKEN", usedFor: "Image/video generation (alt engine)", critical: false },
   { name: "OpenRouter", envVar: "OPENROUTER_API_KEY", usedFor: "Advanced/DeepSeek coding fallback", critical: false },
   { name: "OpenAI", envVar: "OPENAI_API_KEY", usedFor: "Fallback model access", critical: false },
@@ -720,14 +687,12 @@ export async function buildAdminContextBlock(): Promise<string> {
     const missingCritical = keys.filter((k) => k.critical && !k.configured);
     const errors = getRecentErrors().slice(0, 5);
     const usage = await getApiUsageSummary();
-    const stability = await getStabilityBalance();
     const openrouter = await getOpenRouterBalance();
     const userCredits = await getAllUserCredits(50);
 
     const usageLine = usage.available
       ? usage.byProvider.map((p) => `${p.provider}: ${p.last24h}/24h, ${p.last7d}/7d`).join(" | ") || "no calls logged yet"
       : `unavailable (${usage.reason})`;
-    const stabilityLine = stability.available ? `${stability.credits} credits remaining` : `unavailable (${stability.error})`;
     const openrouterLine = openrouter.error ? `unavailable (${openrouter.error})` : `${openrouter.credits} credits remaining`;
     const creditsTable = userCredits.users.length > 0
       ? userCredits.users.map(u => `${u.email} (${u.firstName || "no name"}, ${u.tier}): ${u.balance} credits`).join(" | ")
@@ -743,7 +708,6 @@ export async function buildAdminContextBlock(): Promise<string> {
 - Real revenue (from Paystack): ${overview.realRevenueNaira ? `₦${overview.realRevenueNaira.toLocaleString()}` : 'N/A'}
 - Missing critical API keys: ${missingCritical.length === 0 ? "none" : missingCritical.map((k) => k.name).join(", ")}
 - API call volume: ${usageLine}
-- Stability AI credit balance: ${stabilityLine}
 - OpenRouter credit balance: ${openrouterLine}
 - Recent errors (last 5): ${errors.length === 0 ? "none logged since the server last restarted — a restart clears this list, so 'none' does not necessarily mean no errors ever occurred" : errors.map((e) => `[${e.source}] ${e.message}`).join(" | ")}
 - Per-user credit balances (real, from the credits table${userCredits.truncated ? `, first ${userCredits.users.length} of ${userCredits.totalCount} users` : `, all ${userCredits.users.length} users`}): ${creditsTable}${userCredits.truncated ? `\n  (More than ${userCredits.users.length} users exist — for the complete list, direct Felix to the Admin Dashboard's Credits page rather than guessing at the rest.)` : ""}

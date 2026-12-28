@@ -30,57 +30,45 @@ interface ModelSpec {
   label: string;
 }
 
-// ─── ULTRA (OpenRouter) ──────────────────────────────────────────────────
-// OpenRouter model IDs shift over time — if one of these starts returning
-// HTTP 400 "model not found" instead of 429, check https://openrouter.ai/models
-// and swap the ID here. A 400 is treated like any other failure: skip to
-// the next model in the chain, no special handling needed.
-// --- THE THREE LANES (3 models each; the student's mode decides the provider) ---
-//   Ultra  -> OpenRouter   Fast -> Groq   Vision -> Gemini
-// Order differs by job: simple chat tries the CHEAPEST model first, heavy work tries
-// the STRONGEST first. A model that hits its quota hands over to the next one in the
-// same lane; only when all three rest does the lane show a countdown.
+// V1 has two user-facing modes. Ultra/OpenRouter remains deliberately disabled.
+// Free mode: Groq first, then only Gemini models with published free-tier availability.
+// Paid mode: Gemini reasoning first, with Groq's vision-capable Qwen model as fallback.
 const M = (provider: ModelSpec["provider"], model: string, label: string): ModelSpec => ({ provider, model, label });
-// Model IDs drift — validateLaneModels renames when possible; keep several fall-backs per lane.
-const SONNET = M("openrouter", "anthropic/claude-sonnet-4.5", "Claude Sonnet 4.5");
-const SONNET_ALT = M("openrouter", "anthropic/claude-sonnet-4", "Claude Sonnet 4");
-const GLM = M("openrouter", "z-ai/glm-4.5", "GLM 4.5");
-const DSEEK = M("openrouter", "deepseek/deepseek-chat-v3.1", "DeepSeek Chat");
-const OR_GEM = M("openrouter", "google/gemini-2.5-flash", "Gemini 2.5 Flash (OR)");
-// Groq: production IDs that stay on the free/paid catalog; OSS models when available
 const OSS120 = M("groq", "openai/gpt-oss-120b", "GPT-OSS 120B");
-const QWEN = M("groq", "qwen/qwen3.8-27b", "Qwen3.8 27B"); // updated from qwen3-32b which 404'd
+const QWEN = M("groq", "qwen/qwen3.8-27b", "Qwen3.8 27B");
 const OSS20 = M("groq", "openai/gpt-oss-20b", "GPT-OSS 20B");
-// Gemini Vision/chat — stable 2.x first, then 3.x if the key has them
-const G25 = M("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash");
-const G20 = M("gemini", "gemini-2.0-flash", "Gemini 2.0 Flash");
-const G35 = M("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash");
-const G3 = M("gemini", "gemini-3.6-flash", "Gemini 3.6 Flash");
-const GLITE = M("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite");
+const G38 = M("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash");
+const G36 = M("gemini", "gemini-3.6-flash", "Gemini 3.6 Flash");
+const G35L = M("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite");
+const G31L = M("gemini", "gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite");
 export type ChatLane = "ultra" | "fast" | "vision";
 export const LANE_ORDER: Record<ChatLane, { heavy: ModelSpec[]; simple: ModelSpec[] }> = {
-  ultra: { heavy: [SONNET, GLM, OR_GEM, DSEEK, SONNET_ALT], simple: [GLM, OR_GEM, SONNET, DSEEK] },
-  fast: { heavy: [OSS120, QWEN, OSS20], simple: [OSS20, QWEN, OSS120] },
-  vision: { heavy: [G25, G20, G35, G3, GLITE], simple: [G20, G25, GLITE, G35] },
+  ultra: { heavy: [], simple: [] },
+  fast: {
+    heavy: [OSS120, QWEN, OSS20, G35L, G31L, G38, G36],
+    simple: [OSS20, QWEN, OSS120, G35L, G31L, G38, G36],
+  },
+  vision: {
+    heavy: [G38, G36, G35L, G31L, QWEN],
+    simple: [G35L, G38, G31L, G36, QWEN],
+  },
 };
 
 /** Ordered Gemini model ids for vision/files/video (env override first). */
 export function geminiModelCandidates(heavy = false): string[] {
   const env = [process.env.GEMINI_VISION_MODEL, process.env.GEMINI_CHAT_MODEL, process.env.GEMINI_MODEL].filter(Boolean) as string[];
-  const chain = laneChain("vision", heavy).map((s) => s.model);
-  const extras = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
+  const chain = laneChain("vision", heavy).filter((s) => s.provider === "gemini").map((s) => s.model);
+  const extras = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
   const out: string[] = [];
   for (const id of [...env, ...chain, ...extras]) {
     if (id && !out.includes(id)) out.push(id);
   }
   return out;
 }
-export const LANE_NAMES: Record<ChatLane, string> = { ultra: "Ultra", fast: "Fast", vision: "Vision" };
+export const LANE_NAMES: Record<ChatLane, string> = { ultra: "Disabled", fast: "LENORY Free Mode", vision: "LENORY Paid Mode" };
 const laneKeyOk = (spec: ModelSpec) => (spec.provider === "openrouter" ? !!process.env.OPENROUTER_API_KEY : spec.provider === "groq" ? !!process.env.GROQ_API_KEY : !!(process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY));
 export const laneChain = (lane: ChatLane, heavy = true): ModelSpec[] => (heavy ? LANE_ORDER[lane].heavy : LANE_ORDER[lane].simple);
 // Legacy names (kept so older callers/tests still work)
-const ULTRA_CHAIN = LANE_ORDER.ultra.heavy;
-const FAST_CHAIN = LANE_ORDER.fast.heavy;
 
 const cooldowns = new Map<string, { until: number; reason: string }>();
 
@@ -106,10 +94,11 @@ function setCooldown(spec: ModelSpec, retryAfterSeconds: number | null, reason: 
   const isHardQuota =
     /insufficient_quota|billing_not_active|payment.?required|exceeded your.+quota|quota exceeded/i.test(reason)
     && !/\b429\b/.test(reason);
-  // 429 → short rest (rate limit). 402 → re-check soon after top-up. Hard quota → 30 min max.
+  // Honour the provider's stated reset. Do not shorten a one-hour/day quota
+  // to 15 minutes; users must see the actual next retry window.
   const seconds = Math.min(
-    retryAfterSeconds ?? (is402 ? 180 : isHardQuota ? 30 * 60 : 45),
-    isHardQuota ? 30 * 60 : 15 * 60, // never park a chat model longer than 15–30 min automatically
+    retryAfterSeconds ?? (is402 ? 180 : isHardQuota ? 30 * 60 : 60),
+    24 * 60 * 60,
   );
   const until = Date.now() + Math.max(15, seconds) * 1000;
   cooldowns.set(cooldownKey(spec), { until, reason });
@@ -150,9 +139,29 @@ function handleProviderHttpError(spec: ModelSpec, status: number, text: string, 
 export const __cooldownsForTest = () => cooldowns;
 
 function parseRetryAfterSeconds(headers: Headers): number | null {
-  const ra = headers.get("retry-after");
-  if (ra && !isNaN(Number(ra))) return Number(ra);
-  return null;
+  const parse = (raw: string | null): number | null => {
+    if (!raw) return null;
+    const value = raw.trim();
+    if (/^\\d+(?:\\.\\d+)?$/.test(value)) return Number(value);
+    const duration = value.match(/^(\\d+(?:\\.\\d+)?)(ms|s|sec|m|min|h|hr|d)$/i);
+    if (duration) {
+      const n = Number(duration[1]);
+      const unit = duration[2].toLowerCase();
+      return n * (unit === "ms" ? 0.001 : unit === "m" || unit === "min" ? 60 : unit === "h" || unit === "hr" ? 3600 : unit === "d" ? 86400 : 1);
+    }
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) return Math.max(0, (date - Date.now()) / 1000);
+    return null;
+  };
+  const values = [
+    headers.get("retry-after"),
+    headers.get("x-ratelimit-reset-requests"),
+    headers.get("x-ratelimit-reset-tokens"),
+    headers.get("ratelimit-reset"),
+    headers.get("x-ratelimit-reset"),
+    headers.get("x-goog-ratelimit-reset"),
+  ].map(parse).filter((value): value is number => value !== null && value > 0);
+  return values.length ? Math.max(...values) : null;
 }
 
 async function callOpenAICompatible(
@@ -238,21 +247,19 @@ async function runChain(
 // Fast-then-Ultra order still applies.
 export async function chatCompletionWithFailover(
   messages: ChatMsg[],
-  tier: "ultra" | "fast" = "fast",
+  tier: ChatLane = "fast",
 ): Promise<{ text: string; modelUsed: string }> {
   const ctx = laneContext.getStore();
   const trail: string[] = [];
+  // Shared complexity classification is used by both contextual and explicit lane routing.
+  const heavy = messages.reduce((n, m) => n + (m.content?.length || 0), 0) > 6000;
   if (ctx) {
-    const heavy = messages.reduce((n, m) => n + (m.content?.length || 0), 0) > 6000;
     const result = await runChain(laneChain(ctx.lane, heavy), messages, trail);
     if (!result) throw new Error(`LANE_UNAVAILABLE:${ctx.lane}`);
     return result;
   }
-  const primaryChain = tier === "ultra" ? ULTRA_CHAIN : FAST_CHAIN;
-  const secondaryChain = tier === "ultra" ? FAST_CHAIN : ULTRA_CHAIN;
-  let result = await runChain(primaryChain, messages, trail);
-  if (!result) result = await runChain(secondaryChain, messages, trail);
-  if (!result) result = await runChain(LANE_ORDER.vision.simple, messages, trail);
+  if (tier === "ultra") throw new Error("LENORY Ultra is disabled in V1");
+  const result = await runChain(laneChain(tier, heavy), messages, trail);
   if (!result) {
     console.error(`All AI providers failed. Chain tried: ${trail.join(" -> ")}`);
     throw new Error("All AI providers are currently unavailable");
@@ -262,7 +269,7 @@ export async function chatCompletionWithFailover(
 
 /** Best currently-working Gemini model id (used by every direct Gemini feature call). */
 export function pickGeminiModel(heavy = false): string {
-  const chain = laneChain("vision", heavy);
+  const chain = laneChain("vision", heavy).filter((spec) => spec.provider === "gemini");
   for (const spec of chain) {
     if (!isDead(spec) && !isOnCooldown(spec) && laneKeyOk(spec)) return spec.model;
   }
@@ -367,9 +374,9 @@ export function getLaneStatuses(): LaneStatus[] {
     : { available: false, until: (() => { const v = [tav.until, gem.until].filter((x): x is number => !!x); return v.length ? Math.min(...v) : null; })(), reason: tav.until || gem.until ? "Search provider limit reached" : "Search is not configured on the server" };
   const searchAll = !searchWeb.available ? searchWeb : fast.available ? searchWeb : fast;
   return [
-    mk("ultra", "LENORY Ultra", chainStatus(LANE_ORDER.ultra.heavy)),
-    mk("fast", "LENORY Fast", fast),
-    mk("vision", "LENORY Vision", chainStatus(LANE_ORDER.vision.heavy)),
+    mk("ultra", "LENORY Ultra (disabled)", chainStatus(LANE_ORDER.ultra.heavy)),
+    mk("fast", "LENORY Free Mode", fast),
+    mk("vision", "LENORY Paid Mode", chainStatus(LANE_ORDER.vision.heavy)),
     mk("search", "LENORY Search", searchAll),
   ];
 }
@@ -849,15 +856,15 @@ export async function chatWithLaneStream(
 export async function chatWithToolsFailover(
   messages: AgentMsg[],
   tools: ToolSchema[],
-  tier: "ultra" | "fast" = "fast",
-  strict = false,
+  tier: ChatLane = "fast",
+  _strict = false,
 ): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any; modelUsed: string }> {
-  const lanes: ChatLane[] = strict ? [tier] : tier === "ultra" ? ["ultra", "fast"] : ["fast", "ultra"];
-  let lastErr: any;
-  for (const lane of lanes) {
-    try { return await chatWithLane(messages, tools, lane, true); } catch (e) { lastErr = e; }
+  if (tier === "ultra") throw new Error("LENORY Ultra is disabled in V1");
+  try {
+    return await chatWithLane(messages, tools, tier, true);
+  } catch (error: any) {
+    throw new Error("Free-mode providers are currently unavailable. " + String(error?.message || ""));
   }
-  throw new Error("All AI providers are currently unavailable. " + String(lastErr?.message || ""));
 }
 
 // --- Model id self-check: ask each provider which models this key can really use -------------------------

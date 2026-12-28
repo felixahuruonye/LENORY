@@ -25,6 +25,7 @@ interface PaystackVerifyResponse {
     status: string;
     reference: string;
     amount: number;
+    currency: string;
     metadata: any;
     customer: {
       email: string;

@@ -1,6 +1,6 @@
 import { supabaseDb } from "./db";
 // server/routes.ts
-import type { Express, Request, Response } from "express";
+import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import fs from "fs";
@@ -8,8 +8,8 @@ import os from "os";
 import path from "path";
 // @ts-ignore - multer types not available but package is installed
 import multer from "multer";
-import { ADMIN_EMAIL as REAL_ADMIN_EMAIL, getApiKeyStatus, logAdminError, getRecentErrors, getAdminOverview, buildAdminContextBlock, logApiUsage, getApiUsageSummary, getStabilityBalance, getModelUsageByTier, getProviderBalances, getPaystackTransactions, getActiveUsers, getPlatformHealth, getTotalPlatformCredits, getUserActivity, getUserCreditHistory, getUserCredits } from "./adminTools";
-import { getOrCreateCredits, deductCredits, addCredits, getTierLimits, checkCreditGate, resetMonthlyCredits, resetDailyCredits, setTierLimits, getAllTierLimits, getFeatureCost, getAllFeatureCosts, setFeatureCost, DEFAULT_FEATURE_COSTS } from "./creditsStore";
+import { ADMIN_EMAIL as REAL_ADMIN_EMAIL, getApiKeyStatus, logAdminError, getRecentErrors, getAdminOverview, buildAdminContextBlock, logApiUsage, getApiUsageSummary, getModelUsageByTier, getProviderBalances, getPaystackTransactions, getActiveUsers, getPlatformHealth, getTotalPlatformCredits, getUserActivity, getUserCreditHistory, getUserCredits } from "./adminTools";
+import { getOrCreateCredits, deductCredits, addCredits, getTierLimits, checkCreditGate, resetMonthlyCredits, resetDailyCredits, setTierLimits, getAllTierLimits, getFeatureCost, getAllFeatureCosts, setFeatureCost, DEFAULT_FEATURE_COSTS, getFeatureTrialConfig, consumeFeatureTrial, claimTrialResetNotice, releaseFeatureTrial } from "./creditsStore";
 import { enqueueJob, getJob, getQueueStats, registerJobHandler } from "./jobQueue";
 
 
@@ -17,9 +17,8 @@ import { enqueueJob, getJob, getQueueStats, registerJobHandler } from "./jobQueu
 import { NIGERIAN_WRITING_POLICY } from "./assistant/writingPolicy";
 import { laneUnavailableMessage } from "./laneContext";
 import { IMAGE_SERVICES, imageCostKey, imageOnKey } from "./imageDefaults";
-import { stabilityBalance } from "./imageStudio";
 import { getJobStats, trackJob } from "./jobStats";
-import { getLaneProfile, saveLane, laneCost, isHeavyJob } from "./assistant/lanes";
+import { getLaneProfile, saveLane, classifyChatTask } from "./assistant/lanes";
 import { prefsBlockFor, loadMemoryPrefs, saveMemoryPrefs, PREF_FIELDS, buildPrefsBlock } from "./assistant/memoryPrefs";
 import { loadUserCapabilities, saveUserCapabilities, DEFAULT_CAPABILITIES, sanitizeCapabilities, capabilityAvailability } from "./assistant/capabilities";
 import { runToolAgent } from "./assistant/agentLoop";
@@ -27,8 +26,8 @@ import { getLaneStatuses, isWebSearchExhausted, chatCompletionWithFailover } fro
 import { storage } from "./storage";
 import { registerKbRoutes } from "./kbRoutes";
 import { registerDigitizeRoutes } from "./digitizeRoutes";
-import { tryClaimReference, releasePaymentReference } from "./paymentLedger";
-import { supabaseAuth, requireAdmin, createDeviceToken, verifyDeviceToken } from "./supabaseAuth";
+import { supabaseAdmin } from "./supabase";
+import { supabaseAuth, requireAdmin, createDeviceToken, verifyDeviceToken, createWebSocketTicket, verifyWebSocketTicket } from "./supabaseAuth";
 import {
   chatWithAI,
   generateLesson,
@@ -188,6 +187,49 @@ function getGitHubAuthUrl(userId: string): string {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  const requireProEntitlement = async (req: any, res: Response, next: NextFunction) => {
+    try {
+      const user: any = await storage.getUser(req.userId);
+      if (user?.email === REAL_ADMIN_EMAIL) return next();
+      const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const active = tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+      if (!active) return res.status(403).json({
+        error: "PRO_REQUIRED",
+        message: "This feature is included with LENORY Pro. Subscribe for ₦5,000 / 30 days.",
+        requiredTier: "pro",
+      });
+      return next();
+    } catch (error) {
+      logAdminError("pro-entitlement-check", error);
+      return res.status(503).json({ error: "ENTITLEMENT_UNAVAILABLE", message: "Could not verify your Pro entitlement." });
+    }
+  };
+
+  const consumeFreeFeatureTrial = async (
+    userId: string,
+    feature: "cbt_generation" | "study_plan_generation",
+    label: string,
+    icon: string,
+  ): Promise<{ allowed: boolean; isTrial: boolean; resetsAt: string | null }> => {
+    const user: any = await storage.getUser(userId);
+    const admin = user?.email === REAL_ADMIN_EMAIL;
+    const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+    const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+    const activePro = tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+    if (admin || activePro) return { allowed: true, isTrial: false, resetsAt: null };
+    const trial = await consumeFeatureTrial(userId, feature);
+    if (trial.allowed) return { allowed: true, isTrial: true, resetsAt: trial.resetsAt };
+    if (trial.resetsAt && await claimTrialResetNotice(userId, feature, trial.resetsAt)) {
+      await storage.createNotification({
+        userId, type: "system", title: `Your free ${label} allowance is used`,
+        message: `Your free ${label} generations reset on ${new Date(trial.resetsAt).toLocaleDateString("en-NG")}.`,
+        icon, actionUrl: "/pricing",
+      } as any).catch(() => {});
+    }
+    return { allowed: false, isTrial: false, resetsAt: trial.resetsAt };
+  };
+
   // Every endpoint under /api/admin is privileged. Apply one shared guard
   // before any route module registers handlers, so newly added admin routes
   // cannot accidentally omit authorization. Existing per-route supabaseAuth
@@ -382,32 +424,35 @@ export async function registerRoutes(app: Express): Promise<Server> {
   
   // ── User Capabilities (Claude-style toggles) ─────────────────────────────
   // Live state of every model lane + web search, for the countdown timers under the chat box.
-  // Admin: every image service with its switch, price, cost to us, plan caps, and a LIVE check of the Stability key.
+  // Admin: approved fal image services, prices and Free trial settings.
   app.get("/api/admin/image-controls", supabaseAuth, async (req: any, res: Response) => {
     const u: any = await storage.getUser(req.userId);
     if (u?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Admin only" });
     const costs = await getAllFeatureCosts();
-    const balance = await stabilityBalance();
     const month = new Date().toISOString().slice(0, 7);
     res.json({
       master: costs["img_master"] ?? 1,
       caps: { free: costs["image_cap_free"], pro: costs["image_cap_pro"], premium: costs["image_cap_premium"] },
       services: IMAGE_SERVICES.map((sv) => ({ ...sv, credits: costs[imageCostKey(sv.id)] ?? sv.credits, enabled: (costs[imageOnKey(sv.id)] ?? 1) > 0 })),
-      stability: balance, geminiKey: !!(process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY), month,
-      note: "1 Stability credit = $0.01. Environment changes made on Render apply after the server restarts.",
+      trials: await getFeatureTrialConfig(),
+      falKey: !!(process.env.FAL_KEY || process.env.FAL_API_KEY),
+      month,
     });
   });
   app.get("/api/ai/status", supabaseAuth, async (req: any, res) => {
     const ws = isWebSearchExhausted();
     const profile = await getLaneProfile(req.userId);
-    res.json({ lanes: getLaneStatuses().filter((l) => (l.lane as string) !== "search"), profile, webSearch: { exhausted: ws.exhausted, resetsAt: ws.resetsAt }, serverTime: new Date().toISOString() });
+    res.json({ lanes: getLaneStatuses().filter((l) => l.lane !== "search" && l.lane !== "ultra"), profile, webSearch: { exhausted: ws.exhausted, resetsAt: ws.resetsAt }, serverTime: new Date().toISOString() });
   });
   // The student's chosen mode lives on the server, so it survives restarts and new devices.
   app.put("/api/ai/lane", supabaseAuth, async (req: any, res) => {
-    const lane = String(req.body?.lane || "").replace(/^lenory-/, "");
+    const requested = String(req.body?.lane || "").replace(/^lenory-/, "").trim().toLowerCase();
+    const lane = requested === "free" || requested === "free_mode" ? "fast"
+      : requested === "paid" || requested === "paid_mode" ? "vision" : requested;
+    if (lane === "ultra") return res.status(403).json({ message: "LENORY Ultra is disabled in V1." });
     const profile = await getLaneProfile(req.userId);
-    if (!["ultra", "fast", "vision"].includes(lane)) return res.status(400).json({ message: "Unknown mode" });
-    if (!profile.allowed.includes(lane as any)) return res.status(403).json({ message: `Your plan does not include LENORY ${lane}. Upgrade to unlock it.`, allowed: profile.allowed });
+    if (!["fast", "vision"].includes(lane)) return res.status(400).json({ message: "Unknown mode" });
+    if (!profile.allowed.includes(lane as any)) return res.status(403).json({ message: "LENORY Paid Mode requires Pro or purchased credits.", allowed: profile.allowed });
     await saveLane(req.userId, lane as any);
     res.json({ success: true, profile: await getLaneProfile(req.userId) });
   });
@@ -428,10 +473,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const { validateLaneModels } = await import("./aiRouter");
     const { imageSelfTest } = await import("./imageStudio");
     res.json({ models: await validateLaneModels(), images: await imageSelfTest(), lanes: getLaneStatuses() });
-  });
-  app.get("/api/admin/stability-balance", supabaseAuth, requireAdmin, async (_req, res) => {
-    const { stabilityBalance } = await import("./imageStudio");
-    res.json(await stabilityBalance());
   });
   app.get("/api/admin/image-services", supabaseAuth, requireAdmin, async (_req, res) => {
     const { IMAGE_SERVICES, IMAGE_CAP_DEFAULTS, imageCostKey, imageOnKey } = await import("./imageDefaults");
@@ -484,7 +525,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ─── LENORY ACTIONS ───────────────────────────────────────────────────────
   // Secure one-shot browser workflow API. Authentication and capability checks
   // are enforced here; provider credentials never reach the client.
-  app.post("/api/actions/execute", supabaseAuth, async (req: any, res: Response) => {
+  app.post("/api/actions/execute", supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     let clientDisconnected = false;
     res.on("close", () => { if (!res.writableEnded) clientDisconnected = true; });
     try {
@@ -756,7 +797,7 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
     res.on("close", () => { stopHeartbeat(); });
     try {
       const userId = req.userId;
-      let { content, sessionId, context: extraContext, isAdvanced, overrideResponse, isLongPaste } = req.body;
+      let { content, sessionId, context: extraContext, overrideResponse, isLongPaste } = req.body;
       if (!content?.trim()) {
         return res.status(400).json({ message: "Message content is required" });
       }
@@ -939,6 +980,9 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       // inside try, then read after the catch → ReferenceError on EVERY message
       // ("Failed to send message") even when the model answered successfully.
       let agentRes: any = null;
+      let chargedCost = 0;
+      const chargeReference = `chat:${requestId}`;
+      let providerCompleted = false;
 
       if (examResults.length > 0) {
         const lastExam = examResults[0];
@@ -952,58 +996,67 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       if (extraContext) {
         systemMessage += `\n\n## ADDITIONAL CONTEXT:\n${extraContext}`;
       }
-      const realUserTier = (user as any)?.subscriptionTier || 'free';
-      // Only Premium (or admin) unlocks Ultra-mode models (Claude Sonnet 5, GPT-5.1,
-      // DeepSeek V4, Grok 4 — the most expensive models in the stack). Pro is
-      // capped at Fast (Groq). This used to also allow 'pro', letting any Pro
-      // user use the most expensive models for the price of the cheapest paid plan.
-      const canUseAdvanced = realUserTier === 'premium' || isAdminUser;
-      isAdvanced = !!isAdvanced && canUseAdvanced;
-      if (isAdvanced) {
-        systemMessage += `\n\n## ADVANCED MODE:\nYou are acting as a Technical/Project Specialist. Provide deep analysis, accurate solutions, and help with complex technical tasks.`;
-      }
-
-      // ─── Tier-aware credit check ──────────────────────────────────────────
-      // Previously a flat 1 credit (2nd doc §3b): a cheap Fast/Groq message and
-      // an expensive Ultra/OpenRouter message — especially with several
-      // thousand extra tokens of Knowledge Base folder context injected —
-      // cost the same 1 credit even though their real API cost differs by
-      // 10-100x. Ultra messages now cost more, and a linked KB folder adds a
-      // surcharge on top since it injects extra tokens into every message in
-      // that session, not just this one.
+      const realUserTier = (user as any)?.subscriptionTier || "free";
       systemMessage += NIGERIAN_WRITING_POLICY + (await prefsBlockFor(userId));
 
-      // --- Model lane: the student's exact choice (Ultra / Fast / Vision / Search) ---
-      // Nobody bypasses provider limits, admins included: if the chosen lane is resting
-      // we say exactly when it works again and charge nothing.
+      // The browser may request either legacy lane ID or the new user-facing mode.
       const laneProfile = (req as any).laneProfile || (await getLaneProfile(userId, user));
-      const wantedLane = String(req.body?.model || "").replace(/^lenory-/, "");
-      // The student's plan decides which modes they may use (free: Vision, pro: +Fast, premium/admin: +Ultra).
-      let laneId: "ultra" | "fast" | "vision" = (["ultra", "fast", "vision"].includes(wantedLane) && laneProfile.allowed.includes(wantedLane as any) ? wantedLane : laneProfile.lane) as any;
+      const wantedLane = String(req.body?.model || "").replace(/^lenory-/i, "").trim().toLowerCase();
+      if (wantedLane === "ultra") {
+        return res.status(403).json({ success: false, code: "MODE_DISABLED", message: "LENORY Ultra is disabled in V1." });
+      }
+      const requestedPaid = ["paid", "paid mode", "paid_mode", "vision"].includes(wantedLane);
+      const requestedFree = ["free", "free mode", "free_mode", "fast"].includes(wantedLane);
+      if (requestedPaid && !laneProfile.allowed.includes("vision")) {
+        return res.status(403).json({ success: false, code: "PAID_MODE_REQUIRED", message: "LENORY Paid Mode requires an active Pro subscription or a positive credit balance. Free Mode is still available." });
+      }
+      const laneId: "fast" | "vision" = requestedPaid ? "vision" : requestedFree ? "fast" : (laneProfile.lane === "vision" && laneProfile.allowed.includes("vision") ? "vision" : "fast");
+      const hasMedia = !!(req.body?.attachments?.length);
+      const hasKbContext = !!kbFolderContext;
+      const taskLevel = classifyChatTask({
+        question: content,
+        hasMedia,
+        hasKbContext,
+        isLongPaste: !!isLongPaste,
+        extraContext: extraContext || "",
+      });
+
+      if (laneId === "fast" && taskLevel !== "simple") {
+        return res.status(402).json({
+          success: false,
+          code: "PAID_MODE_REQUIRED",
+          taskLevel,
+          message: "This is a " + taskLevel + " task. LENORY Free Mode is for ordinary chat; switch to LENORY Paid Mode and use credits for heavier work.",
+        });
+      }
+
       const laneInfo = getLaneStatuses().find((l) => l.lane === laneId)!;
       const resting = laneUnavailableMessage(laneId);
-      // Provider limits apply to everyone, admins included. Nothing is charged while a mode rests.
-      // Answer with a real HTTP status before the stream opens, so the chat client can
-      // show the lane error instead of treating a half-open stream as a dead Send button.
       if (!laneInfo?.available) {
         return res.status(429).json({ success: false, code: "LANE_UNAVAILABLE", lane: laneId, label: laneInfo?.label || laneId, reason: laneInfo?.reason, resetsAt: laneInfo?.resetsAt, resetsInSeconds: laneInfo?.resetsInSeconds, message: resting });
       }
-      // Bind THIS message's lane into ALS so nested AI calls (Gemini/Groq/OpenRouter)
-      // follow the selector, not a stale saved profile from auth middleware.
       try {
         const { laneContext } = await import("./laneContext");
         laneContext.enterWith({ lane: laneId, userId });
       } catch {}
-      const [simpleCost, heavyCost, kbExtra, pasteExtra] = await Promise.all([laneCost(laneId, false), laneCost(laneId, true), getFeatureCost("chat_kb_context_extra"), getFeatureCost("chat_long_paste_extra")]);
 
-      const hasKbContext = !!kbFolderContext;
-      const totalCost = simpleCost + (hasKbContext ? kbExtra : 0) + (isLongPaste ? pasteExtra : 0);
-      if (user?.email !== REAL_ADMIN_EMAIL) {
+      // One charge per paid-mode task. KB/paste context is included in the task
+      // classification, so the user is never hit with surprise stacked surcharges.
+      const totalCost = laneId === "vision" ? await getFeatureCost(`chat_vision_${taskLevel}`) : 0;
+      if (user?.email !== REAL_ADMIN_EMAIL && totalCost > 0) {
         const credits = await getOrCreateCredits(userId, realUserTier);
         if (credits.balance < totalCost) {
-          return res.status(402).json({ message: "Insufficient credits", error: "INSUFFICIENT_CREDITS", balance: credits.balance });
+          return res.status(402).json({ success: false, message: "Insufficient credits", error: "INSUFFICIENT_CREDITS", balance: credits.balance, cost: totalCost, taskLevel });
         }
-        await deductCredits(userId, totalCost);
+        try {
+          await deductCredits(userId, totalCost, chargeReference, `chat_paid_${taskLevel}`);
+          chargedCost = totalCost;
+        } catch (debitError: any) {
+          if (/insufficient credits/i.test(String(debitError?.message || ""))) {
+            return res.status(402).json({ success: false, message: "Your balance changed before this task started. Top up to continue.", error: "INSUFFICIENT_CREDITS" });
+          }
+          return res.status(503).json({ success: false, message: "Wallet temporarily unavailable. No AI task was started.", error: "WALLET_UNAVAILABLE" });
+        }
       }
       openStream();
       sendStatus("thinking", 5);
@@ -1039,7 +1092,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
         aiResponse = overrideResponse;
       } else {
         try {
-          const tier: "ultra" | "fast" = laneId === "ultra" ? "ultra" : "fast";
+          const tier: "fast" | "vision" = laneId === "vision" ? "vision" : "fast";
           const endJob = trackJob(`chat:${laneId}`);
           try {
           perf.providerStarted = Date.now();
@@ -1057,7 +1110,12 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             tier,
             lane: laneId,
             strictLane: true,
-            capabilities: sanitizeCapabilities(req.body?.capabilities),
+            capabilities: laneId === "fast" ? {
+              webSearch: false, fileCreation: false, artifacts: false, memory: false,
+              knowledgeBase: false, toolAccess: "on_demand", kbWrite: false,
+              codeExecution: false, projects: false, imageGeneration: false,
+              lenoryActions: false, browserAutomation: false, requireApprovalForSensitive: true,
+            } : sanitizeCapabilities(req.body?.capabilities),
             sessionId,
             onStatus: (st, d) => sendStatus(st, 6, d),
             // Defer painting for answer-sensitive turns until after verification.
@@ -1074,6 +1132,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           });
           try { res.off?.("close", onClientClose); } catch {}
           perf.generationDone = Date.now();
+          providerCompleted = !!String(agentRes?.answer || "").trim() && !agentRes?.cancelled;
           endJob(true);
           } catch (agentErr) { endJob(false); throw agentErr; }
           const result = { text: agentRes.answer, modelUsed: agentRes.modelUsed };
@@ -1083,10 +1142,6 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           searchSources = agentRes.citations.map((c: { title: string; url: string; snippet?: string }) => ({ title: c.title, link: c.url, snippet: c.snippet || "" }));
           aiResponse = result.text;
           modelUsedForLog = result.modelUsed;
-          // Charge by what the job really was: tools / several steps / long work = heavy price.
-          if (user?.email !== REAL_ADMIN_EMAIL && isHeavyJob({ toolsUsed: agentRes.toolsUsed, steps: agentRes.steps, question: content, answer: aiResponse, hasMedia: !!(req.body?.attachments?.length) }) && heavyCost > simpleCost) {
-            try { await deductCredits(userId, heavyCost - simpleCost); } catch {}
-          }
           if (!aiResponse || aiResponse.trim() === "") aiResponse = "I received your message but had trouble formulating a response. Please try again.";
 
           // PASS 2 — independent verification, same model tier the user
@@ -1142,7 +1197,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             aiResponse = laneUnavailableMessage(laneId);
           } else if (/^LANE_TEMPORARY/i.test(msg)) {
             aiResponse = `I couldn't finish that reply just now (temporary model glitch in ${laneId}). This is not a long cooldown — please send the message again. If you were generating an image, try once more or switch to Vision mode.`;
-          } else if (/image|picture|stability|nano banana|provider account is out of credits|No image was made/i.test(msg)) {
+          } else if (/image|picture|nano banana|provider account is out of credits|No image was made/i.test(msg)) {
             aiResponse = `I couldn't complete the image request. ${msg.replace(/^LANE_[A-Z]+:[^:]+:/, "").slice(0, 280)}
 
 This is an image-provider issue, not your chat mode being offline. Try again, or use Vision mode (Gemini images).`;
@@ -1153,6 +1208,20 @@ Please try again. Your selected mode is still available unless Admin → Provide
           }
         }
       }
+      if (chargedCost > 0 && !providerCompleted) {
+        try {
+          await addCredits(userId, chargedCost, realUserTier, true, {
+            eventType: "refund",
+            reference: `refund:${chargeReference}`,
+            feature: "chat_paid_task_failure_refund",
+            metadata: { originalReference: chargeReference, taskLevel: "paid", reason: "provider_failed_or_empty" },
+          });
+          chargedCost = 0;
+        } catch (refundError) {
+          logAdminError("chat-wallet-refund", refundError);
+        }
+      }
+
       // If verification deferred streaming, deliver the verified final answer now.
       // If native tokens already painted, do not re-emit (would duplicate / contradict).
       if (wantsStream && streamOpen && !clientGone) {
@@ -1280,7 +1349,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     }
     try {
       const userId = req.userId;
-      const { content, sessionId, isAdvanced } = req.body || {};
+      const { content, sessionId } = req.body || {};
       if (!content?.trim()) {
         if (wantsStream) {
           res.write(`data: ${JSON.stringify({ type: "error", message: "Message content is required" })}\n\n`);
@@ -1291,7 +1360,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const user = await storage.getUser(userId);
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
       const tier = (user as any)?.subscriptionTier || "free";
-      const advanced = !!isAdvanced && (tier === "premium" || isAdminUser);
+      const advanced = false; // Ultra is disabled in V1.
       if (!isAdminUser) {
         const cost = advanced ? 4 : 2;
         const credits = await getOrCreateCredits(userId, tier);
@@ -1317,7 +1386,8 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
       const lpLive = (req as any).laneProfile || (await getLaneProfile(userId));
       const wantLive = String(req.body?.model || "").replace(/^lenory-/, "");
-      const laneIdLive: "ultra" | "fast" | "vision" = (["ultra", "fast", "vision"].includes(wantLive) && lpLive.allowed.includes(wantLive as any) ? wantLive : lpLive.lane) as any;
+      if (wantLive === "ultra") return res.status(403).json({ error: "MODE_DISABLED", message: "LENORY Ultra is disabled in V1." });
+      const laneIdLive: "fast" | "vision" = (["fast", "vision"].includes(wantLive) && lpLive.allowed.includes(wantLive as any) ? wantLive : lpLive.lane) as any;
       const liveInfo = getLaneStatuses().find((l) => l.lane === laneIdLive)!;
       if (!liveInfo.available) {
         return res.status(429).json({ success: false, code: "LANE_UNAVAILABLE", lane: laneIdLive, label: liveInfo.label, resetsAt: liveInfo.resetsAt, resetsInSeconds: liveInfo.resetsInSeconds, message: laneUnavailableMessage(laneIdLive) });
@@ -1327,7 +1397,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         userId,
         systemMessage: `You are LENORY, an AI learning assistant for Nigerian students. Be clear, accurate and concise unless asked for detail. The student is ${user?.firstName || "Friend"}.` + NIGERIAN_WRITING_POLICY + (await prefsBlockFor(userId)),
         history: [...historyMsgs, { role: "user" as const, content }],
-        tier: advanced ? "ultra" : "fast",
+        tier: laneIdLive,
         lane: laneIdLive,
         strictLane: true,
         capabilities: sanitizeCapabilities(req.body?.capabilities),
@@ -1377,236 +1447,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   // ─── CHAT STREAM ───────────────────────────────────────────────────────────
 
-  app.post('/api/chat/stream', supabaseAuth, async (req: any, res: Response) => {
-    try {
-      const userId = req.userId;
-      let { content, sessionId, context: extraContext, isAdvanced } = req.body;
-      if (!content?.trim()) {
-        return res.status(400).json({ message: "Message content is required" });
-      }
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
-      const sendEvent = (data: any) => {
-        res.write(`data: ${JSON.stringify(data)}\n\n`);
-      };
-      sendEvent({ type: 'status', status: 'thinking', estimatedTimeRemaining: 5 });
-      // Parallelize independent early reads (user + session) for lower first-message latency.
-      const [user, existingSession] = await Promise.all([
-        storage.getUser(userId),
-        sessionId ? storage.getChatSession(sessionId) : Promise.resolve(null),
-      ]);
-      const userName = user?.firstName || "Friend";
-      const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
-      const streamTier = (user as any)?.subscriptionTier || 'free';
-      // This endpoint used to unconditionally call an OpenRouter Ultra model for
-      // EVERY message on EVERY tier, regardless of `isAdvanced` — the exact same
-      // class of bug as the Ultra-gating fix in /api/chat/send, just unguarded
-      // entirely rather than mis-gated to Pro. Only Premium (or admin) may use
-      // Ultra here too.
-      const streamCanUseAdvanced = streamTier === 'premium' || isAdminUser;
-      isAdvanced = !!isAdvanced && streamCanUseAdvanced;
-      // Tier-aware cost, mirroring finding 3b's fix in /api/chat/send: Ultra
-      // messages cost more than Fast, since Ultra runs a materially more
-      // expensive frontier model per message.
-      if (user?.email !== REAL_ADMIN_EMAIL) {
-        const totalCost = (isAdvanced ? 4 : 1) + (req.body.isLongPaste ? 12 : 0);
-        const credits = await getOrCreateCredits(userId, streamTier);
-        if (credits.balance < totalCost) {
-          sendEvent({ type: 'error', message: 'Insufficient credits' });
-          res.end();
-          return;
-        }
-        await deductCredits(userId, totalCost);
-      }
-      let currentSession: any = existingSession;
-      if (sessionId && !currentSession) {
-        const newSession = await storage.createChatSession({ userId, title: "New Chat", mode: "chat", summary: "" });
-        sessionId = newSession.id;
-        currentSession = newSession;
-      }
-      await storage.createChatMessage({ userId, sessionId: sessionId || null, role: "user", content, attachments: null });
-      const currentSessionMessages = sessionId ? await storage.getChatMessagesBySession(sessionId) : [];
-      const history = [...currentSessionMessages];
-      let systemMessage = `You are LENORY — a powerful AI learning system built in Nigeria by Alaoma Obinja Felix (MR.Felix). You are speaking with ${user?.firstName || userName || "Friend"}.
-
-When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
-`;
-      if (isAdminUser) {
-        systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${user?.firstName || "Felix"} (authenticated admin account).`;
-        // Same fix as /api/chat/send above — this was imported but never
-        // called here either, so this endpoint had the identical
-        // fabricated-data problem.
-        try {
-          systemMessage += await buildAdminContextBlock();
-        } catch (e) {
-          console.error("Failed to build admin context block:", e);
-        }
-      }
-      systemMessage += `
-
-## 🧠 APP KNOWLEDGE — You know every part of LENORY:
-- **Dashboard**: /dashboard
-- **Ask LENORY (Chat)**: /chat
-- **Live Voice AI**: /live-ai
-- **Website Generator**: /website-generator
-- **Images**: made inside chat (no image page exists); history is the Image card on the dashboard
-- **CBT Mode**: /cbt-mode
-- **Study Plans**: /study-plans
-- **Project Workspace**: /project-workspace
-- **Pricing**: /pricing
-- **Settings**: /settings
-- **Admin Panel**: /admin
-- **Knowledge Base**: /knowledge-base`;
-
-      if (isAdminUser) {
-        systemMessage += `
-
-## 🔐 ADMIN-ONLY CAPABILITIES (ACTIVE):
-You have FULL access to the system. You can:
-- View and manage all users, credits, and subscriptions
-- Access the Admin Panel at /admin
-- View system stats, API usage, error logs, and provider balances
-- Adjust user credits, reset monthly usage, and manage subscriptions
-- Answer questions about the codebase and system architecture`;
-      }
-
-      systemMessage += `
-
-## 📋 RESPONSE RULES:
-1. Always address the user by their name.
-2. Think step-by-step before answering.
-3. Verify all calculations independently — redo the arithmetic a second time before presenting it; accuracy matters more than speed.
-4. Do not refuse a request without offering a helpful alternative.
-5. Cite your reasoning.
-
-## 🧮 MATH & CALCULATIONS FORMATTING (mandatory):
-- Wrap ALL math in LaTeX dollar-sign delimiters: inline as $x^2 + 2x$, standalone equations as their own $$...$$ block on its own line. NEVER write LaTeX commands like \\displaystyle, \\pm, \\boxed, \\frac in plain parentheses or bare text — outside $ delimiters they render as unreadable literal text, not a formatted equation.
-- Solve step-by-step exactly as a student would write it by hand in a workbook: one step per line, showing what changed between lines. Put the final answer in a boxed $$\\boxed{...}$$ on its own line. Applies to every subject involving calculation, not just algebra.
-
-${EXAM_BOOKLET_MODE_PROMPT}
-
-## 🎭 PERSONALITY:
-- Warm, direct, and genuinely helpful — like a trusted Nigerian mentor
-- Explain things simply — no unnecessary jargon
-- You're proud to be built in Nigeria — you understand Nigerian context and culture`;
-
-      if (extraContext) systemMessage += `\n\n## ADDITIONAL CONTEXT:\n${extraContext}`;
-
-      const searchKeywords = ['search', 'find', 'look up', 'google', 'internet', 'web'];
-      const needsSearch = searchKeywords.some(kw => content.toLowerCase().includes(kw));
-      if (needsSearch) {
-        sendEvent({ type: 'status', status: 'searching', estimatedTimeRemaining: 8 });
-        try {
-          const { searchInternetWithGemini } = await import('./gemini');
-          const searchResults = await searchInternetWithGemini(content);
-          if (searchResults.results?.length > 0) {
-            const searchSummary = searchResults.results.map((r: any) => 
-              `- [${r.title}](${r.link}): ${r.snippet}`
-            ).join('\n');
-            systemMessage += `\n\n## SEARCH RESULTS:\n${searchSummary}`;
-          }
-        } catch (searchErr) {
-          console.warn("Search failed, continuing without results:", searchErr);
-        }
-      }
-
-      const messages = [
-        { role: "system" as const, content: systemMessage },
-        ...history.map(msg => ({ role: msg.role as "user" | "assistant", content: msg.content }))
-      ];
-
-      sendEvent({ type: 'status', status: 'writing', estimatedTimeRemaining: 10 });
-
-      // Only Premium/admin (isAdvanced, gated above) reaches OpenRouter's Ultra
-      // model. Everyone else streams from Groq's Fast chain — cheap and fast,
-      // matching the same Free/Pro = Fast, Premium = Ultra split used by
-      // /api/chat/send and server/aiRouter.ts.
-      const useUltra = isAdvanced;
-      const providerUrl = useUltra ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://api.groq.com/openai/v1/chat/completions';
-      const providerKey = useUltra ? process.env.OPENROUTER_API_KEY : process.env.GROQ_API_KEY;
-      const model = useUltra
-        ? (process.env.OPENROUTER_ULTRA_MODEL || 'anthropic/claude-sonnet-5')
-        : (process.env.GROQ_FAST_MODEL || 'openai/gpt-oss-120b');
-
-      if (!providerKey) {
-        throw new Error(`No API key configured for ${useUltra ? 'OpenRouter' : 'Groq'}`);
-      }
-
-      const response = await fetch(providerUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${providerKey}`,
-          'Content-Type': 'application/json',
-          ...(useUltra ? { 'HTTP-Referer': 'https://lenory.app', 'X-Title': 'LENORY AI' } : {}),
-        },
-        body: JSON.stringify({
-          model,
-          messages: messages.map((m: any) => ({ role: m.role, content: m.content })),
-          temperature: 0.7,
-          max_tokens: 4096,
-          stream: true,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`${useUltra ? 'OpenRouter' : 'Groq'} error: ${response.status}`);
-      }
-
-      const reader = response.body?.getReader();
-      if (!reader) throw new Error("No reader");
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let fullResponse = '';
-      let tokenCount = 0;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6);
-            if (data === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(data);
-              const token = parsed.choices?.[0]?.delta?.content;
-              if (token) {
-                fullResponse += token;
-                tokenCount++;
-                sendEvent({ type: 'token', token });
-                if (tokenCount % 50 === 0) {
-                  const remaining = Math.max(3, 15 - Math.floor(tokenCount / 30));
-                  sendEvent({ type: 'status', status: 'almost_done', estimatedTimeRemaining: remaining });
-                }
-              }
-            } catch (parseErr) {}
-          }
-        }
-      }
-
-      await storage.createChatMessage({ userId, sessionId: sessionId || null, role: "assistant", content: fullResponse, attachments: null });
-      if (sessionId) {
-        try {
-          const session = await storage.getChatSession(sessionId);
-          if (session && (!session.title || session.title === "New Chat" || session.title.startsWith("Chat ") || session.title === "New chat" || session.title === "Chat")) {
-            const updatedHistory = await storage.getChatMessagesBySession(sessionId);
-            const smartTitle = await generateSmartChatTitle(updatedHistory.map(msg => ({ role: msg.role, content: msg.content })));
-            await storage.updateChatSession(sessionId, { title: smartTitle });
-          }
-        } catch (titleError) {}
-      }
-      sendEvent({ type: 'done', message: fullResponse });
-      res.end();
-    } catch (error) {
-      console.error("Stream error:", error);
-      try {
-        res.write(`data: ${JSON.stringify({ type: 'error', message: error instanceof Error ? error.message : 'Unknown error' })}\n\n`);
-      } catch {}
-      res.end();
-    }
+  app.post('/api/chat/stream', supabaseAuth, (_req: any, res: Response) => {
+    return res.status(410).json({
+      error: "CHAT_STREAM_RETIRED",
+      message: "This legacy stream route is retired. Use the shared /api/chat/send endpoint for Free/Paid mode routing and wallet billing.",
+    });
   });
 
   app.post('/api/chat/clear', supabaseAuth, async (req: any, res: Response) => {
@@ -1741,14 +1586,13 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       // Full inventory: every lane model + key presence + cooldowns (not only models currently resting)
       const { getLaneStatuses, LANE_ORDER, getProviderCooldownStatus: gps } = await import("./aiRouter");
       const keys = {
-        openrouter: !!process.env.OPENROUTER_API_KEY,
         groq: !!process.env.GROQ_API_KEY,
         gemini: !!(process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY),
       };
       const models: any[] = [];
-      for (const lane of ["ultra", "fast", "vision"] as const) {
+      for (const lane of ["fast", "vision"] as const) {
         for (const spec of LANE_ORDER[lane].heavy) {
-          const keyOk = spec.provider === "openrouter" ? keys.openrouter : spec.provider === "groq" ? keys.groq : keys.gemini;
+          const keyOk = spec.provider === "groq" ? keys.groq : keys.gemini;
           const cd = gps().find((c: any) => c.model === `${spec.provider}:${spec.model}`);
           models.push({
             lane,
@@ -1763,7 +1607,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
           });
         }
       }
-      res.json({ keys, models, lanes: getLaneStatuses(), cooldowns: gps() });
+      res.json({ keys, models, lanes: getLaneStatuses().filter((lane) => lane.lane !== "ultra"), cooldowns: gps() });
     } catch (error) {
       console.error("ai-provider-status", error);
       res.status(500).json({ message: "Failed to fetch provider status" });
@@ -1784,8 +1628,8 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     try {
       const requester = await storage.getUser(req.userId);
       if (requester?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Forbidden" });
-      const [usage, stabilityBalance] = await Promise.all([getApiUsageSummary(), getStabilityBalance()]);
-      res.json({ usage, stabilityBalance });
+      const usage = await getApiUsageSummary();
+      res.json({ usage });
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch API usage" });
     }
@@ -1941,7 +1785,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       const tier = req.params.tier;
       const VALID_TIERS = ['free', 'pro'];
       if (!VALID_TIERS.includes(tier)) {
-        return res.status(400).json({ message: "Invalid tier — must be free, pro, or premium" });
+        return res.status(400).json({ message: "Invalid tier — must be free or pro" });
       }
       const dailyAdd = Number(req.body.dailyAdd);
       const maxBalance = Number(req.body.maxBalance);
@@ -2353,7 +2197,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       if (!prompt?.trim()) return res.status(400).json({ message: "Prompt is required" });
       const user = await storage.getUser(userId);
       const tier = (user as any)?.subscriptionTier || 'free';
-      if (tier === 'free' && user?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Website Builder is available on Pro and Premium plans.", error: "TIER_LOCKED", requiredTier: "pro" });
+      if (tier !== 'pro' && user?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Website Builder is available on Pro.", error: "TIER_LOCKED", requiredTier: "pro" });
       const gate = await checkCreditGate(userId, user?.email, tier, 10, "Website generation");
       if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
       const generated = await generateWebsiteWithGemini(prompt);
@@ -2415,7 +2259,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── NEW WEBSITE BUILDER ENDPOINTS ─────────────────────────────────────────
 
-  app.get('/api/website/apps', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/apps', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const apps = await storage.getAppProjects(userId);
@@ -2426,7 +2270,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.get('/api/website/apps/:id', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/apps/:id', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const app = await storage.getAppProject(req.params.id);
@@ -2439,7 +2283,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.post('/api/website/generate', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/website/generate', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { prompt, mode = 'plan' } = req.body;
@@ -2450,7 +2294,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       const tier = (user as any)?.subscriptionTier || 'free';
       if (mode === 'build' && tier === 'free' && user?.email !== REAL_ADMIN_EMAIL) {
         return res.status(403).json({
-          message: "Build mode is available on Pro and Premium plans.",
+          message: "Build mode is available on Pro.",
           error: "TIER_LOCKED",
           requiredTier: "pro"
         });
@@ -2482,7 +2326,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.patch('/api/website/apps/:id', supabaseAuth, async (req: any, res: Response) => {
+  app.patch('/api/website/apps/:id', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { id } = req.params;
@@ -2498,7 +2342,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.delete('/api/website/apps/:id', supabaseAuth, async (req: any, res: Response) => {
+  app.delete('/api/website/apps/:id', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { id } = req.params;
@@ -2513,7 +2357,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.get('/api/website/favorites', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/favorites', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const favorites = await storage.getFavoriteAppProjects(userId);
@@ -2526,7 +2370,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── TEMPLATES ──────────────────────────────────────────────────────────────
 
-  app.get('/api/website/templates', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/templates', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const { category } = req.query;
       const templates = await storage.getTemplates(category as string);
@@ -2537,7 +2381,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.post('/api/website/templates', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/website/templates', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { appId, title, description, category, isPublic } = req.body;
@@ -2567,7 +2411,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── DEPLOYMENT ─────────────────────────────────────────────────────────────
 
-  app.post('/api/website/deploy/:appId', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/website/deploy/:appId', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { appId } = req.params;
@@ -2593,7 +2437,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     }
   });
 
-  app.get('/api/website/deployments/:appId', supabaseAuth, async (req: any, res: Response) => {
+  app.get('/api/website/deployments/:appId', supabaseAuth, requireProEntitlement, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const { appId } = req.params;
@@ -2730,21 +2574,31 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   });
 
   app.post('/api/study-plans/generate', supabaseAuth, async (req: any, res: Response) => {
+    let trialAccess: { allowed: boolean; isTrial: boolean; resetsAt: string | null } | null = null;
     try {
       const { subjects, examType, deadline, hoursPerDay, weakAreas, goal } = req.body;
       if (!subjects || subjects.length === 0) return res.status(400).json({ message: "Subjects are required" });
+      trialAccess = await consumeFreeFeatureTrial(req.userId, "study_plan_generation", "Study Plan", "book-open");
+      if (!trialAccess.allowed) return res.status(402).json({ error: "FREE_TRIAL_EXHAUSTED", message: "Your free Study Plan generations are used. Subscribe to Pro for expanded access or wait for the reset.", resetsAt: trialAccess.resetsAt });
       const daysUntilDeadline = deadline ? Math.ceil((new Date(deadline).getTime() - Date.now()) / (1000 * 60 * 60 * 24)) : 30;
-      const prompt = `Generate a detailed study plan for a student preparing for ${examType || 'exams'}.\n\nSubjects: ${subjects.join(', ')}\nDays available: ${daysUntilDeadline} days\nStudy hours per day: ${hoursPerDay || 3} hours\n${weakAreas?.length ? `Weak areas: ${weakAreas.join(', ')}` : ''}\n${goal ? `Goal: ${goal}` : ''}\n\nRespond in JSON format: { "title": "...", "summary": "...", "days": [...], "tips": [...], "weeklyGoals": [...] }`;
-      const aiResponse = await chatWithGemini([{ role: "system", content: "You are an expert educational planner. Always respond with valid JSON." }, { role: "user", content: prompt }]);
-      let schedule;
-      try {
-        const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
-        schedule = jsonMatch ? JSON.parse(jsonMatch[0]) : { title: `Study Plan for ${subjects.join(', ')}`, days: subjects.map((subj: string, i: number) => ({ day: i + 1, date: `Day ${i + 1}`, subjects: [subj], topics: [`${subj} fundamentals`], duration: hoursPerDay || 3, activities: ["Study", "Practice", "Review"], focus: "Core concepts" })), tips: ["Stay consistent", "Take breaks"], weeklyGoals: ["Complete all topics"] };
-      } catch (parseError) {
-        schedule = { title: `Study Plan for ${subjects.join(', ')}`, days: subjects.map((subj: string, i: number) => ({ day: i + 1, date: `Day ${i + 1}`, subjects: [subj], topics: [`${subj} fundamentals`], duration: hoursPerDay || 3, activities: ["Study", "Practice", "Review"], focus: "Core concepts" })), tips: ["Stay consistent"], weeklyGoals: ["Complete all topics"] };
-      }
-      res.json(await storage.createStudyPlan({ userId: req.userId, title: schedule.title, subjects, examType, deadline: deadline ? new Date(deadline) : null, hoursPerDay, weakAreas, schedule, progress: { completedDays: 0, totalDays: schedule.days?.length || 0 } }));
-    } catch (error) { res.status(500).json({ message: "Failed to generate study plan" }); }
+      const prompt = `Generate a detailed study plan for a student preparing for ${examType || "exams"}.\n\nSubjects: ${subjects.join(", ")}\nDays available: ${daysUntilDeadline} days\nStudy hours per day: ${hoursPerDay || 3} hours\n${weakAreas?.length ? `Weak areas: ${weakAreas.join(", ")}` : ""}\n${goal ? `Goal: ${goal}` : ""}\n\nRespond in JSON with title, summary, days, tips and weeklyGoals.`;
+      const aiResponse = await chatWithGemini([
+        { role: "system", content: "You are an expert educational planner. Always respond with valid JSON." },
+        { role: "user", content: prompt },
+      ]);
+      const first = aiResponse.indexOf("{");
+      const last = aiResponse.lastIndexOf("}");
+      const parsed = first >= 0 && last > first ? JSON.parse(aiResponse.slice(first, last + 1)) : null;
+      if (!parsed || !Array.isArray(parsed.days)) throw new Error("The study-plan model returned invalid JSON.");
+      return res.json(await storage.createStudyPlan({
+        userId: req.userId, title: parsed.title || `Study Plan for ${subjects.join(", ")}`, subjects, examType,
+        deadline: deadline ? new Date(deadline) : null, hoursPerDay, weakAreas, schedule: parsed,
+        progress: { completedDays: 0, totalDays: parsed.days.length },
+      }));
+    } catch (error) {
+      if (trialAccess?.isTrial && trialAccess.resetsAt) await releaseFeatureTrial(req.userId, "study_plan_generation", trialAccess.resetsAt);
+      return res.status(500).json({ message: "Failed to generate study plan" });
+    }
   });
 
   app.patch('/api/study-plans/:id', supabaseAuth, async (req: any, res: Response) => {
@@ -2995,11 +2849,16 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   const geminiLiveWss = new WebSocketServer({ server: httpServer, path: '/ws/gemini-live' });
 
   geminiLiveWss.on('connection', (ws: WebSocket, req) => {
-    console.log('New Gemini Live WebSocket connection');
     const url = new URL(req.url || '', `http://${req.headers.host}`);
-    const userId = url.searchParams.get('userId') || 'anonymous';
-    const sessionId = url.searchParams.get('sessionId') || '';
-    handleGeminiLiveConnection(ws, userId, sessionId);
+    const ticket = url.searchParams.get('ticket') || '';
+    const auth = verifyWebSocketTicket(ticket);
+    if (!auth) {
+      console.warn("Rejected unauthenticated Gemini Live WebSocket handshake");
+      ws.close(4401, "Unauthorized");
+      return;
+    }
+    const chatSessionId = url.searchParams.get('sessionId') || '';
+    handleGeminiLiveConnection(ws, auth.userId, chatSessionId);
   });
 
   wss.on('connection', (ws: WebSocket) => {
@@ -3178,35 +3037,123 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── LIVE AI ROUTES ─────────────────────────────────────────────────────────
 
-  app.post('/api/live-ai/voice-start', supabaseAuth, async (req: any, res: Response) => {
+  // A short-lived, signed ticket authenticates the browser WebSocket without trusting a userId query parameter.
+  app.post('/api/live-ai/ws-ticket', supabaseAuth, async (req: any, res: Response) => {
     try {
-      const userId = req.userId;
-      const user = await storage.getUser(userId);
-      if (user?.email !== REAL_ADMIN_EMAIL) {
-        const tier = (user as any)?.subscriptionTier || 'free';
-        // Live AI voice was previously credit-balance gated only — nothing
-        // checked subscriptionTier, so a Free-tier user with unspent daily
-        // credits could use it despite Free not being an intended voice tier.
-        if (tier !== 'pro' && tier !== 'premium') {
-          return res.status(403).json({
-            message: "Live AI voice calls are available on Pro and Premium plans. Upgrade to start a voice session.",
-            error: "TIER_LOCKED",
-            requiredTier: "pro",
-          });
+      return res.json({ ticket: createWebSocketTicket(req.userId), expiresInSeconds: 60 });
+    } catch (error) {
+      logAdminError("live-ai-ws-ticket", error);
+      return res.status(503).json({ message: "Live AI connection authentication is unavailable." });
+    }
+  });
+
+  app.post('/api/live-ai/voice-start', supabaseAuth, async (req: any, res: Response) => {
+    const userId = req.userId;
+    let trialFeature: "live_ai" | null = null;
+    let trialResetsAt: string | null = null;
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
+      const user: any = await storage.getUser(userId);
+      const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
+      const storedTier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const activePro = storedTier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+
+      if (!isAdminUser && !activePro) {
+        const trial = await consumeFeatureTrial(userId, "live_ai");
+        if (trial.allowed) {
+          trialFeature = "live_ai";
+          trialResetsAt = trial.resetsAt;
+        } else {
+          trialResetsAt = trial.resetsAt;
+          if (trial.resetsAt && await claimTrialResetNotice(userId, "live_ai", trial.resetsAt)) {
+            await storage.createNotification({
+              userId, type: "system", title: "Your free Live AI sessions are used",
+              message: `Your three free Live AI sessions reset on ${new Date(trial.resetsAt).toLocaleDateString("en-NG")}. Buy credits to continue before then.`,
+              icon: "mic", actionUrl: "/pricing",
+            } as any).catch(() => {});
+          }
+          const credits = await getOrCreateCredits(userId, "free");
+          if (credits.balance < 1) {
+            return res.status(402).json({
+              error: "LIVE_AI_TRIAL_EXHAUSTED",
+              message: "Your three free Live AI sessions have been used. Buy credits to continue.",
+              balance: credits.balance,
+              resetsAt: trial.resetsAt,
+            });
+          }
         }
-        const credits = await getOrCreateCredits(userId, tier);
-        if (credits.balance < 20) {
-          return res.status(402).json({
-            message: "You need at least 20 credits to start a voice session. Please top up.",
-            error: "INSUFFICIENT_CREDITS",
-            balance: credits.balance,
-          });
+      } else if (!isAdminUser) {
+        const credits = await getOrCreateCredits(userId, "pro");
+        if (credits.balance < 1) {
+          return res.status(402).json({ error: "INSUFFICIENT_CREDITS", message: "Live AI uses credits per processed turn. Please top up.", balance: credits.balance });
         }
       }
-      res.status(201).json(await storage.createVoiceConversation({ userId: req.userId }));
+
+      const conversation: any = await storage.createVoiceConversation({ userId });
+      const sessionId = String(conversation?.id || "");
+      if (!sessionId) throw new Error("Voice conversation did not return a session ID");
+      const { error } = await supabaseAdmin.from("live_ai_session_billing").insert({
+        session_id: sessionId, user_id: userId, is_trial: !!trialFeature, trial_resets_at: trialResetsAt,
+      });
+      if (error) throw error;
+      return res.status(201).json({ ...conversation, billing: { isTrial: !!trialFeature, resetsAt: trialResetsAt, perTurnSimple: 1, perTurnTool: 5 } });
     } catch (error) {
+      if (trialFeature && trialResetsAt) await releaseFeatureTrial(userId, trialFeature, trialResetsAt);
       console.error("Error starting voice conversation:", error);
-      res.status(500).json({ message: "Failed to start voice conversation" });
+      return res.status(500).json({ message: "Failed to start voice conversation" });
+    }
+  });
+
+  app.post('/api/live-ai/turn', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      const turnId = String(req.body?.turnId || "").trim();
+      const processed = req.body?.processed === true;
+      const usedTool = req.body?.usedTool === true;
+      if (!sessionId || !turnId || turnId.length > 128 || !processed) {
+        return res.status(400).json({ error: "INVALID_TURN", message: "A successfully processed user turn and unique turn ID are required." });
+      }
+      const { data: session, error } = await supabaseAdmin.from("live_ai_session_billing")
+        .select("is_trial, ended_at")
+        .eq("session_id", sessionId).eq("user_id", req.userId).maybeSingle();
+      if (error) throw error;
+      if (!session) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
+      if (session.ended_at) return res.status(409).json({ error: "SESSION_ENDED" });
+      if (session.is_trial) return res.json({ charged: 0, trial: true, balance: (await getOrCreateCredits(req.userId, "free")).balance });
+
+      const amount = usedTool ? 5 : 1;
+      const reference = `live-ai-turn:${sessionId}:${turnId}`;
+      try {
+        const balanceAfter = await deductCredits(req.userId, amount, reference, usedTool ? "live_ai_tool_turn" : "live_ai_simple_turn");
+        return res.json({ charged: amount, trial: false, balance: balanceAfter });
+      } catch (debitError: any) {
+        if (/insufficient credits/i.test(String(debitError?.message || debitError))) {
+          const balance = await getOrCreateCredits(req.userId, "free");
+          return res.status(402).json({ error: "INSUFFICIENT_CREDITS", required: amount, balance: balance.balance });
+        }
+        throw debitError;
+      }
+    } catch (error) {
+      logAdminError("live-ai-turn-billing", error);
+      return res.status(500).json({ message: "Could not settle Live AI turn." });
+    }
+  });
+
+  app.post('/api/live-ai/voice-end', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      if (!sessionId) return res.status(400).json({ error: "SESSION_ID_REQUIRED" });
+      const { error } = await supabaseAdmin.from("live_ai_session_billing")
+        .update({ ended_at: new Date().toISOString() })
+        .eq("session_id", sessionId).eq("user_id", req.userId);
+      if (error) throw error;
+      return res.json({ success: true });
+    } catch (error) {
+      logAdminError("live-ai-end", error);
+      return res.status(500).json({ message: "Could not end Live AI session." });
     }
   });
 
@@ -3499,21 +3446,24 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   // ─── CBT MODE ───────────────────────────────────────────────────────────────
 
   app.post('/api/cbt/generate-questions', supabaseAuth, async (req: any, res: Response) => {
+    let trialAccess: { allowed: boolean; isTrial: boolean; resetsAt: string | null } | null = null;
     try {
       const { examType, subject, count = 250 } = req.body;
       const userId = req.userId;
-      if (!examType || !subject) return res.status(400).json({ message: 'Exam type and subject required' });
-      const user = await storage.getUser(userId);
-      const tier = (user as any)?.subscriptionTier || 'free';
-      const gate = await checkCreditGate(userId, user?.email, tier, 5, "CBT question generation");
-      if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
-      console.log(`📚 Generating ${count} questions for ${subject} (${examType})...`);
-      const questions = await generateQuestionsWithLENORY(examType, subject, Math.min(count, 250));
-      if (user?.email !== REAL_ADMIN_EMAIL) await deductCredits(userId, 5);
-      res.json({ questions });
+      if (!examType || !subject) return res.status(400).json({ message: "Exam type and subject required" });
+      trialAccess = await consumeFreeFeatureTrial(userId, "cbt_generation", "CBT question", "graduation-cap");
+      if (!trialAccess.allowed) return res.status(402).json({ error: "FREE_TRIAL_EXHAUSTED", message: "Your free CBT question generations are used. Subscribe to Pro for expanded access or wait for the reset.", resetsAt: trialAccess.resetsAt });
+      const user: any = await storage.getUser(userId);
+      const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const activePro = user?.email === REAL_ADMIN_EMAIL || (tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now())));
+      const safeCount = Math.min(Math.max(1, Number(count) || 1), activePro ? 250 : 20);
+      const questions = await generateQuestionsWithLENORY(examType, subject, safeCount);
+      return res.json({ questions, freeTrial: trialAccess.isTrial, maxQuestions: activePro ? 250 : 20 });
     } catch (error: any) {
+      if (trialAccess?.isTrial && trialAccess.resetsAt) await releaseFeatureTrial(req.userId, "cbt_generation", trialAccess.resetsAt);
       console.error("Question generation error:", error);
-      res.status(500).json({ message: error?.message || 'Failed to generate questions' });
+      return res.status(500).json({ message: error?.message || "Failed to generate questions" });
     }
   });
 
@@ -3609,10 +3559,19 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   app.post('/api/projects', supabaseAuth, async (req: any, res: Response) => {
     try {
       const { name, description } = req.body;
+      const user: any = await storage.getUser(req.userId);
+      const tier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
+      const expiry = user?.subscriptionExpiresAt ? new Date(user.subscriptionExpiresAt).getTime() : null;
+      const activePro = tier === "pro" && (expiry === null || (Number.isFinite(expiry) && expiry > Date.now()));
+      const projectLimit = user?.email === REAL_ADMIN_EMAIL || activePro ? 20 : 5;
+      const existingProjects = await storage.getProjectsByUser(req.userId);
       const clientOperationId = String(req.headers['idempotency-key'] || req.headers['x-lenory-offline-operation'] || '');
       if (clientOperationId) {
-        const existing = (await storage.getProjectsByUser(req.userId)).find((item: any) => item.clientOperationId === clientOperationId);
+        const existing = existingProjects.find((item: any) => item.clientOperationId === clientOperationId);
         if (existing) return res.json(existing);
+      }
+      if (existingProjects.length >= projectLimit) {
+        return res.status(403).json({ error: "PROJECT_LIMIT_REACHED", message: `Your ${tier === "pro" ? "Pro" : "Free"} account allows ${projectLimit} projects. Upgrade to Pro for 20 projects.`, limit: projectLimit });
       }
       const project = await storage.createProject({ userId: req.userId, name, description, clientOperationId: clientOperationId || undefined } as any);
       res.json(project);
@@ -3828,27 +3787,28 @@ ${EXAM_BOOKLET_MODE_PROMPT}
   // One place that applies a paid plan. Safe to call from the redirect check, the webhook and the
   // background sync: the plan is always (re)applied, credits are added only ONCE per payment reference.
   const applyTierUpgrade = async (userId: string, tierId: string, reference: string, customerEmail?: string): Promise<boolean> => {
-    if (tierId !== "pro") return false; // Premium is retired for new V1 purchases.
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    const claimed = await tryClaimReference(reference, "tier_upgrade", userId, 0);
-    if (!claimed) {
-      // A webhook and browser callback may race. A previously applied,
-      // still-active Pro subscription is success; never extend it again for
-      // the same payment reference.
-      const current = await storage.getUser(userId);
-      const stillActive = current?.subscriptionTier === "pro" &&
-        (!current.subscriptionExpiresAt || new Date(current.subscriptionExpiresAt) > new Date());
-      return !!stillActive;
+    if (tierId !== "pro" || !supabaseAdmin) return false;
+    try {
+      const { data, error } = await supabaseAdmin.rpc("apply_pro_purchase", {
+        p_user_id: userId,
+        p_reference: reference,
+      });
+      if (error) {
+        logAdminError("payments-pro-atomic-apply", error);
+        return false;
+      }
+      const result = Array.isArray(data) ? data[0] : data;
+      const applied = result === "applied" || result === "duplicate";
+      if (applied && customerEmail) {
+        // Customer email is ancillary; the Pro entitlement and idempotency row
+        // have already committed atomically in Postgres.
+        await storage.updateUser(userId, { paystackCustomerId: customerEmail } as any).catch(() => {});
+      }
+      return applied;
+    } catch (error) {
+      logAdminError("payments-pro-atomic-apply", error);
+      return false;
     }
-    const updated = await storage.updateUser(userId, { subscriptionTier: tierId, subscriptionExpiresAt: expiresAt, ...(customerEmail ? { paystackCustomerId: customerEmail } : {}) } as any);
-    const persisted = !!updated && (updated as any).subscriptionTier === tierId;
-    if (!persisted) {
-      await releasePaymentReference(reference, "tier_upgrade", userId);
-      logAdminError("payments", `subscriptionTier did NOT persist for user ${userId} -> ${tierId} (ref ${reference})`);
-    }
-    // Pro is a feature subscription, not a credit bundle. The shared wallet
-    // remains separate and only receives credits through explicit purchases/grants.
-    return persisted;
   };
   // Payments we started but have not confirmed yet (covers a missed webhook or a broken redirect)
   const pendingPayments = async (userId: string) => (await storage.getMemoryEntriesByUser(userId)).filter((r: any) => r.type === "payment_pending");
@@ -3863,9 +3823,9 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         const age = Date.now() - new Date(row.createdAt || row.data?.at || Date.now()).getTime();
         let v: any;
         try { v = await verifyPayment(ref); } catch { continue; }
-        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId) {
-          const ok = await applyTierUpgrade(userId, v.data.metadata.tierId, ref, v.data.customer?.email);
-          if (ok) { applied = v.data.metadata.tierId; await storage.deleteMemoryEntry(userId, row.id); }
+        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId === "pro" && v.data.currency === "NGN" && Number(v.data.amount) === 500000) {
+          const ok = await applyTierUpgrade(userId, "pro", ref, v.data.customer?.email);
+          if (ok) { applied = "pro"; await storage.deleteMemoryEntry(userId, row.id); }
         } else if (age > 3 * 86400_000 || v?.data?.status === "failed" || v?.data?.status === "abandoned") {
           await storage.deleteMemoryEntry(userId, row.id);
         }
@@ -3924,11 +3884,14 @@ ${EXAM_BOOKLET_MODE_PROMPT}
         // never a client-supplied value — otherwise a user could claim any tier for any payment.
         const verifiedTierId = paystackResponse.data.metadata?.tierId;
         const verifiedUserId = paystackResponse.data.metadata?.userId;
-        if (!verifiedTierId || verifiedUserId !== userId) {
-          return res.status(403).json({ message: "This payment reference doesn't match your account or plan." });
+        if (verifiedTierId !== "pro" || verifiedUserId !== userId) {
+          return res.status(403).json({ message: "This payment reference doesn't match your account or the V1 Pro plan." });
+        }
+        if (paystackResponse.data.currency !== "NGN" || Number(paystackResponse.data.amount) !== 500000) {
+          return res.status(400).json({ message: "The verified payment amount or currency does not match Pro (₦5,000)." });
         }
         const persisted = await applyTierUpgrade(userId, verifiedTierId, reference, paystackResponse.data.customer?.email);
-        if (!persisted) return res.status(500).json({ message: "Payment verified but upgrade failed to save. Contact support with your reference." });
+        if (!persisted) return res.status(503).json({ message: "Payment verified, but the subscription could not be committed yet. Retry verification with your reference." });
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
         res.json({ success: true, message: "Subscription activated", tier: verifiedTierId });
       } else {
@@ -3944,73 +3907,70 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   app.post('/api/webhooks/paystack', async (req: any, res: Response) => {
     try {
-      const crypto = await import('crypto');
+      const crypto = await import("crypto");
       const secret = process.env.PAYSTACK_SECRET_KEY;
-      const signature = req.headers['x-paystack-signature'];
-      if (!secret) {
-        console.error("Paystack webhook received but PAYSTACK_SECRET_KEY is not set");
-        return res.status(500).send("Not configured");
-      }
+      const signature = String(req.headers["x-paystack-signature"] || "");
+      if (!secret) return res.status(500).send("Not configured");
       if (!req.rawBody) {
         logAdminError("paystack-webhook", "Missing rawBody — signature cannot be verified");
         return res.status(400).send("Bad request");
       }
-      const expectedSignature = crypto
-        .createHmac('sha512', secret)
-        .update(req.rawBody)
-        .digest('hex');
-      if (expectedSignature !== signature) {
-        logAdminError("paystack-webhook", `Signature mismatch — possible spoofed request from ${req.ip}`);
+      const expected = crypto.createHmac("sha512", secret).update(req.rawBody).digest();
+      const supplied = Buffer.from(signature, "hex");
+      if (supplied.length !== expected.length || !crypto.timingSafeEqual(expected, supplied)) {
+        logAdminError("paystack-webhook", "Signature mismatch — request rejected");
         return res.status(401).send("Invalid signature");
       }
-      res.status(200).send("OK");
-      const event = req.body;
+
+      const event = req.body || {};
       if (event.event === "charge.success") {
-        const meta = event.data.metadata || {};
+        const data = event.data || {};
+        const meta = data.metadata || {};
         const { userId, tierId, type, creditAmount } = meta;
-        const reference = event.data.reference;
+        const reference = String(data.reference || "");
+        if (!reference) return res.status(400).send("Missing payment reference");
+        if (data.status !== "success" || data.currency !== "NGN") return res.status(400).send("Invalid payment status or currency");
 
         if (type === "credit_topup") {
-          // Credit top-up purchase — previously NOT handled by the webhook
-          // at all (only tier upgrades were), meaning the ONLY thing that
-          // ever credited a top-up was the browser landing back on
-          // /api/credits/topup/callback. If that redirect never completes
-          // (closed tab, dropped connection — common on mobile), the user
-          // paid and got nothing, with no server-side fallback.
-          if (!userId || !creditAmount) {
-            logAdminError("paystack-webhook", `credit_topup missing metadata: ${JSON.stringify(meta)}`);
-            return;
+          const packCredits = Number(creditAmount);
+          const allowedPacks = [10, 25, 50, 100];
+          const expectedKobo = packCredits * 100 * 100;
+          if (!userId || !allowedPacks.includes(packCredits) || Number(data.amount) !== expectedKobo) {
+            logAdminError("paystack-webhook", "Credit top-up metadata/amount did not match the approved pack catalogue");
+            return res.status(400).send("Invalid top-up metadata or amount");
           }
-          const claimed = await tryClaimReference(reference, "credit_topup", userId, Number(creditAmount));
-          if (!claimed) {
-            console.log(`Paystack webhook: credit_topup ${reference} already processed (likely by the callback), skipping.`);
-            return;
-          }
-          const user = await storage.getUser(userId);
-          const tier = (user as any)?.subscriptionTier || "free";
-          await getOrCreateCredits(userId, tier);
-          await addCredits(userId, Number(creditAmount), tier, true);
-          console.log(`✅ Paystack webhook: user ${userId} topped up ${creditAmount} credits (ref: ${reference})`);
-          return;
+          const targetUser = await storage.getUser(userId);
+          if (!targetUser) return res.status(404).send("Account not found");
+          // The unique wallet-ledger reference is the idempotency guard. The balance
+          // mutation and ledger row commit atomically in Postgres.
+          await addCredits(userId, packCredits, targetUser.subscriptionTier || "free", true, {
+            eventType: "credit_purchase",
+            reference: `paystack:${reference}`,
+            paymentReference: reference,
+            feature: "credit_topup",
+            metadata: { packCredits, amountKobo: expectedKobo, currency: "NGN" },
+          });
+          return res.status(200).send("OK");
         }
 
-        if (!userId || !tierId) {
-          logAdminError("paystack-webhook", `charge.success missing metadata: ${JSON.stringify(meta)}`);
-          return;
+        if (tierId !== "pro" || !userId || Number(data.amount) !== 500000) {
+          logAdminError("paystack-webhook", "Pro payment metadata/amount did not match the approved ₦5,000 plan");
+          return res.status(400).send("Invalid Pro payment metadata or amount");
         }
-        await applyTierUpgrade(userId, tierId, reference, event.data.customer?.email);
+        const targetUser = await storage.getUser(userId);
+        if (!targetUser) return res.status(404).send("Account not found");
+        const applied = await applyTierUpgrade(userId, "pro", reference, data.customer?.email);
+        if (!applied) return res.status(503).send("Subscription application failed; retry webhook");
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
-        console.log(`Paystack webhook: user ${userId} upgraded to ${tierId}`);
-      } else if (event.event === "subscription.disable" || event.event === "subscription.not_renew") {
-        const { userId } = event.data.metadata || event.data || {};
-        if (userId) {
-          await storage.updateUser(userId, { subscriptionTier: "free" } as any);
-          console.log(`Paystack webhook: user ${userId} downgraded to free (${event.event})`);
-        }
+        return res.status(200).send("OK");
       }
+
+      // LENORY Pro is a one-time 30-day purchase, not a recurring Paystack subscription.
+      // Ignore legacy recurring-subscription callbacks; expiry is enforced from our own timestamp.
+      return res.status(200).send("OK");
     } catch (error) {
       logAdminError("paystack-webhook", error);
-      if (!res.headersSent) res.status(500).send("Error");
+      return res.status(503).send("Payment processing unavailable; retry webhook");
     }
   });
 
@@ -4051,13 +4011,13 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     try {
       const userId = req.userId;
       const { targetTier } = req.body;
-      const VALID_TIERS = ['free', 'pro', 'premium'];
+      const VALID_TIERS = ['free', 'pro'];
       if (!VALID_TIERS.includes(targetTier)) {
         return res.status(400).json({ message: "Invalid target tier" });
       }
       const user = await storage.getUser(userId);
       const currentTier = user?.subscriptionTier || 'free';
-      const tierRank: Record<string, number> = { free: 0, pro: 1, premium: 2 };
+      const tierRank: Record<string, number> = { free: 0, pro: 1, premium: 1 };
       if ((tierRank[targetTier] ?? 0) >= (tierRank[currentTier] ?? 0)) {
         return res.status(400).json({ message: "Use the upgrade flow to move to a higher tier" });
       }
@@ -4140,61 +4100,60 @@ ${EXAM_BOOKLET_MODE_PROMPT}
     try {
       const userId = req.userId;
       const user = await storage.getUser(userId);
-      const { amount = 10 } = req.body;
-      const nairaAmount = amount * 100;
-      const paystackKey = process.env.PAYSTACK_SECRET_KEY;
-      if (!paystackKey) return res.status(500).json({ error: "Payment not configured" });
-      const response = await fetch('https://api.paystack.co/transaction/initialize', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${paystackKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email: user?.email || 'unknown@lenory.ai',
-          amount: nairaAmount * 100,
-          metadata: { userId, creditAmount: amount, type: 'credit_topup' },
-          callback_url: `${req.protocol}://${req.get('host')}/api/credits/topup/callback`,
-        }),
-      });
-      const data = await response.json();
-      if (data.data?.authorization_url) {
-        res.json({ authorizationUrl: data.data.authorization_url, reference: data.data.reference });
-      } else {
-        res.status(500).json({ error: "Payment initialization failed" });
+      if (!user?.email) return res.status(400).json({ error: "User email not found" });
+      const credits = Number(req.body?.amount);
+      const packs: Record<number, number> = { 10: 1000, 25: 2500, 50: 5000, 100: 10000 };
+      const nairaAmount = packs[credits];
+      if (!nairaAmount) return res.status(400).json({ error: "Choose one of the approved credit packs." });
+      const reference = `topup_${generateId()}`;
+      const initialized = await initializePayment(
+        user.email,
+        await convertNairaToKobo(nairaAmount),
+        reference,
+        { userId, creditAmount: credits, type: "credit_topup", amountNaira: nairaAmount },
+        "/api/credits/topup/callback"
+      );
+      if (!initialized.status || !initialized.data?.authorization_url) {
+        return res.status(502).json({ error: "Payment initialization failed" });
       }
+      return res.json({ authorizationUrl: initialized.data.authorization_url, reference: initialized.data.reference });
     } catch (error) {
-      res.status(500).json({ message: "Failed to initialize top-up" });
+      console.error("Credit top-up initialization failed:", error);
+      return res.status(500).json({ message: "Failed to initialize top-up" });
     }
   });
 
   app.get('/api/credits/topup/callback', async (req: Request, res: Response) => {
     try {
-      const { reference } = req.query as { reference: string };
-      const paystackKey = process.env.PAYSTACK_SECRET_KEY;
-      const verifyRes = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
-        headers: { Authorization: `Bearer ${paystackKey}` },
-      });
-      const data = await verifyRes.json();
-      if (data.data?.status === 'success') {
-        const { userId, creditAmount } = data.data.metadata;
-        // Shared with the webhook: whichever of the two gets here first
-        // credits the account; the other sees the reference already
-        // claimed and skips, so a payment is never credited twice even if
-        // both the webhook and this redirect fire for the same charge.
-        const claimed = await tryClaimReference(reference, "credit_topup", userId, Number(creditAmount));
-        if (claimed) {
-          const user = await storage.getUser(userId);
-          const tier = (user as any)?.subscriptionTier || 'free';
-          await getOrCreateCredits(userId, tier);
-          await addCredits(userId, Number(creditAmount), tier, true);
-        }
-        res.redirect('/dashboard?topup=success');
-      } else {
-        res.redirect('/pricing?topup=failed');
+      const reference = String(req.query.reference || "");
+      if (!reference) return res.redirect("/pricing?topup=failed");
+      const verification = await verifyPayment(reference);
+      if (!verification.status || verification.data?.status !== "success") {
+        return res.redirect("/pricing?topup=failed");
       }
+      const meta = verification.data.metadata || {};
+      const userId = String(meta.userId || "");
+      const credits = Number(meta.creditAmount);
+      const packs: Record<number, number> = { 10: 1000, 25: 2500, 50: 5000, 100: 10000 };
+      const nairaAmount = packs[credits];
+      const expectedKobo = nairaAmount ? nairaAmount * 100 : 0;
+      if (!userId || !nairaAmount || verification.data.currency !== "NGN" || Number(verification.data.amount) !== expectedKobo || meta.type !== "credit_topup") {
+        logAdminError("credit-topup-callback", "Verified Paystack data did not match an approved credit pack");
+        return res.redirect("/pricing?topup=verification-error");
+      }
+      const targetUser = await storage.getUser(userId);
+      if (!targetUser) return res.redirect("/pricing?topup=account-error");
+      await addCredits(userId, credits, targetUser.subscriptionTier || "free", true, {
+        eventType: "credit_purchase",
+        reference: `paystack:${reference}`,
+        paymentReference: reference,
+        feature: "credit_topup",
+        metadata: { packCredits: credits, amountKobo: expectedKobo, currency: "NGN" },
+      });
+      return res.redirect("/dashboard?topup=success");
     } catch (error) {
-      res.redirect('/pricing?topup=error');
+      logAdminError("credit-topup-callback", error);
+      return res.redirect("/pricing?topup=processing");
     }
   });
 
@@ -4249,24 +4208,35 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       const adminUser = await storage.getUser(req.userId);
       if (adminUser?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ error: "Forbidden" });
       const { userId } = req.params;
-      const { amount, action } = req.body;
+      const { amount, action, reason } = req.body || {};
+      const numericAmount = Number(amount);
+      if (!["set", "add", "deduct"].includes(action) || !Number.isSafeInteger(numericAmount) || numericAmount < 0) {
+        return res.status(400).json({ error: "Invalid wallet adjustment" });
+      }
+      if (typeof reason !== "string" || reason.trim().length < 4) {
+        return res.status(400).json({ error: "A reason is required for every manual wallet adjustment." });
+      }
       const targetUser = await storage.getUser(userId);
-      const tier = (targetUser as any)?.subscriptionTier || 'free';
+      if (!targetUser) return res.status(404).json({ error: "User not found" });
+      const tier = targetUser.subscriptionTier || "free";
       const credits = await getOrCreateCredits(userId, tier);
       let newBalance = credits.balance;
-      if (action === 'set') {
-        newBalance = Number(amount);
-        await addCredits(userId, newBalance - credits.balance, tier, true);
-      } else if (action === 'add') {
-        await addCredits(userId, Number(amount), tier, true);
-        newBalance = credits.balance + Number(amount);
-      } else if (action === 'deduct') {
-        const deducted = await deductCredits(userId, Math.min(Number(amount), credits.balance));
-        newBalance = deducted ?? Math.max(0, credits.balance - Number(amount));
+      const delta = action === "set"
+        ? numericAmount - credits.balance
+        : action === "add" ? numericAmount : -numericAmount;
+      if (delta !== 0) {
+        newBalance = await addCredits(userId, delta, tier, true, {
+          eventType: "admin_adjustment",
+          reference: `admin-adjustment:${generateId()}`,
+          feature: "admin_wallet_adjustment",
+          adminActor: req.userId,
+          metadata: { reason: reason.trim(), action },
+        });
       }
-      res.json({ success: true, balance: newBalance });
+      return res.json({ success: true, balance: newBalance });
     } catch (error) {
-      res.status(500).json({ message: "Failed to adjust credits" });
+      logAdminError("admin-wallet-adjustment", error);
+      return res.status(500).json({ message: "Failed to adjust credits" });
     }
   });
 
@@ -4524,7 +4494,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}
       }
 
       if (!streamedAny) {
-        const apiKey = process.env.OPENROUTER_API_KEY;
+        const apiKey = undefined; // OpenRouter vision fallback is disabled in V1.
         if (!apiKey) {
           failures.push("openrouter: OPENROUTER_API_KEY not configured");
         } else {
@@ -4954,62 +4924,8 @@ ${EXAM_BOOKLET_MODE_PROMPT}
 
   // ─── VIDEO GENERATION ──────────────────────────────────────────────────────
 
-  app.post('/api/video/generate', supabaseAuth, async (req: any, res: Response) => {
-    try {
-      const replicateToken = process.env.REPLICATE_API_TOKEN || process.env['Replicate api'] || process.env['REPLICATE_API'];
-      if (!replicateToken) return res.status(500).json({ error: "Video generation not configured on this server." });
-      const userId = req.userId;
-      const user = await storage.getUser(userId);
-      if ((user as any)?.subscriptionTier !== 'premium' && user?.email !== REAL_ADMIN_EMAIL) {
-        return res.status(403).json({ error: "Video generation is only available in Premium plan." });
-      }
-      const { prompt } = req.body;
-      if (!prompt) return res.status(400).json({ error: "prompt is required" });
-      if (user?.email !== REAL_ADMIN_EMAIL) {
-        const tier = (user as any)?.subscriptionTier || 'free';
-        const credits = await getOrCreateCredits(userId, tier);
-        if (credits.balance < 5) {
-          return res.status(402).json({ error: "Insufficient credits. Video generation costs 5 credits." });
-        }
-        await deductCredits(userId, 5);
-      }
-      let prediction: any;
-      try {
-        const createRes = await fetch('https://api.replicate.com/v1/models/anotherjesse/zeroscope-v2-xl/predictions', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${replicateToken}`,
-            'Content-Type': 'application/json',
-            Prefer: 'wait',
-          },
-          body: JSON.stringify({
-            input: {
-              prompt,
-              num_frames: 24,
-              fps: 8,
-              width: 576,
-              height: 320,
-              num_inference_steps: 20,
-            },
-          }),
-          signal: AbortSignal.timeout(55000),
-        });
-        prediction = await createRes.json();
-      } catch (fetchErr) {
-        logAdminError("/api/video/generate", fetchErr);
-        return res.status(500).json({ error: "Video generation timed out. Try a shorter, simpler prompt, or try again." });
-      }
-      if (prediction.error) {
-        logAdminError("/api/video/generate (replicate)", new Error(JSON.stringify(prediction.error)));
-        return res.status(500).json({ error: typeof prediction.error === 'string' ? prediction.error : "Video generation failed on Replicate's side." });
-      }
-      logApiUsage("replicate-video", userId, "/api/video/generate");
-      res.json({ id: prediction.id, status: prediction.status, output: prediction.output });
-    } catch (error) {
-      console.error('Video generation error:', error);
-      logAdminError("/api/video/generate", error);
-      res.status(500).json({ error: "Video generation failed" });
-    }
+  app.post('/api/video/generate', supabaseAuth, (_req: any, res: Response) => {
+    return res.status(410).json({ error: "VIDEO_GENERATION_V2", message: "Video generation is not included in LENORY V1." });
   });
 
   app.get('/api/video/status/:id', supabaseAuth, async (req: any, res: Response) => {
@@ -5390,7 +5306,7 @@ Omit sections that do not apply. Prefer clarity over length.`;
         // Keep Gemini as the primary formatter, but don't make a temporary Gemini
         // empty response take down the student's saved lecture transcript.
         const { chatWithLane } = await import('./aiRouter');
-        const fallbackLanes = ["fast", "ultra", "vision"] as const;
+        const fallbackLanes = ["fast", "vision"] as const;
         for (const lane of fallbackLanes) {
           try {
             const fallback = await chatWithLane([{ role: "user", content: prompt }], [], lane, true);
@@ -5525,7 +5441,7 @@ ${segmentHint}`;
       } catch (primaryError: any) {
         console.warn('[smart-note] Gemini failed; fallback lanes', primaryError?.message || primaryError);
         const { chatWithLane } = await import('./aiRouter');
-        for (const lane of ["fast", "ultra", "vision"] as const) {
+        for (const lane of ["fast", "vision"] as const) {
           try {
             const fallback = await chatWithLane([{ role: "user", content: prompt }], [], lane, true);
             raw = fallback.content;
@@ -5978,7 +5894,7 @@ ${segmentHint}`;
       const user = await storage.getUser(userId);
       const tier = (user as any)?.subscriptionTier || 'free';
       if (tier !== 'pro' && tier !== 'premium' && user?.email !== REAL_ADMIN_EMAIL) {
-        return res.status(403).json({ error: 'GitHub integration is a Premium feature' });
+        return res.status(403).json({ error: 'GitHub integration is a Pro feature' });
       }
       const { repoName, branch, path, kbFolderId } = req.body;
       if (!repoName || !path || !kbFolderId) return res.status(400).json({ error: 'repoName, path, and kbFolderId are required' });
@@ -6215,7 +6131,7 @@ ${segmentHint}`;
       if (!userId) return res.status(401).json({ error: 'Unauthorized' });
       const user = await storage.getUser(userId);
       if (user?.subscriptionTier !== 'premium' && user?.subscriptionTier !== 'pro' && user?.email !== REAL_ADMIN_EMAIL) {
-        return res.status(403).json({ error: 'Premium feature' });
+        return res.status(403).json({ error: 'Pro feature' });
       }
       const { prompt } = req.body;
       // TODO: AI generation with credits

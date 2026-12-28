@@ -7,23 +7,25 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
-import { ArrowLeft, Check, Zap, Crown, Coins, RefreshCcw, Star } from "lucide-react";
+import { ArrowLeft, Check, Zap, Coins, RefreshCcw, Star } from "lucide-react";
 
 const PRICING_TIERS = [
   {
     id: "free",
     name: "Free",
-    description: "Get started with LENORY",
+    description: "Learn and chat with approved free AI providers",
     priceNaira: 0,
-    credits: "10/day (50/month)",
+    credits: "No recurring credit allowance",
     features: [
-      "10 AI credits per day",
-      "50 credits per month max",
-      "Basic AI tutor chat",
-      "5 image generations/month",
-      "2 projects",
-      "Study memory",
-      "CBT practice",
+      "LENORY Free Mode for ordinary simple chat",
+      "5 projects",
+      "Basic Knowledge Base and learning workspace",
+      "5 CBT and 5 Study Plan generations every 28 days",
+      "3 Knowledge Base uploads per minute",
+      "3 image generations every 28 days",
+      "3 image edits every 28 days",
+      "3 Live AI sessions every 28 days",
+      "Buy credits whenever you need paid AI services",
     ],
     popular: false,
     cta: "Current Plan",
@@ -31,32 +33,32 @@ const PRICING_TIERS = [
   {
     id: "pro",
     name: "Pro",
-    description: "Serious learners & exam prep",
+    description: "Expanded learning tools and advanced workspace",
     priceNaira: 5000,
-    credits: "Credits are separate",
+    credits: "AI credits purchased separately",
     features: [
-      "30 days of Pro access",
-      "Pro-only V1 feature access",
-      "Advanced model access where enabled",
-      "Expanded workspace limits",
+      "Exactly 30 days of Pro access",
+      "LENORY Paid Mode eligibility",
+      "20 projects and expanded workspace limits",
+      "Website Builder access",
+      "Secure Automation Engine access",
+      "Full CBT and exam preparation features",
+      "Expanded Knowledge Base uploads (15 files/minute)",
       "Priority access to selected tools",
-      "Credits purchased separately",
-      "No daily or monthly credit refill",
+      "No automatic daily or monthly credits",
     ],
     popular: true,
     cta: "Get Pro",
   },
-
 ];
-
 const TOPUP_PACKS = [
   { amount: 10, naira: 1000, label: "Starter", color: "border-blue-500/30 bg-blue-500/5" },
   { amount: 25, naira: 2500, label: "Popular", color: "border-primary/50 bg-primary/5", badge: true },
   { amount: 50, naira: 5000, label: "Power Pack", color: "border-purple-500/30 bg-purple-500/5" },
-  { amount: 100, naira: 10000, label: "Pro Bundle", color: "border-amber-500/30 bg-amber-500/5" },
+  { amount: 100, naira: 10000, label: "Large", color: "border-amber-500/30 bg-amber-500/5" },
 ];
 
-const TIER_RANK: Record<string, number> = { free: 0, pro: 1, premium: 2 }; // premium remains rank-only for legacy accounts
+const TIER_RANK: Record<string, number> = { free: 0, pro: 1, premium: 1 }; // legacy Premium is displayed as Pro
 
 export default function Pricing() {
   const { user, isLoading: authLoading, refetchUser } = useAuth();
@@ -65,7 +67,8 @@ export default function Pricing() {
   const [loading, setLoading] = useState("");
   const [confirmingPayment, setConfirmingPayment] = useState(false);
 
-  const currentTier = (user as any)?.subscriptionTier || "free";
+  const storedTier = (user as any)?.subscriptionTier || "free";
+  const currentTier = storedTier === "premium" ? "pro" : storedTier;
 
   // Previously subscription upgrades had NO post-payment confirmation flow at
   // all: Paystack's callback_url was hardcoded to /marketplace (wrong page,
@@ -200,7 +203,7 @@ export default function Pricing() {
               No Subscription? No Problem.
             </div>
             <h2 className="text-2xl font-bold">Buy Credits On-Demand</h2>
-            <p className="text-muted-foreground mt-2">₦100 per credit. Use for AI chats, pictures made in chat, and more.</p>
+            <p className="text-muted-foreground mt-2">₦100 per credit. Use credits for Paid Mode chat, image tools, Live AI and other metered AI services. You see the cost before each paid task.</p>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {TOPUP_PACKS.map((pack) => (
@@ -236,10 +239,10 @@ export default function Pricing() {
         {/* Subscription Plans */}
         <div className="mb-8 text-center">
           <h2 className="text-3xl font-bold mb-2">Or Subscribe for More Power</h2>
-          <p className="text-muted-foreground">Monthly plans with higher daily credit limits</p>
+          <p className="text-muted-foreground">Pro lasts exactly 30 days. AI credits are purchased separately.</p>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-6 mb-16">
+        <div className="grid md:grid-cols-2 gap-6 mb-16">
           {PRICING_TIERS.map((tier) => (
             <Card
               key={tier.id}
@@ -256,7 +259,6 @@ export default function Pricing() {
 
               <CardHeader className="pb-4">
                 <div className="flex items-center gap-2 mb-2">
-                  {tier.id === "premium" && <Crown className="h-5 w-5 text-purple-500" />}
                   {tier.id === "pro" && <Zap className="h-5 w-5 text-blue-500" />}
                   {tier.id === "free" && <Coins className="h-5 w-5 text-muted-foreground" />}
                   <CardTitle className="text-2xl">{tier.name}</CardTitle>
@@ -267,7 +269,7 @@ export default function Pricing() {
                     <span className="text-4xl font-bold">
                       {tier.priceNaira === 0 ? "Free" : `₦${tier.priceNaira.toLocaleString()}`}
                     </span>
-                    {tier.priceNaira > 0 && <span className="text-muted-foreground">/month</span>}
+                    {tier.priceNaira > 0 && <span className="text-muted-foreground">/30 days</span>}
                   </div>
                   <div className="flex items-center gap-1.5 mt-2">
                     <Coins className="h-4 w-4 text-primary" />
@@ -331,31 +333,34 @@ export default function Pricing() {
         <div className="mb-16">
           <h2 className="text-2xl font-bold mb-6">Feature Comparison</h2>
           <div className="rounded-lg border border-primary/10 overflow-hidden">
-            <div className="grid grid-cols-4 bg-secondary/30">
+            <div className="grid grid-cols-3 bg-secondary/30">
               <div className="p-4 font-semibold border-r border-primary/10 text-sm">Feature</div>
               <div className="p-4 font-semibold border-r border-primary/10 text-sm text-center">Free</div>
-              <div className="p-4 font-semibold border-r border-primary/10 text-sm text-center text-primary">Pro</div>
-              <div className="p-4 font-semibold text-sm text-center">Premium</div>
+              <div className="p-4 font-semibold text-sm text-center text-primary">Pro</div>
             </div>
             {[
-              { feature: "Daily AI Credits", free: "10", pro: "50", premium: "150/month" },
-              { feature: "Monthly Credits", free: "50 max", pro: "1,500", premium: "Unlimited" },
-              { feature: "AI Chat", free: "Basic", pro: "Advanced", premium: "Advanced" },
-              { feature: "Image Generation", free: "5/month", pro: "50/month", premium: "Unlimited" },
-              { feature: "Website Builder", free: "No", pro: "Yes", premium: "Yes" },
-              { feature: "CBT Practice", free: "Basic", pro: "Full", premium: "Full" },
-              { feature: "Voice Features", free: "No", pro: "Yes", premium: "Yes" },
-              { feature: "Video Generation", free: "No", pro: "No", premium: "Yes" },
-              { feature: "Team Access", free: "No", pro: "No", premium: "5 users" },
+              { feature: "Ordinary simple chat", free: "Free Mode", pro: "Free or Paid Mode" },
+              { feature: "Heavy chat and tool-assisted work", free: "Paid Mode + credits", pro: "Paid Mode + credits" },
+              { feature: "Paid chat prices", free: "1 / 3 / 6 credits", pro: "1 / 3 / 6 credits" },
+              { feature: "Image generation", free: "3 trials / 28 days", pro: "Paid per model" },
+              { feature: "Image editing", free: "3 trials / 28 days", pro: "Paid per model" },
+              { feature: "Live AI", free: "3 sessions / 28 days", pro: "1 credit per simple turn; up to 5 for tools" },
+              { feature: "Projects", free: "5", pro: "20" },
+              { feature: "Website Builder", free: "Not included", pro: "Included" },
+              { feature: "Secure Automation", free: "Not included", pro: "Included" },
+              { feature: "CBT and exam preparation", free: "Limited generation", pro: "Full features" },
+              { feature: "Knowledge Base uploads", free: "3 files/minute", pro: "15 files/minute" },
+              { feature: "Automatic credit refills", free: "None", pro: "None" },
+              { feature: "Purchased credits", free: "Never expire", pro: "Never expire" },
             ].map((row, idx) => (
-              <div key={idx} className={`grid grid-cols-4 border-t border-primary/10 ${idx % 2 === 0 ? "" : "bg-secondary/10"}`}>
+              <div key={idx} className={`grid grid-cols-3 border-t border-primary/10 ${idx % 2 === 0 ? "" : "bg-secondary/10"}`}>
                 <div className="p-3 text-sm font-medium border-r border-primary/10">{row.feature}</div>
                 <div className="p-3 text-sm text-center border-r border-primary/10 text-muted-foreground">{row.free}</div>
-                <div className="p-3 text-sm text-center border-r border-primary/10 text-primary font-medium">{row.pro}</div>
-                <div className="p-3 text-sm text-center">{row.premium}</div>
+                <div className="p-3 text-sm text-center text-primary font-medium">{row.pro}</div>
               </div>
             ))}
           </div>
+          <p className="text-xs text-muted-foreground mt-3">Image prices depend on the selected model and output. LENORY shows the exact credit cost before you confirm generation or editing.</p>
         </div>
 
         {/* FAQ */}
@@ -363,10 +368,13 @@ export default function Pricing() {
           <h2 className="text-2xl font-bold mb-6">Frequently Asked Questions</h2>
           <div className="space-y-4">
             {[
-              { q: "What are credits?", a: "Credits power all AI features on LENORY. Each AI reply costs credits by mode and task (quick chat costs less than heavy work), and every picture costs credits shown in Admin settings. Pictures are made in chat. Credits refresh daily based on your plan." },
-              { q: "Do credits expire?", a: "Free plan: unused credits don't carry over the monthly limit. Pro & Premium: credits accumulate up to their limits. Purchased credits never expire." },
-              { q: "Can I change my plan anytime?", a: "Yes! Upgrade or downgrade at any time. Changes take effect immediately." },
-              { q: "What payment methods are accepted?", a: "All Paystack methods: cards, bank transfers, and mobile money." },
+              { q: "What are credits?", a: "One credit is worth ₦100. Credits pay for Paid Mode chat and other metered AI services. Simple Free Mode chat does not use credits. Paid chat costs 1 credit for simple tasks, 3 for medium tasks and 6 for heavy tasks." },
+              { q: "Do purchased credits expire?", a: "No. Purchased credits remain in your wallet until you use them, including after your Pro subscription expires." },
+              { q: "Does Pro include AI credits?", a: "No. Pro costs ₦5,000 for exactly 30 days and unlocks Pro features and Paid Mode eligibility. AI credits are purchased separately." },
+              { q: "What are the Free trials?", a: "Free accounts receive 3 image-generation trials, 3 image-editing trials and 3 Live AI sessions in separate 28-day periods. Your reset date is shown in LENORY notifications." },
+              { q: "How are images and voice charged?", a: "Image generation and editing show the selected model's exact credit cost before you confirm. Live AI costs 1 credit for a simple processed user turn and up to 5 credits when a tool or feature is used. Failed work and silence are not charged." },
+              { q: "What happens when Pro expires?", a: "Your account returns to Free entitlements. Your purchased credit balance and transaction history remain." },
+              { q: "What payment methods are accepted?", a: "Paystack supports the payment methods available at checkout, including cards and bank transfers." },
               { q: "Do you offer student discounts?", a: "Contact support@lenory.ai for special pricing for students and schools." },
             ].map((faq, idx) => (
               <div key={idx} className="p-4 rounded-lg border border-primary/10 hover-elevate">

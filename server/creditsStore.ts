@@ -20,6 +20,7 @@
 //     ('premium', 150, 450)
 //   on conflict (tier) do nothing;
 
+import { randomUUID } from "node:crypto";
 import { supabaseAdmin } from "./supabase";
 import { imageFeatureDefaults } from "./imageDefaults";
 
@@ -43,8 +44,8 @@ export interface CreditRecord {
 const WALLET_MAX_BALANCE = 2_147_483_647;
 
 export const CREDIT_TIERS: Record<string, { dailyAdd: number; maxBalance: number }> = {
-  // Free keeps its legacy refill until the one-time welcome amount is approved.
-  free: { dailyAdd: 10, maxBalance: 30 },
+  // Free users receive no recurring or welcome credits. Free-mode access is quota-based.
+  free: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE },
   // Paid tiers unlock features; credits are purchased/granted separately.
   pro: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE },
   premium: { dailyAdd: 0, maxBalance: WALLET_MAX_BALANCE }, // legacy tier only
@@ -83,9 +84,8 @@ async function loadTierConfigFromDb(): Promise<Record<string, TierLimits> | null
 // The ONLY function that should be used to read tier limits anywhere in the
 // app. DB-backed with a 30s cache, always falling back to CREDIT_TIERS.
 export async function getTierLimits(tier: string): Promise<TierLimits> {
-  // Pro (and grandfathered Premium) never receives automatic daily/monthly
-  // credit allowances. Ignore stale admin-config rows for these retired limits.
-  if (tier === "pro" || tier === "premium") return CREDIT_TIERS[tier];
+  // No tier receives automatic daily/monthly credit allowances. Ignore stale DB rows.
+  if (tier === "free" || tier === "pro" || tier === "premium") return CREDIT_TIERS[tier];
   const now = Date.now();
   if (!tierConfigCache || now - tierConfigCacheAt > TIER_CONFIG_CACHE_MS) {
     const fromDb = await loadTierConfigFromDb();
@@ -99,8 +99,9 @@ export async function getTierLimits(tier: string): Promise<TierLimits> {
 // invalidates the cache immediately so the change is visible on the very next
 // request (not after the 30s window).
 export async function setTierLimits(tier: string, dailyAdd: number, maxBalance: number): Promise<boolean> {
-  // Paid-tier credit refills are retired. Pro access and credit balance are separate.
-  if (tier === "pro" || tier === "premium") return false;
+  // Automatic refills are retired for every tier. Keep the admin API for compatibility,
+  // but reject any attempt to configure a non-zero daily allowance.
+  if (!CREDIT_TIERS[tier] || dailyAdd !== 0 || !Number.isSafeInteger(maxBalance) || maxBalance < 0) return false;
   if (!supabaseAdmin) return false;
   try {
     const { error } = await supabaseAdmin
@@ -130,6 +131,7 @@ export async function getAllTierLimits(): Promise<Record<string, TierLimits>> {
   return {
     ...CREDIT_TIERS,
     ...(tierConfigCache || {}),
+    free: CREDIT_TIERS.free,
     pro: CREDIT_TIERS.pro,
     premium: CREDIT_TIERS.premium,
   };
@@ -155,9 +157,9 @@ function fallbackGetOrCreate(userId: string, tier: string): CreditRecord {
   const limits = CREDIT_TIERS[tier] || CREDIT_TIERS.free;
   if (!emergencyFallbackStore.has(userId)) {
     emergencyFallbackStore.set(userId, {
-      balance: limits.dailyAdd,
+      balance: 0,
       monthlyUsed: 0,
-      dailyGiven: limits.dailyAdd,
+      dailyGiven: 0,
       lastDailyReset: today,
       lastMonthlyReset: monthKey(),
     });
@@ -195,8 +197,6 @@ function logSupabaseError(context: string, error: any) {
 // day has started. This is the ONLY function that should read credit state.
 export async function getOrCreateCredits(userId: string, tier: string = "free"): Promise<CreditRecord> {
   const today = todayKey();
-  const limits = await getTierLimits(tier);
-
   if (!supabaseAdmin) {
     console.warn("⚠️ Supabase unavailable — using emergency in-memory credits fallback");
     return fallbackGetOrCreate(userId, tier);
@@ -220,9 +220,9 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
         .from("user_credits")
         .insert({
           user_id: userId,
-          balance: limits.dailyAdd,
+          balance: 0,
           monthly_used: 0,
-          daily_given: limits.dailyAdd,
+          daily_given: 0,
           last_daily_reset: today,
           last_monthly_reset: monthKey(),
         })
@@ -237,27 +237,16 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
       if (!data) throw new Error("Failed to create credit record: insert returned no data");
     }
 
-    // Daily reset
+    // Daily reset is bookkeeping only. It must never write the balance column:
+    // a stale read here could otherwise overwrite a concurrent Paystack purchase
+    // or usage debit. All wallet balance changes happen through the atomic RPC.
     if (data.last_daily_reset !== today) {
       const currentMonth = monthKey();
       const isNewMonth = data.last_monthly_reset !== currentMonth;
-      const monthlyUsedSoFar = isNewMonth ? 0 : data.monthly_used;
-      // The daily top-up used to run unconditionally, every day, forever —
-      // so a free user could draw far more than their monthly allotment
-      // (e.g. 10/day × 30 days = 300 credits/month on a "30 credit" tier)
-      // at zero cost to them and real cost to us. Once they've used their
-      // tier's monthly allotment, stop topping up until the calendar month
-      // actually rolls over — balance settles at whatever's left (usually
-      // 0) instead of being silently refilled.
-      const hasHitMonthlyQuota = !isNewMonth && monthlyUsedSoFar >= limits.maxBalance;
-      const newBalance = hasHitMonthlyQuota
-        ? data.balance
-        : Math.min(data.balance + limits.dailyAdd, limits.maxBalance);
       const updated = await supabaseAdmin
         .from("user_credits")
         .update({
-          balance: newBalance,
-          daily_given: hasHitMonthlyQuota ? 0 : limits.dailyAdd,
+          daily_given: 0,
           last_daily_reset: today,
           monthly_used: isNewMonth ? 0 : data.monthly_used,
           last_monthly_reset: isNewMonth ? currentMonth : data.last_monthly_reset,
@@ -266,9 +255,7 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
         .select()
         .single();
 
-      if (updated.error) {
-        logSupabaseError("daily reset update user_credits", updated.error);
-      }
+      if (updated.error) logSupabaseError("daily bookkeeping reset user_credits", updated.error);
       data = updated.data || data;
     }
 
@@ -288,34 +275,33 @@ export async function getOrCreateCredits(userId: string, tier: string = "free"):
 // Deduct credits after a real, verified check that balance is sufficient.
 // Returns the new balance, or null if the write failed (caller should treat
 // this conservatively — we already checked balance was sufficient before acting).
-export async function deductCredits(userId: string, amount: number): Promise<number | null> {
-  if (!supabaseAdmin) {
-    const rec = emergencyFallbackStore.get(userId);
-    if (rec) { rec.balance -= amount; rec.monthlyUsed += amount; return rec.balance; }
-    return null;
-  }
+export async function deductCredits(
+  userId: string,
+  amount: number,
+  reference = `usage:${randomUUID()}`,
+  feature = "unspecified",
+): Promise<number> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error("Invalid wallet debit amount");
+  if (!supabaseAdmin) throw new Error("Wallet is unavailable; no credits were charged");
   try {
-    const { data, error } = await supabaseAdmin
-      .from("user_credits")
-      .select("balance, monthly_used")
-      .eq("user_id", userId)
-      .single();
-    if (error) logSupabaseError("select before deductCredits", error);
-    if (!data) return null;
-
-    const newBalance = data.balance - amount;
-    const { data: updated, error: updateError } = await supabaseAdmin
-      .from("user_credits")
-      .update({ balance: newBalance, monthly_used: data.monthly_used + amount, updated_at: new Date().toISOString() })
-      .eq("user_id", userId)
-      .select()
-      .single();
-    if (updateError) logSupabaseError("update in deductCredits", updateError);
-
-    return updated?.balance ?? newBalance;
+    const { data, error } = await supabaseAdmin.rpc("apply_wallet_transaction", {
+      p_user_id: userId,
+      p_amount: -amount,
+      p_event_type: "usage_debit",
+      p_reference: reference,
+      p_metadata: { product: "lenory_ai", feature },
+    });
+    if (error) {
+      logSupabaseError("atomic wallet debit", error);
+      throw new Error("Wallet debit failed; the task must not continue");
+    }
+    if (data === null || data === undefined) throw new Error("Insufficient credits");
+    const balance = Number(data);
+    if (!Number.isSafeInteger(balance) || balance < 0) throw new Error("Wallet returned an invalid balance");
+    return balance;
   } catch (e) {
-    console.error("deductCredits Supabase error:", e);
-    return null;
+    console.error("[creditsStore] atomic wallet debit failed:", e);
+    throw e instanceof Error ? e : new Error("Wallet debit failed");
   }
 }
 
@@ -329,7 +315,8 @@ export async function checkCreditGate(
   cost: number,
   featureName: string,
 ): Promise<{ allowed: boolean; balance?: number; message?: string; error?: string }> {
-  if (userEmail === "felixahuruonye@gmail.com") return { allowed: true };
+  if (userEmail === "felixahuruonye@gmail.com" || cost === 0) return { allowed: true };
+  if (!Number.isSafeInteger(cost) || cost < 0) return { allowed: false, error: "INVALID_CREDIT_COST", message: "This service has an invalid credit price." };
   const credits = await getOrCreateCredits(userId, tier);
   if (credits.balance < cost) {
     return {
@@ -345,24 +332,20 @@ export async function checkCreditGate(
 // Reset a user's monthly credit usage + restore their daily allowance (admin action).
 // Manually force a user's daily top-up right now (admin action), independent
 // of whether their calendar daily-reset window has actually elapsed.
-export async function resetDailyCredits(userId: string, tier: string): Promise<CreditRecord | null> {
-  const limits = await getTierLimits(tier);
+export async function resetDailyCredits(userId: string, _tier: string): Promise<CreditRecord | null> {
   const today = todayKey();
   if (!supabaseAdmin) {
     const rec = emergencyFallbackStore.get(userId);
     if (rec) {
-      rec.balance = Math.min(rec.balance + limits.dailyAdd, limits.maxBalance);
-      rec.dailyGiven = limits.dailyAdd;
+      rec.dailyGiven = 0;
       rec.lastDailyReset = today;
     }
     return rec || null;
   }
   try {
-    const { data: current } = await supabaseAdmin.from("user_credits").select("*").eq("user_id", userId).single();
-    const newBalance = Math.min((current?.balance || 0) + limits.dailyAdd, limits.maxBalance);
     const { data, error } = await supabaseAdmin
       .from("user_credits")
-      .update({ balance: newBalance, daily_given: limits.dailyAdd, last_daily_reset: today, updated_at: new Date().toISOString() })
+      .update({ daily_given: 0, last_daily_reset: today, updated_at: new Date().toISOString() })
       .eq("user_id", userId)
       .select()
       .single();
@@ -406,36 +389,168 @@ export async function resetMonthlyCredits(userId: string, _tier: string): Promis
 
 // Add credits (Paystack top-up, admin adjustment). Caps at the tier's maxBalance
 // unless uncapped is explicitly requested (e.g. an admin override).
-export async function addCredits(userId: string, amount: number, tier: string = "free", uncapped = false): Promise<number | null> {
-  const limits = await getTierLimits(tier);
-  if (!supabaseAdmin) {
-    const rec = emergencyFallbackStore.get(userId);
-    if (rec) { rec.balance = uncapped ? rec.balance + amount : Math.min(rec.balance + amount, limits.maxBalance); return rec.balance; }
-    return null;
-  }
+export interface WalletCreditOptions {
+  eventType?: "credit_purchase" | "admin_adjustment" | "refund" | "migration";
+  reference?: string;
+  feature?: string;
+  product?: string;
+  paymentReference?: string;
+  adminActor?: string;
+  metadata?: Record<string, unknown>;
+}
+
+// All credits enter through the same atomic wallet RPC and receive a ledger entry.
+// The legacy positional arguments remain accepted while callers are migrated.
+export async function addCredits(
+  userId: string,
+  amount: number,
+  _tier: string = "free",
+  _uncapped = false,
+  options: WalletCreditOptions = {},
+): Promise<number> {
+  if (!Number.isSafeInteger(amount) || amount === 0) throw new Error("Invalid wallet adjustment amount");
+  if (!supabaseAdmin) throw new Error("Wallet is unavailable; credits were not adjusted");
+  const reference = options.reference || `admin-adjustment:${randomUUID()}`;
+  const eventType = options.eventType || "admin_adjustment";
+  if (amount < 0 && eventType !== "admin_adjustment") throw new Error("Only an audited admin adjustment may debit the wallet through this operation");
   try {
-    const { data, error } = await supabaseAdmin
-      .from("user_credits")
-      .select("balance")
-      .eq("user_id", userId)
-      .single();
-    if (error && error.code !== "PGRST116") logSupabaseError("select before addCredits", error);
-
-    const current = data?.balance ?? 0;
-    const newBalance = uncapped ? current + amount : Math.min(current + amount, limits.maxBalance);
-    const { data: updated, error: upsertError } = await supabaseAdmin
-      .from("user_credits")
-      .upsert({ user_id: userId, balance: newBalance, updated_at: new Date().toISOString() })
-      .select()
-      .single();
-    if (upsertError) logSupabaseError("upsert in addCredits", upsertError);
-
-    return updated?.balance ?? newBalance;
+    const { data, error } = await supabaseAdmin.rpc("apply_wallet_transaction", {
+      p_user_id: userId,
+      p_amount: amount,
+      p_event_type: eventType,
+      p_reference: reference,
+      p_metadata: {
+        product: options.product || "lenory_ai",
+        feature: options.feature || "wallet_credit",
+        payment_reference: options.paymentReference || null,
+        admin_actor: options.adminActor || null,
+        ...(options.metadata || {}),
+      },
+    });
+    if (error) {
+      logSupabaseError("atomic wallet credit", error);
+      throw new Error("Wallet credit failed; no balance was changed");
+    }
+    const balance = Number(data);
+    if (!Number.isSafeInteger(balance) || balance < 0) throw new Error("Wallet returned an invalid balance");
+    return balance;
   } catch (e) {
-    console.error("addCredits Supabase error:", e);
-    return null;
+    console.error("[creditsStore] atomic wallet credit failed:", e);
+    throw e instanceof Error ? e : new Error("Wallet credit failed");
   }
 }
+export async function hasPurchasedCreditPack(userId: string, minimumCredits: number): Promise<boolean> {
+  if (!supabaseAdmin || !Number.isSafeInteger(minimumCredits) || minimumCredits < 1) return false;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("wallet_ledger")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("event_type", "credit_purchase")
+      .gte("amount", minimumCredits)
+      .limit(1);
+    if (error) { logSupabaseError("credit pack entitlement lookup", error); return false; }
+    return !!data?.length;
+  } catch (error) {
+    console.error("[creditsStore] hasPurchasedCreditPack failed:", error);
+    return false;
+  }
+}
+
+export type TrialFeature = "image_generation" | "image_edit" | "live_ai" | "cbt_generation" | "study_plan_generation";
+export interface TrialUsageResult { allowed: boolean; usedCount: number; resetsAt: string | null }
+export interface TrialConfig { feature: TrialFeature; freeLimit: number; windowDays: number; enabled: boolean }
+
+export const DEFAULT_TRIAL_CONFIG: TrialConfig[] = [
+  { feature: "image_generation", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "image_edit", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "live_ai", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "cbt_generation", freeLimit: 5, windowDays: 28, enabled: true },
+  { feature: "study_plan_generation", freeLimit: 5, windowDays: 28, enabled: true },
+];
+
+export async function consumeFeatureTrial(userId: string, feature: TrialFeature): Promise<TrialUsageResult> {
+  if (!supabaseAdmin) return { allowed: false, usedCount: 0, resetsAt: null };
+  try {
+    const { data, error } = await supabaseAdmin.rpc("consume_feature_trial", {
+      p_user_id: userId,
+      p_feature: feature,
+    });
+    if (error) {
+      logSupabaseError("consume feature trial", error);
+      return { allowed: false, usedCount: 0, resetsAt: null };
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      allowed: row?.allowed === true,
+      usedCount: Number(row?.used_count || 0),
+      resetsAt: row?.resets_at || null,
+    };
+  } catch (error) {
+    console.error("[creditsStore] consumeFeatureTrial failed:", error);
+    return { allowed: false, usedCount: 0, resetsAt: null };
+  }
+}
+
+export async function releaseFeatureTrial(userId: string, feature: TrialFeature, resetsAt: string | null): Promise<boolean> {
+  if (!supabaseAdmin || !resetsAt) return false;
+  try {
+    const { data, error } = await supabaseAdmin.rpc("release_feature_trial", {
+      p_user_id: userId, p_feature: feature, p_resets_at: resetsAt,
+    });
+    if (error) { logSupabaseError("release feature trial", error); return false; }
+    return data === true;
+  } catch (error) {
+    console.error("[creditsStore] releaseFeatureTrial failed:", error);
+    return false;
+  }
+}
+
+export async function claimTrialResetNotice(userId: string, feature: TrialFeature, resetsAt: string | null): Promise<boolean> {
+  if (!supabaseAdmin || !resetsAt) return false;
+  try {
+    const { data, error } = await supabaseAdmin.rpc("claim_trial_reset_notice", {
+      p_user_id: userId, p_feature: feature, p_resets_at: resetsAt,
+    });
+    if (error) { logSupabaseError("claim trial reset notice", error); return false; }
+    return data === true;
+  } catch (error) {
+    console.error("[creditsStore] claimTrialResetNotice failed:", error);
+    return false;
+  }
+}
+
+export async function getFeatureTrialConfig(): Promise<TrialConfig[]> {
+  if (!supabaseAdmin) return DEFAULT_TRIAL_CONFIG;
+  try {
+    const { data, error } = await supabaseAdmin.from("feature_trial_config").select("*").order("feature");
+    if (error) { logSupabaseError("read feature trial config", error); return DEFAULT_TRIAL_CONFIG; }
+    return (data || []).map((row: any) => ({
+      feature: row.feature as TrialFeature,
+      freeLimit: Number(row.free_limit),
+      windowDays: Number(row.window_days),
+      enabled: row.enabled === true,
+    }));
+  } catch (error) {
+    console.error("[creditsStore] getFeatureTrialConfig failed:", error);
+    return DEFAULT_TRIAL_CONFIG;
+  }
+}
+
+export async function setFeatureTrialConfig(feature: TrialFeature, freeLimit: number, windowDays: number, enabled: boolean): Promise<boolean> {
+  if (!supabaseAdmin || !Number.isSafeInteger(freeLimit) || freeLimit < 0 || !Number.isSafeInteger(windowDays) || windowDays < 1) return false;
+  try {
+    const { error } = await supabaseAdmin.from("feature_trial_config").upsert({
+      feature, free_limit: freeLimit, window_days: windowDays, enabled, updated_at: new Date().toISOString(),
+    });
+    if (error) { logSupabaseError("update feature trial config", error); return false; }
+    return true;
+  } catch (error) {
+    console.error("[creditsStore] setFeatureTrialConfig failed:", error);
+    return false;
+  }
+}
+
 // ─── Feature credit costs (admin-configurable) ─────────────────────────────
 // Defaults used when feature_costs table is missing or a key is absent.
 // Admin Dashboard → Credit Usage can override these without code deploys.
@@ -444,19 +559,22 @@ export const DEFAULT_FEATURE_COSTS: Record<string, number> = {
   "voice_transcription_gate": 1,       // min credits to start a transcription
   "voice_transcription_per_5min": 1,   // per 5 minutes of audio
   "format_notes": 3,                   // Gemini structured notebook
-  // Chat by mode: simple = quick answer, heavy = tools / long work. Edit in Admin > Credit Usage.
-  "chat_ultra_simple": 3,
-  "chat_ultra_heavy": 25,
-  "chat_fast_simple": 1,
-  "chat_fast_heavy": 4,
+  // Free-mode ordinary chat is free; heavy tasks are blocked before provider execution.
+  "chat_ultra_simple": 0,
+  "chat_ultra_heavy": 0,
+  "chat_fast_simple": 0,
+  "chat_fast_heavy": 0,
   "chat_vision_simple": 1,
+  "chat_vision_medium": 3,
   "chat_vision_heavy": 6,
-  // Extras that used to be hard-coded in the chat route
-  "chat_kb_context_extra": 1,
-  "chat_long_paste_extra": 12,
-  "image_generate": 5,
-  "image_edit": 6,
-  "live_ai_voice_gate": 20,
+  // Context is included in the task level; no surprise stacked surcharges.
+  "chat_kb_context_extra": 0,
+  "chat_long_paste_extra": 0,
+  "image_generate": 0,
+  "image_edit": 0,
+  "live_ai_voice_gate": 0,
+  "live_ai_turn_simple": 1,
+  "live_ai_turn_tool": 5,
   "kb_folder_chat": 2,
   "kb_quiz": 3,
   "kb_flashcards": 2,

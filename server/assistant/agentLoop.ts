@@ -28,7 +28,7 @@ export interface AgentInput {
   userId: string;
   systemMessage: string;
   history: { role: "user" | "assistant"; content: string }[];
-  tier?: "fast" | "ultra";
+  tier?: ChatLane;
   /** The student picked this exact model: never silently switch tiers. */
   strictLane?: boolean;
   /** The mode the student is on. Ultra=OpenRouter, Fast=Groq, Vision=Gemini - all use the SAME tools. */
@@ -289,7 +289,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
     // Cost-aware routing: cheap model for chat, stronger one for long-form / research work.
     // Heavy = long, tool-driven or multi-step work -> the lane tries its strongest model first.
     // Simple chat -> its cheapest first. (Only the ORDER changes; the lane's provider never does.)
-    const lane: ChatLane = input.lane || (input.tier === "ultra" ? "ultra" : "fast");
+    const lane: ChatLane = input.lane || input.tier || "fast";
     const heavy = step > 0 || toolsUsed.length > 0 || lastUser.length > 600 || /\b(report|essay|assignment|thesis|dissertation|presentation|slides|research|in detail|step by step|prove|derive|spreadsheet|excel|pdf|word document)\b/i.test(lastUser);
     let out: Awaited<ReturnType<typeof chatWithLane>>;
     try {

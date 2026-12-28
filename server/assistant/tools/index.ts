@@ -1,7 +1,7 @@
 import type { ToolContext, ToolResult, Citation, ArtifactRef } from "../types";
 import { saveLocalArtifact, readLocalArtifact } from "../artifactStore";
-import { renderDocx, renderPptx, renderXlsx, validateGenerated, parseMarkdown, stripInline } from "../docRender";
-import { ALL_FORMATS, FORMAT_INFO, normalizeFormat, renderOther, renderImage } from "../formats";
+import { renderDocx, renderPptx, renderXlsx, validateGenerated } from "../docRender";
+import { ALL_FORMATS, FORMAT_INFO, normalizeFormat, renderOther } from "../formats";
 import { storage } from "../../storage";
 
 const BUCKET_CANDIDATES = ["lenory-kb-media", "generated-images", "assistant-files"];
@@ -262,15 +262,7 @@ export async function toolGenerateFile(
     let fileName: string;
     const base = String(args?.fileName || title).replace(/\.[a-z0-9]+$/i, "").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "_").slice(0, 60) || "LENORY_document";
     if (format === "docx" || format === "pptx" || format === "xlsx") {
-      let images: Buffer[] = [];
-      if (format === "pptx" && args?.illustrations && process.env.STABILITY_API_KEY) {
-        ctx.onStatus?.("generating_file", "Creating slide illustrations");
-        const heads = [title, ...parseMarkdown(content).filter((b) => b.t === "h" && b.level <= 2).map((b: any) => stripInline(b.text))].slice(0, 3);
-        for (const h of heads) {
-          try { images.push(await renderImage("png", `Clean flat educational illustration, no text, about: ${h}`)); } catch (e: any) { console.warn("[assistant] slide image skipped:", e?.message); }
-        }
-      }
-      buffer = format === "docx" ? await renderDocx(title, content) : format === "pptx" ? await renderPptx(title, content, { images }) : await renderXlsx(title, content);
+      buffer = format === "docx" ? await renderDocx(title, content) : format === "pptx" ? await renderPptx(title, content) : await renderXlsx(title, content);
       mimeType = FORMAT_INFO[format].mime;
       fileName = `${base}.${FORMAT_INFO[format].ext}`;
     } else {
