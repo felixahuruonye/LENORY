@@ -41,6 +41,13 @@ describe("Verified email enforcement across LENORY", () => {
     assert.match(migration, /AS RESTRICTIVE FOR ALL TO authenticated/);
     assert.match(migration, /ON storage\.objects AS RESTRICTIVE/);
     assert.match(migration, /Users can view own verification documents/);
+    // The ACL cleanup must preserve only explicit role grants. Effective
+    // privilege checks include inherited PUBLIC grants and would re-open all
+    // SECURITY DEFINER functions to authenticated users.
+    assert.match(migration, /aclexplode\(COALESCE\(p\.proacl, acldefault\('f', p\.proowner\)\)\)/);
+    assert.match(migration, /auth_explicit/);
+    assert.match(migration, /service_explicit/);
+    assert.doesNotMatch(migration, /has_function_privilege\('authenticated'/);
   });
 
   it("does not let device or classroom bridge tokens bypass verification", () => {
