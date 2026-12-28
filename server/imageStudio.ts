@@ -200,17 +200,19 @@ export async function imageGate(userId: string, svc: ImageService, count: number
   if (!activePro && trialFeature && count === 1) {
     const trial = await consumeFeatureTrial(userId, trialFeature);
     if (trial.allowed) return { ok: true, unit: 0, admin: false, trial: true, trialFeature, trialResetsAt: trial.resetsAt };
-    if (trial.resetsAt && await claimTrialResetNotice(userId, trialFeature, trial.resetsAt)) {
-      const label = trialFeature === "image_edit" ? "image editing" : "image generation";
-      await storage.createNotification({
-        userId, type: "system", title: "Your free image trials are used",
-        message: `Your free ${label} allowance resets on ${new Date(trial.resetsAt).toLocaleDateString("en-NG")}. You can buy credits to continue before then.`,
-        icon: "image", actionUrl: "/pricing",
-      } as any).catch(() => {});
-    }
-    const balance = await getOrCreateCredits(userId, plan);
-    if (balance.balance < unit * count) {
-      return { ok: false, message: `Your free image trial is used for now. You can try again after ${trial.resetsAt ? new Date(trial.resetsAt).toLocaleDateString("en-NG") : "the trial resets"}.`, trialResetsAt: trial.resetsAt };
+    if (trial.resetsAt) {
+      if (await claimTrialResetNotice(userId, trialFeature, trial.resetsAt)) {
+        const label = trialFeature === "image_edit" ? "image editing" : "image generation";
+        await storage.createNotification({
+          userId, type: "system", title: "Your free image trials are used",
+          message: `Your free ${label} allowance resets on ${new Date(trial.resetsAt).toLocaleDateString("en-NG")}. You can buy credits to continue before then.`,
+          icon: "image", actionUrl: "/pricing",
+        } as any).catch(() => {});
+      }
+      const balance = await getOrCreateCredits(userId, plan);
+      if (balance.balance < unit * count) {
+        return { ok: false, message: `Your free image trial is used for now. You can try again after ${new Date(trial.resetsAt).toLocaleDateString("en-NG")}.`, trialResetsAt: trial.resetsAt };
+      }
     }
   }
 
