@@ -11,6 +11,21 @@ export default defineConfig({
     outDir: '../dist/public',
     manifest: true,
     emptyOutDir: true,
+    // Keep rarely-used document and chart engines out of the first app chunk.
+    // Route pages are loaded with React.lazy in App.tsx; these named vendor
+    // chunks make their heavy dependencies independently cacheable as well.
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("/node_modules/")) return;
+          if (id.includes("/pdfjs-dist/")) return "vendor-pdf";
+          if (id.includes("/exceljs/") || id.includes("/jszip/")) return "vendor-spreadsheets";
+          if (id.includes("/docx/") || id.includes("/pptxgenjs/") || id.includes("/jspdf/") || id.includes("/pdfkit/")) return "vendor-documents";
+          if (id.includes("/recharts/") || id.includes("/d3-")) return "vendor-charts";
+          if (id.includes("/katex/") || id.includes("/rehype-katex/")) return "vendor-math";
+        },
+      },
+    },
   },
   plugins: [react()],
   resolve: {
