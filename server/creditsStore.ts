@@ -519,10 +519,10 @@ export interface TrialUsageResult { allowed: boolean; usedCount: number; resetsA
 export interface TrialConfig { feature: TrialFeature; freeLimit: number; windowDays: number; enabled: boolean }
 
 export const DEFAULT_TRIAL_CONFIG: TrialConfig[] = [
-  { feature: "image_generation", freeLimit: 3, windowDays: 28, enabled: true },
-  { feature: "image_edit", freeLimit: 3, windowDays: 28, enabled: true },
-  { feature: "image_full_generation", freeLimit: 1, windowDays: 7, enabled: true },
-  { feature: "live_ai", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "image_generation", freeLimit: 0, windowDays: 28, enabled: false },
+  { feature: "image_edit", freeLimit: 0, windowDays: 28, enabled: false },
+  { feature: "image_full_generation", freeLimit: 0, windowDays: 7, enabled: false },
+  { feature: "live_ai", freeLimit: 0, windowDays: 28, enabled: false },
   { feature: "cbt_generation", freeLimit: 5, windowDays: 28, enabled: true },
   { feature: "study_plan_generation", freeLimit: 5, windowDays: 28, enabled: true },
 ];
