@@ -21,6 +21,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm install --legacy-peer-deps
+      - name: Resolve package overrides into the lockfile
+        run: npm install --package-lock-only --legacy-peer-deps
       - name: Dependency audit (report only; no automatic upgrades)
         run: |
           npm audit --json > /tmp/npm-audit.json || true
