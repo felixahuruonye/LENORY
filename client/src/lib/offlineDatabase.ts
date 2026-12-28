@@ -11,6 +11,11 @@ import Dexie, { type Table } from "dexie";
 
 const DB_NAME = "lenory-local-first";
 const DB_VERSION = 3;
+// A syncing record is considered abandoned only after a generous lease window.
+// This allows long media uploads to finish while still recovering after a crashed tab.
+const STALE_SYNC_LEASE_MS = 5 * 60 * 1000;
+type OfflineSyncResult = { synced: number; remaining: number };
+const activeOfflineSyncRuns = new Map<string, Promise<OfflineSyncResult>>();
 
 type QueryRecord = {
   userId: string;
@@ -32,6 +37,7 @@ export type OfflineOperation = {
   attempts: number;
   status: "pending" | "syncing" | "failed";
   lastError?: string;
+  syncStartedAt?: number;
 };
 
 type LocalRecord = { userId: string; store: string; id: string; value: unknown; updatedAt: number; schemaVersion: number };
@@ -120,9 +126,14 @@ export async function getPendingOfflineOperations(userId: string): Promise<Offli
   if (!userId) return [];
   await ensureLocalDb();
   const rows = await localDb.outbox.where("userId").equals(userId).toArray();
-  const eligible = rows.filter((operation) => operation.status === "pending" || operation.status === "syncing");
-  const recovered = eligible.map((operation) => operation.status === "syncing" ? { ...operation, status: "pending" as const } : operation);
+  const now = Date.now();
+  // Never reset another active tab's lease. Only recover records whose lease
+  // has expired (or legacy "syncing" records created before leases existed).
+  const staleSyncing = rows.filter((operation) => operation.status === "syncing" &&
+    (typeof operation.syncStartedAt !== "number" || now - operation.syncStartedAt >= STALE_SYNC_LEASE_MS));
+  const recovered = staleSyncing.map((operation) => ({ ...operation, status: "pending" as const, syncStartedAt: undefined }));
   if (recovered.length) await localDb.outbox.bulkPut(recovered);
+  const eligible = [...rows.filter((operation) => operation.status === "pending"), ...recovered];
   const priority = (operation: OfflineOperation) => {
     if (operation.action === "create-folder" || operation.action === "create-project") return 0;
     if (operation.action === "create-text" || operation.action === "upload-file" || operation.action === "create-task" || operation.action === "upload-media") return 1;
@@ -131,13 +142,32 @@ export async function getPendingOfflineOperations(userId: string): Promise<Offli
     if (operation.action === "delete-project" || operation.action === "delete-task") return 3;
     return 4;
   };
-  return recovered.sort((a, b) => priority(a) - priority(b) || a.createdAt - b.createdAt);
+  return eligible.sort((a, b) => priority(a) - priority(b) || a.createdAt - b.createdAt);
+}
+
+/** Atomically claim one outbox item so multiple open tabs cannot upload it twice. */
+export async function claimOfflineOperation(userId: string, operationId: string): Promise<boolean> {
+  if (!userId || !operationId) return false;
+  await ensureLocalDb();
+  return localDb.transaction("rw", localDb.outbox, async () => {
+    const current = await localDb.outbox.get([userId, operationId]);
+    if (!current) return false;
+    const now = Date.now();
+    const isExpired = current.status === "syncing" &&
+      (typeof current.syncStartedAt !== "number" || now - current.syncStartedAt >= STALE_SYNC_LEASE_MS);
+    if (current.status !== "pending" && !isExpired) return false;
+    await localDb.outbox.put({ ...current, status: "syncing", syncStartedAt: now });
+    return true;
+  });
 }
 
 export async function updateOfflineOperation(userId: string, operationId: string, patch: Partial<OfflineOperation>): Promise<void> {
   if (!userId || !operationId) return;
   await ensureLocalDb();
-  await localDb.outbox.update([userId, operationId], patch);
+  const normalized: Partial<OfflineOperation> = { ...patch };
+  if (patch.status === "syncing") normalized.syncStartedAt = patch.syncStartedAt ?? Date.now();
+  else if (patch.status === "pending") normalized.syncStartedAt = undefined;
+  await localDb.outbox.update([userId, operationId], normalized);
 }
 
 export async function completeOfflineOperation(userId: string, operationId: string): Promise<void> {
@@ -201,7 +231,20 @@ export async function getLocalMeta<T>(userId: string, key: string): Promise<T | 
   return row ? row.value as T : null;
 }
 
-export async function syncOfflineOperations(userId: string, accessToken: string): Promise<{ synced: number; remaining: number }> {
+export function syncOfflineOperations(userId: string, accessToken: string): Promise<OfflineSyncResult> {
+  if (!userId || typeof navigator === "undefined" || !navigator.onLine) {
+    return Promise.resolve({ synced: 0, remaining: 0 });
+  }
+  const active = activeOfflineSyncRuns.get(userId);
+  if (active) return active;
+  const run = performOfflineSyncOperations(userId, accessToken).finally(() => {
+    if (activeOfflineSyncRuns.get(userId) === run) activeOfflineSyncRuns.delete(userId);
+  });
+  activeOfflineSyncRuns.set(userId, run);
+  return run;
+}
+
+async function performOfflineSyncOperations(userId: string, accessToken: string): Promise<OfflineSyncResult> {
   if (!userId || !navigator.onLine) return { synced: 0, remaining: 0 };
   const pending = await getPendingOfflineOperations(userId);
   const total = pending.length;
@@ -211,6 +254,7 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
     remaining: total, stage: total ? "Uploading saved changes" : "Checking saved changes",
   });
   for (const operation of pending) {
+    if (!(await claimOfflineOperation(userId, operation.operationId))) continue;
     let url = ''; let method = ''; let body: string | undefined;
     const payload: any = operation.payload || {};
     if (operation.entity === 'memory') {
@@ -227,14 +271,20 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
         const localProjectId = String(payload.projectId || '');
         const mapped = await getLocalRecord<string>(userId, 'projectIdMap', localProjectId);
         const projectId = mapped || localProjectId;
-        if (!projectId || projectId.startsWith('local-')) continue;
+        if (!projectId || projectId.startsWith('local-')) {
+          await updateOfflineOperation(userId, operation.operationId, { status: 'pending', lastError: 'Waiting for the parent project to sync first' });
+          continue;
+        }
         url = '/api/projects/' + encodeURIComponent(projectId) + '/tasks'; method = 'POST';
         body = JSON.stringify({ title: payload.title, status: payload.status || 'pending' });
       } else if (operation.action === 'update-task' || operation.action === 'delete-task') {
         const localTaskId = String(payload.taskId || operation.recordId);
         const mappedTaskId = await getLocalRecord<string>(userId, 'projectIdMap', localTaskId);
         const taskId = mappedTaskId || localTaskId;
-        if (!taskId || taskId.startsWith('local-')) continue;
+        if (!taskId || taskId.startsWith('local-')) {
+          await updateOfflineOperation(userId, operation.operationId, { status: 'pending', lastError: 'Waiting for the parent task to sync first' });
+          continue;
+        }
         url = '/api/tasks/' + encodeURIComponent(taskId);
         method = operation.action === 'update-task' ? 'PATCH' : 'DELETE';
         if (method === 'PATCH') body = JSON.stringify({ status: payload.status });
@@ -284,7 +334,10 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
           form.append('clientMutationId', operation.operationId); form.append('skipExtract', '1');
           if (payload.description) form.append('description', payload.description);
           response = await fetch('/api/kb/folders/' + encodeURIComponent(folderId) + '/files', { method: 'POST', headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {}, credentials: 'include', body: form, signal: createOfflineTimeoutSignal(120000) });
-        } else continue;
+        } else {
+          await updateOfflineOperation(userId, operation.operationId, { status: 'pending', lastError: 'Unsupported knowledge-base sync action' });
+          continue;
+        }
         if (response.ok || ((operation.action === 'delete-folder' || operation.action === 'delete-file') && response.status === 404)) {
           if (operation.action === 'create-folder' || operation.action === 'create-text' || operation.action === 'upload-file') {
             const remote = await response.json();
@@ -447,7 +500,10 @@ export async function syncOfflineOperations(userId: string, accessToken: string)
       url = String(payload.url); method = String(payload.method).toUpperCase();
       body = method === 'DELETE' ? undefined : JSON.stringify(payload.body ?? {});
     }
-    if (!url || !method) continue;
+    if (!url || !method) {
+      await updateOfflineOperation(userId, operation.operationId, { status: 'pending', lastError: 'Unsupported offline operation; kept on this device' });
+      continue;
+    }
     try {
       await updateOfflineOperation(userId, operation.operationId, { status: 'syncing' });
       const response = await fetch(url, { method, headers: { ...(accessToken ? { Authorization: 'Bearer ' + accessToken } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}), 'x-lenory-offline-operation': operation.operationId, 'Idempotency-Key': operation.operationId }, credentials: 'include', body, signal: createOfflineTimeoutSignal() });
