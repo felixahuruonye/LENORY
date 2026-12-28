@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [auth, hook, app, gate, supabase, migration, routes, classroom] = await Promise.all([
+const [auth, hook, app, gate, supabase, migration, roleGrants, routes, classroom] = await Promise.all([
   readFile(new URL("server/supabaseAuth.ts", root), "utf8"),
   readFile(new URL("client/src/hooks/useAuth.ts", root), "utf8"),
   readFile(new URL("client/src/App.tsx", root), "utf8"),
   readFile(new URL("client/src/components/EmailVerificationGate.tsx", root), "utf8"),
   readFile(new URL("client/src/lib/supabase.ts", root), "utf8"),
   readFile(new URL("migrations/20261227_phase1_verified_email_and_definer_hardening.sql", root), "utf8"),
+  readFile(new URL("migrations/20261228_phase1_pre_request_role_grants.sql", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("server/classroom/routes.ts", root), "utf8"),
 ]);
@@ -51,6 +52,11 @@ describe("Verified email enforcement across LENORY", () => {
     assert.match(migration, /FROM PUBLIC, anon, authenticated/);
     assert.match(migration, /left\(r\.proname, 6\) <> 'admin_'/);
     assert.doesNotMatch(migration, /has_function_privilege\('authenticated'/);
+  });
+
+  it("allows each PostgREST request role to execute the private verification hook", () => {
+    assert.match(roleGrants, /GRANT USAGE ON SCHEMA private TO anon, authenticated, service_role, authenticator/);
+    assert.match(roleGrants, /GRANT EXECUTE ON FUNCTION private\.enforce_verified_email\(\)/);
   });
 
   it("does not let device or classroom bridge tokens bypass verification", () => {
