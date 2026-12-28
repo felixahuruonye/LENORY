@@ -154,8 +154,8 @@ CREATE POLICY "Verified users upload own music"
   );
 
 -- Remove inherited PUBLIC/anon EXECUTE from public SECURITY DEFINER functions
--- while preserving existing authenticated/service_role access. Only three
--- read-only onboarding lookups remain intentionally callable by anon.
+-- while retaining explicit user-facing grants and service_role access. Admin RPCs
+-- are backend-only; three read-only onboarding lookups remain callable by anon.
 DO $$
 DECLARE
   r record;
