@@ -2,7 +2,7 @@ name: LENORY Plan 6 verification
 
 on:
   push:
-    branches: [feat/plan6-image-math-engine]
+    branches: [feat/plan6-image-math-engine, main]
 
 permissions:
   contents: write
@@ -44,6 +44,8 @@ jobs:
         run: |
           npm audit fix --legacy-peer-deps || true
           npm audit --json > /tmp/npm-audit-after.json || true
+      - name: Block unresolved moderate-or-higher vulnerabilities
+        run: npm audit --audit-level=moderate --legacy-peer-deps
           node --input-type=module -e '
             import fs from "node:fs";
             const audit = JSON.parse(fs.readFileSync("/tmp/npm-audit-after.json", "utf8"));
