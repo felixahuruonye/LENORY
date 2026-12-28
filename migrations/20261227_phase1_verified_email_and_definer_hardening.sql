@@ -37,7 +37,7 @@ DECLARE
   );
 BEGIN
   IF v_role = 'authenticated' AND NOT private.is_verified_user() THEN
-    RAISE SQLSTATE 'PGRST'
+    RAISE SQLSTATE 'PT403'
       USING MESSAGE = '{"code":"EMAIL_NOT_VERIFIED","message":"Verify your email to continue."}',
             DETAIL = '{"status":403}';
   END IF;
