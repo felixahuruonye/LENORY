@@ -3880,7 +3880,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
       const result = Array.isArray(data) ? data[0] : data;
       if (result !== "applied" && result !== "duplicate") return res.status(503).json({ message: "Subscription reconciliation did not complete" });
-      await storage.updateUser(userId, { paystackCustomerId: verified.data.customer?.customer_code || targetUser.paystackCustomerId } as any).catch(() => {});
+      await storage.updateUser(userId, { paystackCustomerId: verified.data.customer?.email || targetUser.paystackCustomerId } as any).catch(() => {});
       return res.json({
         success: true,
         userEmail: targetUser.email,
