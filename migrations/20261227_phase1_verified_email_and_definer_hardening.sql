@@ -193,7 +193,7 @@ BEGIN
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', r.signature);
     -- Administrative RPCs are invoked only through the backend's requireAdmin
     -- routes using service_role; browser sessions must not call them directly.
-    IF v_auth AND r.proname NOT LIKE 'admin\\_%' ESCAPE '\\\\' THEN
+    IF v_auth AND left(r.proname, 6) <> 'admin_' THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.signature);
     END IF;
     IF v_service THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', r.signature); END IF;
