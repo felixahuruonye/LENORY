@@ -48,6 +48,8 @@ describe("Verified email enforcement across LENORY", () => {
     assert.match(migration, /aclexplode\(COALESCE\(p\.proacl, acldefault\('f', p\.proowner\)\)\)/);
     assert.match(migration, /auth_explicit/);
     assert.match(migration, /service_explicit/);
+    assert.match(migration, /FROM PUBLIC, anon, authenticated/);
+    assert.match(migration, /left\(r\.proname, 6\) <> 'admin_'/);
     assert.doesNotMatch(migration, /has_function_privilege\('authenticated'/);
   });
 
