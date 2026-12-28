@@ -38,6 +38,7 @@ describe("Verified email enforcement across LENORY", () => {
     assert.match(migration, /pgrst\.db_pre_request/);
     assert.match(migration, /private\.enforce_verified_email/);
     assert.match(migration, /email_confirmed_at IS NOT NULL/);
+    assert.match(migration, /RAISE SQLSTATE 'PT403'/);
     assert.match(migration, /AS RESTRICTIVE FOR ALL TO authenticated/);
     assert.match(migration, /ON storage\.objects AS RESTRICTIVE/);
     assert.match(migration, /Users can view own verification documents/);
