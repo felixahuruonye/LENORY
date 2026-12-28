@@ -19,6 +19,7 @@ const mockClient: any = {
     signInWithPassword: async () => ({ data: { user: null, session: null }, error: new Error('Supabase not configured') }),
     signUp: async () => ({ data: { user: null, session: null }, error: new Error('Supabase not configured') }),
     signOut: async () => ({ error: null }),
+    resend: async () => ({ data: null, error: new Error('Supabase not configured') }),
     resetPasswordForEmail: async () => ({ data: null, error: new Error('Supabase not configured') }),
   },
 };
@@ -58,7 +59,7 @@ export const signUpWithEmail = async (email: string, password: string, metadata?
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { data: metadata },
+    options: { data: metadata, emailRedirectTo: `${window.location.origin}/auth/callback` },
   });
   return { data, error };
 };

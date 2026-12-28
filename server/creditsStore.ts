@@ -457,14 +457,72 @@ export async function hasPurchasedCreditPack(userId: string, minimumCredits: num
   }
 }
 
-export type TrialFeature = "image_generation" | "image_edit" | "live_ai" | "cbt_generation" | "study_plan_generation";
+export interface ImageGenerationReservation {
+  requestId: string;
+  status: "reserved" | "settled" | "refunded";
+  reservedCredits: number;
+  chargedCredits: number;
+}
+
+export async function reserveImageGeneration(input: {
+  requestId: string; userId: string; serviceId: string; modelId: string;
+  count: number; unitCredits: number; providerUsdEstimate: number;
+}): Promise<ImageGenerationReservation> {
+  if (!supabaseAdmin) throw new Error("Image billing is unavailable; no generation was started.");
+  const { data, error } = await supabaseAdmin.rpc("reserve_image_generation", {
+    p_request_id: input.requestId, p_user_id: input.userId,
+    p_service_id: input.serviceId, p_model_id: input.modelId,
+    p_count: input.count, p_unit_credits: input.unitCredits,
+    p_provider_usd_estimate: input.providerUsdEstimate,
+  });
+  if (error) {
+    logSupabaseError("reserve image generation", error);
+    throw new Error("Image billing could not reserve the required credits. No image was generated.");
+  }
+  if (data?.ok === false && data?.reason === "insufficient_credits") {
+    throw new Error("You do not have enough credits for this image task. Top up your credits to continue.");
+  }
+  if (!data || data.status !== "reserved") {
+    throw new Error("This image request has already been processed. Start a new request if you still need an image.");
+  }
+  return {
+    requestId: input.requestId,
+    status: data.status,
+    reservedCredits: Number(data.reserved_credits || 0),
+    chargedCredits: Number(data.charged_credits || 0),
+  };
+}
+
+export async function settleImageGeneration(
+  requestId: string, successfulCount: number, failureReason?: string,
+): Promise<ImageGenerationReservation> {
+  if (!supabaseAdmin) throw new Error("Image billing is unavailable; please contact support.");
+  const { data, error } = await supabaseAdmin.rpc("settle_image_generation", {
+    p_request_id: requestId,
+    p_successful_count: successfulCount,
+    p_failure_reason: failureReason || null,
+  });
+  if (error || !data) {
+    if (error) logSupabaseError("settle image generation", error);
+    throw new Error("The image result was created, but billing settlement needs admin review.");
+  }
+  return {
+    requestId,
+    status: data.status,
+    reservedCredits: Number(data.reserved_credits || 0),
+    chargedCredits: Number(data.charged_credits || 0),
+  };
+}
+
+export type TrialFeature = "image_generation" | "image_edit" | "image_full_generation" | "live_ai" | "cbt_generation" | "study_plan_generation";
 export interface TrialUsageResult { allowed: boolean; usedCount: number; resetsAt: string | null }
 export interface TrialConfig { feature: TrialFeature; freeLimit: number; windowDays: number; enabled: boolean }
 
 export const DEFAULT_TRIAL_CONFIG: TrialConfig[] = [
-  { feature: "image_generation", freeLimit: 3, windowDays: 28, enabled: true },
-  { feature: "image_edit", freeLimit: 3, windowDays: 28, enabled: true },
-  { feature: "live_ai", freeLimit: 3, windowDays: 28, enabled: true },
+  { feature: "image_generation", freeLimit: 0, windowDays: 28, enabled: false },
+  { feature: "image_edit", freeLimit: 0, windowDays: 28, enabled: false },
+  { feature: "image_full_generation", freeLimit: 0, windowDays: 7, enabled: false },
+  { feature: "live_ai", freeLimit: 0, windowDays: 28, enabled: false },
   { feature: "cbt_generation", freeLimit: 5, windowDays: 28, enabled: true },
   { feature: "study_plan_generation", freeLimit: 5, windowDays: 28, enabled: true },
 ];

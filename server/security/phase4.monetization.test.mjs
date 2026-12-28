@@ -38,6 +38,8 @@ describe("Phase 4 authentication and monetisation contracts", () => {
     assert.match(routes, /const priceNaira = 5000/);
     assert.match(walletMigration, /interval '30 days'/);
     assert.match(routes, /rpc\("apply_pro_purchase"/);
+    assert.match(routes, /paymentEmailMatches\(targetUser\.email, data\.customer\?\.email\)/);
+    assert.match(routes, /apply_pro_purchase/);
   });
 
   it("uses unique welcome-grant and wallet-ledger records with a new-user insert trigger", () => {
@@ -56,6 +58,10 @@ describe("Phase 4 authentication and monetisation contracts", () => {
     assert.match(walletMigration, /CREATE OR REPLACE FUNCTION public\.apply_pro_purchase/);
     assert.match(walletMigration, /ON CONFLICT \(reference\) DO NOTHING/);
     assert.match(walletMigration, /interval '30 days'/);
+    const proPurchaseSql = walletMigration.slice(walletMigration.indexOf('CREATE OR REPLACE FUNCTION public.apply_pro_purchase'));
+    assert.ok(proPurchaseSql.includes("AS $$"));
+    assert.ok(proPurchaseSql.includes("$$;"));
+    assert.ok(!proPurchaseSql.includes("AS $;"));
     assert.match(walletMigration, /REVOKE ALL ON FUNCTION public\.apply_pro_purchase/);
     assert.match(routes, /rpc\("apply_pro_purchase"/);
   });

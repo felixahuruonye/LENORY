@@ -41,7 +41,6 @@ import {
   explainCodeForBeginners,
   debugCodeWithLENORY,
   explainTopicWithLENORY,
-  generateImageWithLENORY,
   generateSmartChatTitle,
   analyzeFileWithGeminiVision,
   searchInternetWithGemini,
@@ -352,7 +351,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const admin = await getSupabaseAdmin();
       if (!admin) return res.json({ valid: false });
       const { data: userData, error } = await admin.auth.admin.getUserById(payload.userId);
-      if (error || !userData?.user) return res.json({ valid: false });
+      if (error || !userData?.user || !(userData.user.email_confirmed_at || userData.user.confirmed_at)) return res.json({ valid: false, reason: 'email_not_verified' });
       const user = userData.user;
       const firstName = user.user_metadata?.full_name?.split(' ')[0] ||
                         user.user_metadata?.name?.split(' ')[0] ||
@@ -439,6 +438,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
       month,
     });
   });
+  // Admin-only image billing ledger and reconciliation view. Never expose provider cost data to students.
+  app.get("/api/admin/image-billing", supabaseAuth, requireAdmin, async (_req: any, res: Response) => {
+    if (!supabaseAdmin) return res.status(503).json({ message: "Billing records are unavailable." });
+    const { data, error } = await supabaseAdmin
+      .from("image_generation_reservations")
+      .select("request_id,service_id,model_id,requested_count,successful_count,charged_credits,provider_usd_estimate,status,created_at")
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) return res.status(503).json({ message: "Billing records are unavailable." });
+    const rows = data || [];
+    const summary = {
+      pending: rows.filter((r: any) => r.status === "reserved").length,
+      settled: rows.filter((r: any) => r.status === "settled").length,
+      refunded: rows.filter((r: any) => r.status === "refunded").length,
+      estimatedProviderSpendUsd: Number(rows.reduce((sum: number, r: any) => sum + Number(r.provider_usd_estimate || 0), 0).toFixed(4)),
+    };
+    res.json({ summary, recent: rows });
+  });
+
+  app.post("/api/admin/image-billing/:requestId/refund", supabaseAuth, requireAdmin, async (req: any, res: Response) => {
+    if (!supabaseAdmin) return res.status(503).json({ message: "Billing records are unavailable." });
+    const requestId = String(req.params.requestId || "").trim();
+    if (!requestId || requestId.length > 80) return res.status(400).json({ message: "Invalid image request reference." });
+    const { data: current, error: lookupError } = await supabaseAdmin
+      .from("image_generation_reservations")
+      .select("request_id,status,created_at")
+      .eq("request_id", requestId)
+      .maybeSingle();
+    if (lookupError || !current) return res.status(404).json({ message: "Image reservation was not found." });
+    if (current.status !== "reserved") return res.status(409).json({ message: "This image reservation is already settled." });
+    if (Date.now() - new Date(current.created_at).getTime() < 15 * 60 * 1000) {
+      return res.status(409).json({ message: "This reservation is still within its processing window." });
+    }
+    const { data, error } = await supabaseAdmin.rpc("settle_image_generation", {
+      p_request_id: requestId,
+      p_successful_count: 0,
+      p_failure_reason: "Admin manually reconciled a stale pending image reservation",
+    });
+    if (error) return res.status(500).json({ message: "The pending reservation could not be refunded." });
+    const result = Array.isArray(data) ? data[0] : data;
+    if (result?.status !== "refunded") return res.status(409).json({ message: "The reservation was not refunded; refresh the ledger." });
+    res.json({ success: true, status: result.status });
+  });
+
   app.get("/api/ai/status", supabaseAuth, async (req: any, res) => {
     const ws = isWebSearchExhausted();
     const profile = await getLaneProfile(req.userId);
@@ -463,8 +506,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.status(out.ok ? 200 : 400).json(out);
   });
   app.get("/api/images/history", supabaseAuth, async (req: any, res: Response) => {
-    try { const imgs = await storage.getGeneratedImagesByUser(req.userId); res.json({ images: imgs || [] }); }
-    catch (e: any) { res.status(500).json({ message: "Could not load image history" }); }
+    try {
+      const imgs: any[] = await storage.getGeneratedImagesByUser(req.userId);
+      const { getSignedImageUrlForUser } = await import("./imageStudio");
+      const images = (await Promise.all((imgs || []).map(async (row) => {
+        const imageUrl = await getSignedImageUrlForUser(req.userId, row);
+        return imageUrl ? { ...row, imageUrl } : null;
+      }))).filter(Boolean);
+      res.json({ images });
+    } catch (e: any) { res.status(500).json({ message: "Could not load image history" }); }
   });
   // One button: checks every lane model id against the providers' own lists and runs a real image test.
   app.get("/api/admin/self-test", supabaseAuth, async (req: any, res: Response) => {
@@ -472,7 +522,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (u?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Admin only" });
     const { validateLaneModels } = await import("./aiRouter");
     const { imageSelfTest } = await import("./imageStudio");
-    res.json({ models: await validateLaneModels(), images: await imageSelfTest(), lanes: getLaneStatuses() });
+    const { paystackSelfTest } = await import("./paystack");
+    res.json({ models: await validateLaneModels(), images: await imageSelfTest(), payments: await paystackSelfTest(), lanes: getLaneStatuses() });
   });
   app.get("/api/admin/image-services", supabaseAuth, requireAdmin, async (_req, res) => {
     const { IMAGE_SERVICES, IMAGE_CAP_DEFAULTS, imageCostKey, imageOnKey } = await import("./imageDefaults");
@@ -2748,38 +2799,90 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/purchases', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { courseId, amount } = req.body;
+      const courseId = String(req.body?.courseId || "");
       const user = await storage.getUser(userId);
-      if (!user || !user.email) return res.status(400).json({ message: "User email required for payment" });
-      const reference = `LENORY_${nanoid(16)}`;
-      const purchase = await storage.createPurchase({ buyerId: userId, courseId, amount, paymentStatus: 'pending', paystackReference: reference });
-      try {
-        const amountInKobo = await convertNairaToKobo(parseFloat(amount));
-        const paymentInit = await initializePayment(user.email, amountInKobo, reference, { courseId, userId, purchaseId: purchase.id });
-        res.json({ purchase, authorizationUrl: paymentInit.data.authorization_url, accessCode: paymentInit.data.access_code, reference: paymentInit.data.reference });
-      } catch (paystackError) {
-        res.json({ purchase, authorizationUrl: `/marketplace?error=paystack_unavailable`, reference });
+      if (!user?.email) return res.status(400).json({ message: "User email required for payment" });
+      if (!courseId) return res.status(400).json({ message: "Course ID is required" });
+
+      // Never trust a client-supplied amount. Read the published course price
+      // from the database and bind it to the pending purchase/reference.
+      const course = await storage.getCourse(courseId);
+      if (!course || !course.isPublished) return res.status(404).json({ message: "Published course not found" });
+      const amountNaira = Number(course.price || 0);
+      const amountInKobo = Math.round(amountNaira * 100);
+      if (!Number.isFinite(amountNaira) || amountNaira <= 0 || !Number.isSafeInteger(amountInKobo) || amountInKobo <= 0) {
+        return res.status(400).json({ message: "This course does not have a valid paid price" });
       }
-    } catch (error) { res.status(500).json({ message: "Failed to create purchase" }); }
+      const previousPurchases = await storage.getPurchasesByBuyer(userId);
+      if (previousPurchases.some((p: any) => p.courseId === courseId && p.paymentStatus === "completed")) {
+        return res.status(409).json({ message: "You already own this course" });
+      }
+
+      const reference = `LENORY_${nanoid(16)}`;
+      const purchase = await storage.createPurchase({
+        buyerId: userId, courseId, amount: amountNaira.toFixed(2),
+        paymentStatus: "pending", paystackReference: reference,
+      });
+      try {
+        const paymentInit = await initializePayment(user.email, amountInKobo, reference, {
+          type: "course_purchase", courseId, userId, purchaseId: purchase.id, email: user.email,
+        });
+        if (!paymentInit.status || !paymentInit.data?.authorization_url) {
+          await storage.updatePurchaseStatus(purchase.id, "failed");
+          return res.status(502).json({ message: "Paystack could not initialize this course payment" });
+        }
+        return res.json({
+          purchase, authorizationUrl: paymentInit.data.authorization_url,
+          accessCode: paymentInit.data.access_code, reference: paymentInit.data.reference,
+        });
+      } catch (paystackError) {
+        await storage.updatePurchaseStatus(purchase.id, "failed").catch(() => {});
+        return res.status(502).json({ message: "Paystack is temporarily unavailable. No course payment was started." });
+      }
+    } catch (error) {
+      console.error("[coursePurchase] initialization failed:", error);
+      return res.status(500).json({ message: "Failed to create purchase" });
+    }
   });
 
   app.post('/api/purchases/verify', supabaseAuth, async (req: any, res: Response) => {
     try {
-      const { reference } = req.body;
+      const reference = String(req.body?.reference || "").trim();
+      if (!/^[A-Za-z0-9_-]{8,128}$/.test(reference)) return res.status(400).json({ message: "A valid payment reference is required" });
       const verification = await verifyPayment(reference);
-      if (verification.data.status === 'success') {
-        const purchases = await storage.getPurchasesByBuyer(req.userId);
-        const purchase = purchases.find(p => p.paystackReference === reference);
-        if (purchase) {
-          await storage.updatePurchaseStatus(purchase.id, 'completed');
-          res.json({ success: true, verified: true });
-        } else {
-          res.status(404).json({ message: "Purchase not found" });
-        }
-      } else {
-        res.json({ success: false, verified: false, status: verification.data.status });
+      if (!verification.status || verification.data?.status !== "success") {
+        return res.json({ success: false, verified: false, status: verification.data?.status || "unknown" });
       }
-    } catch (error) { res.status(500).json({ message: "Payment verification failed" }); }
+      if (verification.data.currency !== "NGN") return res.status(400).json({ message: "Course payment currency must be NGN" });
+
+      const userId = req.userId;
+      const metadata = verification.data.metadata || {};
+      if (metadata.type !== "course_purchase" || metadata.userId !== userId) {
+        return res.status(403).json({ message: "This payment does not belong to your LENORY account or a course purchase." });
+      }
+      const purchases = await storage.getPurchasesByBuyer(userId);
+      const purchase = purchases.find((p: any) => p.paystackReference === reference);
+      if (!purchase) return res.status(404).json({ message: "Purchase not found" });
+      if (String(metadata.purchaseId || "") !== String(purchase.id) || String(metadata.courseId || "") !== String(purchase.courseId)) {
+        return res.status(403).json({ message: "Payment metadata does not match this purchase." });
+      }
+      const account = await storage.getUser(userId);
+      if (!paymentEmailMatches(account?.email, verification.data.customer?.email) ||
+          (metadata.email && !paymentEmailMatches(account?.email, metadata.email))) {
+        return res.status(403).json({ message: "Paystack customer email does not match your LENORY account." });
+      }
+      const expectedKobo = Math.round(Number(purchase.amount) * 100);
+      if (!Number.isSafeInteger(expectedKobo) || expectedKobo <= 0 || Number(verification.data.amount) !== expectedKobo) {
+        return res.status(400).json({ message: "The verified amount does not match the database course price." });
+      }
+      if (purchase.paymentStatus === "completed") return res.json({ success: true, verified: true, duplicate: true });
+      const updated = await storage.updatePurchaseStatus(purchase.id, "completed");
+      if (!updated) return res.status(503).json({ message: "Payment verified, but course access could not be updated yet. Retry verification." });
+      return res.json({ success: true, verified: true, duplicate: false });
+    } catch (error) {
+      console.error("[coursePurchase] verification failed:", error);
+      return res.status(500).json({ message: "Payment verification failed" });
+    }
   });
 
   // ─── ANALYTICS ──────────────────────────────────────────────────────────────
@@ -2918,28 +3021,16 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const existing = await storage.getTopicExplanation(userId, subject, topic);
       if (existing) return res.json(existing);
       const explanation = await explainTopicWithLENORY(subject, topic, difficulty);
-      const imagePrompt = `${subject} - ${topic}`;
-      // Previously not wrapped: an image-generation failure here would have
-      // killed the whole response even though the explanation itself
-      // already succeeded. Image generation now throws real errors instead
-      // of silently masking failures with a fake placeholder — making this
-      // gap more likely to actually surface — so it's now a soft failure,
-      // matching the existing pattern used for auto-illustration in chat.
-      let imageUrl: string | null = null;
-      let imageProvider: string | undefined;
-      try {
-        const image = await generateImageWithLENORY(imagePrompt);
-        imageUrl = image.url;
-        imageProvider = image.provider;
-      } catch (imgErr) {
-        console.warn("Topic explanation image generation failed (non-fatal):", imgErr instanceof Error ? imgErr.message : imgErr);
-      }
+      const imagePrompt = `${subject} - ${topic}. Create a clear, accurate educational illustration that supports the explanation.`;
+      // Optional illustration uses the same fal allowlist, private storage,
+      // trial/credit gate and reservation/settlement path as chat image generation.
+      const { generateBillableImage } = await import("./imageStudio");
+      const generatedImage = await generateBillableImage(
+        userId, "flux_3_klein", { prompt: imagePrompt, aspectRatio: "16:9" }, { prompt: imagePrompt, topic }
+      );
       const stored = await storage.createTopicExplanation({ userId, subject, topic, explanation: explanation.explanation, examples: explanation.examples, relatedTopics: explanation.relatedTopics });
-      if (imageUrl) {
-        await storage.createGeneratedImage({ userId, prompt: imagePrompt, imageUrl, relatedTopic: topic, provider: imageProvider } as any);
-      }
       await storage.createLearningHistory({ userId, subject, topic });
-      res.json(stored);
+      res.json({ ...stored, imageUrl: generatedImage?.url || null, imageId: generatedImage?.id || null });
     } catch (error) {
       console.error("Error explaining topic:", error);
       res.status(500).json({ message: "Failed to explain topic" });
@@ -2952,12 +3043,22 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/generate-image', supabaseAuth, (_req: any, res: Response) => res.status(410).json({ message: 'Image generation now happens in chat. Ask LENORY to make the picture.' }));
 
   app.get('/api/generated-images', supabaseAuth, async (req: any, res: Response) => {
-    try { res.json(await storage.getGeneratedImagesByUser(req.userId)); } catch (error) { res.status(500).json({ message: "Failed to fetch generated images" }); }
+    try {
+      const rows: any[] = await storage.getGeneratedImagesByUser(req.userId);
+      const { getSignedImageUrlForUser } = await import("./imageStudio");
+      const images = (await Promise.all((rows || []).map(async (row) => {
+        const imageUrl = await getSignedImageUrlForUser(req.userId, row);
+        return imageUrl ? { ...row, imageUrl } : null;
+      }))).filter(Boolean);
+      res.json(images);
+    } catch (error) { res.status(500).json({ message: "Failed to fetch generated images" }); }
   });
 
   app.delete('/api/generated-images/:id', supabaseAuth, async (req: any, res: Response) => {
     try {
-      await storage.deleteGeneratedImage(req.userId, req.params.id);
+      const { deleteOwnImage } = await import("./imageStudio");
+      const deleted = await deleteOwnImage(req.userId, String(req.params.id || ""));
+      if (!deleted) return res.status(404).json({ message: "Image not found" });
       res.json({ message: "Image deleted successfully", id: req.params.id });
     } catch (error) { res.status(500).json({ message: "Failed to delete image" }); }
   });
@@ -3743,44 +3844,53 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   // ─── PRICING & PAYMENT ──────────────────────────────────────────────────────
 
+  const paymentEmailMatches = (expected: unknown, actual: unknown) => {
+    const left = String(expected || "").trim().toLowerCase();
+    const right = String(actual || "").trim().toLowerCase();
+    return Boolean(left && right && left === right);
+  };
+
   app.post('/api/admin/reconcile-payment', supabaseAuth, async (req: any, res: Response) => {
     try {
       const adminUser = await storage.getUser(req.userId);
-      if (adminUser?.email !== REAL_ADMIN_EMAIL) return res.status(403).json({ message: "Forbidden" });
-      const { reference } = req.body;
-      if (!reference) return res.status(400).json({ message: "reference is required" });
+      if (adminUser?.email?.trim().toLowerCase() !== REAL_ADMIN_EMAIL.trim().toLowerCase()) return res.status(403).json({ message: "Forbidden" });
+      const reference = String(req.body?.reference || "").trim();
+      if (!/^[A-Za-z0-9_-]{8,128}$/.test(reference)) return res.status(400).json({ message: "A valid payment reference is required" });
 
-      const paystackResponse = await verifyPayment(reference);
-      if (!paystackResponse.status || paystackResponse.data?.status !== "success") {
-        return res.status(400).json({ message: "Paystack does not show this payment as successful", detail: paystackResponse.message });
+      const verified = await verifyPayment(reference);
+      if (!verified.status || verified.data?.status !== "success") {
+        return res.status(400).json({ message: "Paystack does not show this payment as successful", detail: verified.message });
       }
-      const tierId = paystackResponse.data.metadata?.tierId;
-      const userId = paystackResponse.data.metadata?.userId;
-      if (!tierId || !userId) {
-        return res.status(400).json({ message: "This payment has no tier/user metadata attached — can't determine what to grant." });
+      const tierId = verified.data.metadata?.tierId;
+      const userId = verified.data.metadata?.userId;
+      if (tierId !== "pro" || !userId || verified.data.currency !== "NGN" || Number(verified.data.amount) !== 500000) {
+        return res.status(400).json({ message: "This reference does not match the approved LENORY Pro payment (₦5,000)." });
       }
       const targetUser = await storage.getUser(userId);
-      if (!targetUser) return res.status(404).json({ message: `No user found with id ${userId}` });
-
-      const expiresAt = new Date();
-      expiresAt.setMonth(expiresAt.getMonth() + 1);
-      const updated = await storage.updateUser(userId, {
-        subscriptionTier: tierId,
-        subscriptionExpiresAt: expiresAt,
-        paystackCustomerId: paystackResponse.data.customer.email,
-      });
-      await getOrCreateCredits(userId, tierId);
-      // Don't re-add credits if this reference was already reconciled before (avoid double top-up)
-      res.json({
+      if (!targetUser) return res.status(404).json({ message: "Account not found" });
+      if (!paymentEmailMatches(targetUser.email, verified.data.customer?.email) ||
+          (verified.data.metadata?.email && !paymentEmailMatches(targetUser.email, verified.data.metadata.email))) {
+        return res.status(400).json({ message: "Paystack customer email does not match the LENORY account." });
+      }
+      if (!supabaseAdmin) return res.status(503).json({ message: "Wallet service is unavailable" });
+      const { data, error } = await supabaseAdmin.rpc("apply_pro_purchase", { p_user_id: userId, p_reference: reference });
+      if (error) {
+        logAdminError("payments-admin-reconcile", error);
+        return res.status(503).json({ message: "Atomic subscription reconciliation failed" });
+      }
+      const result = Array.isArray(data) ? data[0] : data;
+      if (result !== "applied" && result !== "duplicate") return res.status(503).json({ message: "Subscription reconciliation did not complete" });
+      await storage.updateUser(userId, { paystackCustomerId: verified.data.customer?.email || targetUser.paystackCustomerId } as any).catch(() => {});
+      return res.json({
         success: true,
         userEmail: targetUser.email,
-        appliedTier: tierId,
-        subscriptionTierNowSaved: (updated as any)?.subscriptionTier === tierId,
-        note: "Tier applied. Credits were NOT re-added here to avoid double-crediting — use Adjust User Credits if they still need a manual top-up.",
+        appliedTier: "pro",
+        duplicateReference: result === "duplicate",
+        note: "Subscription and payment idempotency were committed atomically; no recurring credits were added.",
       });
     } catch (error: any) {
       console.error("Reconcile payment error:", error);
-      res.status(500).json({ message: "Failed to reconcile payment", detail: error?.message });
+      res.status(500).json({ message: "Failed to reconcile payment" });
     }
   });
 
@@ -3815,6 +3925,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/payments/sync', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
+      const account = await storage.getUser(userId);
       const pend: any[] = await pendingPayments(userId);
       if (!pend.length) return res.json({ success: true, pending: 0, applied: null });
       let applied: string | null = null;
@@ -3823,7 +3934,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         const age = Date.now() - new Date(row.createdAt || row.data?.at || Date.now()).getTime();
         let v: any;
         try { v = await verifyPayment(ref); } catch { continue; }
-        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId === "pro" && v.data.currency === "NGN" && Number(v.data.amount) === 500000) {
+        if (v?.status && v.data?.status === "success" && v.data.metadata?.userId === userId && v.data.metadata?.tierId === "pro" && v.data.currency === "NGN" && Number(v.data.amount) === 500000 && paymentEmailMatches(account?.email, v.data.customer?.email) && (!v.data.metadata?.email || paymentEmailMatches(account?.email, v.data.metadata.email))) {
           const ok = await applyTierUpgrade(userId, "pro", ref, v.data.customer?.email);
           if (ok) { applied = "pro"; await storage.deleteMemoryEntry(userId, row.id); }
         } else if (age > 3 * 86400_000 || v?.data?.status === "failed" || v?.data?.status === "abandoned") {
@@ -3890,6 +4001,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         if (paystackResponse.data.currency !== "NGN" || Number(paystackResponse.data.amount) !== 500000) {
           return res.status(400).json({ message: "The verified payment amount or currency does not match Pro (₦5,000)." });
         }
+        const account = await storage.getUser(userId);
+        if (!paymentEmailMatches(account?.email, paystackResponse.data.customer?.email) ||
+            (paystackResponse.data.metadata?.email && !paymentEmailMatches(account?.email, paystackResponse.data.metadata.email))) {
+          return res.status(403).json({ message: "Paystack customer email does not match your LENORY account." });
+        }
         const persisted = await applyTierUpgrade(userId, verifiedTierId, reference, paystackResponse.data.customer?.email);
         if (!persisted) return res.status(503).json({ message: "Payment verified, but the subscription could not be committed yet. Retry verification with your reference." });
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
@@ -3931,6 +4047,33 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         if (!reference) return res.status(400).send("Missing payment reference");
         if (data.status !== "success" || data.currency !== "NGN") return res.status(400).send("Invalid payment status or currency");
 
+        if (type === "course_purchase") {
+          const purchaseId = String(meta.purchaseId || "");
+          const courseId = String(meta.courseId || "");
+          if (!userId || !purchaseId || !courseId) {
+            logAdminError("paystack-webhook", "Course purchase metadata is incomplete");
+            return res.status(400).send("Invalid course purchase metadata");
+          }
+          const targetUser = await storage.getUser(userId);
+          if (!targetUser) return res.status(404).send("Account not found");
+          const purchases = await storage.getPurchasesByBuyer(userId);
+          const purchase = purchases.find((p: any) => p.id === purchaseId && p.paystackReference === reference);
+          if (!purchase || purchase.courseId !== courseId) return res.status(404).send("Course purchase not found");
+          if (!paymentEmailMatches(targetUser.email, data.customer?.email) || (meta.email && !paymentEmailMatches(targetUser.email, meta.email))) {
+            logAdminError("paystack-webhook", "Course purchase customer email did not match the target account");
+            return res.status(400).send("Customer email mismatch");
+          }
+          const expectedKobo = Math.round(Number(purchase.amount) * 100);
+          if (!Number.isSafeInteger(expectedKobo) || expectedKobo <= 0 || Number(data.amount) !== expectedKobo) {
+            logAdminError("paystack-webhook", "Course purchase amount did not match the database course price");
+            return res.status(400).send("Course amount mismatch");
+          }
+          if (purchase.paymentStatus === "completed") return res.status(200).send("OK");
+          const updated = await storage.updatePurchaseStatus(purchase.id, "completed");
+          if (!updated) return res.status(503).send("Course purchase update failed; retry webhook");
+          return res.status(200).send("OK");
+        }
+
         if (type === "credit_topup") {
           const packCredits = Number(creditAmount);
           const allowedPacks = [10, 25, 50, 100];
@@ -3941,6 +4084,10 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           }
           const targetUser = await storage.getUser(userId);
           if (!targetUser) return res.status(404).send("Account not found");
+          if (!paymentEmailMatches(targetUser.email, data.customer?.email) || (meta.email && !paymentEmailMatches(targetUser.email, meta.email))) {
+            logAdminError("paystack-webhook", "Credit top-up customer email did not match the target account");
+            return res.status(400).send("Customer email mismatch");
+          }
           // The unique wallet-ledger reference is the idempotency guard. The balance
           // mutation and ledger row commit atomically in Postgres.
           await addCredits(userId, packCredits, targetUser.subscriptionTier || "free", true, {
@@ -3959,6 +4106,10 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         }
         const targetUser = await storage.getUser(userId);
         if (!targetUser) return res.status(404).send("Account not found");
+        if (!paymentEmailMatches(targetUser.email, data.customer?.email) || (meta.email && !paymentEmailMatches(targetUser.email, meta.email))) {
+          logAdminError("paystack-webhook", "Pro customer email did not match the target account");
+          return res.status(400).send("Customer email mismatch");
+        }
         const applied = await applyTierUpgrade(userId, "pro", reference, data.customer?.email);
         if (!applied) return res.status(503).send("Subscription application failed; retry webhook");
         try { for (const r of await pendingPayments(userId)) if ((r as any).data?.reference === reference) await storage.deleteMemoryEntry(userId, (r as any).id); } catch {}
@@ -4110,7 +4261,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         user.email,
         await convertNairaToKobo(nairaAmount),
         reference,
-        { userId, creditAmount: credits, type: "credit_topup", amountNaira: nairaAmount },
+        { userId, email: user.email, creditAmount: credits, type: "credit_topup", amountNaira: nairaAmount },
         "/api/credits/topup/callback"
       );
       if (!initialized.status || !initialized.data?.authorization_url) {
@@ -4143,6 +4294,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
       const targetUser = await storage.getUser(userId);
       if (!targetUser) return res.redirect("/pricing?topup=account-error");
+      if (!paymentEmailMatches(targetUser.email, verification.data.customer?.email) ||
+          (meta.email && !paymentEmailMatches(targetUser.email, meta.email))) {
+        logAdminError("credit-topup-callback", "Paystack customer email did not match the target account");
+        return res.redirect("/pricing?topup=verification-error");
+      }
       await addCredits(userId, credits, targetUser.subscriptionTier || "free", true, {
         eventType: "credit_purchase",
         reference: `paystack:${reference}`,

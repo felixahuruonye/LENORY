@@ -9,11 +9,8 @@
 // used as one extra branch that still fell straight back to Gemini on
 // failure.
 //
-// "ultra" tier (Advanced mode / Pro+) → OpenRouter chain (5 strong models,
-//   including DeepSeek) → falls through to the "fast" chain → Gemini.
-// "fast" tier (default/free chat)     → Groq chain (cheap, fast)
-//   → falls through to the "ultra" chain → Gemini.
-// Gemini is always the last resort, never the only option.
+// V1 routing: Free uses Gemini Flash-Lite first, then Groq. Paid uses Gemini reasoning models.
+// Ultra/OpenRouter is disabled; Free never falls through to paid Gemini models.
 //
 // A model that comes back rate-limited or over quota is put on a cooldown
 // so we don't keep re-trying it on every message — we just skip straight to
@@ -31,8 +28,7 @@ interface ModelSpec {
 }
 
 // V1 has two user-facing modes. Ultra/OpenRouter remains deliberately disabled.
-// Free mode: Groq first, then only Gemini models with published free-tier availability.
-// Paid mode: Gemini reasoning first, with Groq's vision-capable Qwen model as fallback.
+// Free mode: Gemini Flash-Lite first, then Groq. Paid mode: Gemini reasoning first, then Groq.
 const M = (provider: ModelSpec["provider"], model: string, label: string): ModelSpec => ({ provider, model, label });
 const OSS120 = M("groq", "openai/gpt-oss-120b", "GPT-OSS 120B");
 const QWEN = M("groq", "qwen/qwen3.8-27b", "Qwen3.8 27B");
@@ -45,8 +41,8 @@ export type ChatLane = "ultra" | "fast" | "vision";
 export const LANE_ORDER: Record<ChatLane, { heavy: ModelSpec[]; simple: ModelSpec[] }> = {
   ultra: { heavy: [], simple: [] },
   fast: {
-    heavy: [OSS120, QWEN, OSS20, G35L, G31L, G38, G36],
-    simple: [OSS20, QWEN, OSS120, G35L, G31L, G38, G36],
+    heavy: [G35L, OSS120, QWEN, OSS20],
+    simple: [G35L, OSS20, QWEN, OSS120],
   },
   vision: {
     heavy: [G38, G36, G35L, G31L, QWEN],
@@ -56,7 +52,8 @@ export const LANE_ORDER: Record<ChatLane, { heavy: ModelSpec[]; simple: ModelSpe
 
 /** Ordered Gemini model ids for vision/files/video (env override first). */
 export function geminiModelCandidates(heavy = false): string[] {
-  const env = [process.env.GEMINI_VISION_MODEL, process.env.GEMINI_CHAT_MODEL, process.env.GEMINI_MODEL].filter(Boolean) as string[];
+  const env = [process.env.GEMINI_VISION_MODEL, process.env.GEMINI_CHAT_MODEL, process.env.GEMINI_MODEL]
+    .filter((value): value is string => Boolean(value) && !/^gemini-2\.0-flash(?:$|[-/])/i.test(String(value)));
   const chain = laneChain("vision", heavy).filter((s) => s.provider === "gemini").map((s) => s.model);
   const extras = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
   const out: string[] = [];

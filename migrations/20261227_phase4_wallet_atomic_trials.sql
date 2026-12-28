@@ -73,7 +73,7 @@ RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
-AS $
+AS $$
 DECLARE
   v_existing public.processed_payment_references%ROWTYPE;
   v_inserted integer;
@@ -108,7 +108,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'User account not found'; END IF;
   RETURN 'applied';
 END;
-$;
+$$;
 
 REVOKE ALL ON FUNCTION public.apply_pro_purchase(text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.apply_pro_purchase(text, text) TO service_role;
@@ -269,8 +269,8 @@ INSERT INTO public.feature_costs (feature, cost, updated_at) VALUES
   ('live_ai_turn_simple', 1, now()), ('live_ai_turn_tool', 5, now())
 ON CONFLICT (feature) DO NOTHING;
 
--- Trial policy is admin-configurable; the initial Free allowance is three
--- generations, three edits and three Live AI sessions per rolling 28 days.
+-- Trial policy is admin-configurable. Cost-bearing fal image generation/editing
+-- and Live AI remain disabled for Free users until an explicit allowance is approved.
 CREATE TABLE IF NOT EXISTS public.feature_trial_config (
   feature text PRIMARY KEY CHECK (feature IN ('image_generation', 'image_edit', 'live_ai', 'cbt_generation', 'study_plan_generation')),
   free_limit integer NOT NULL CHECK (free_limit >= 0),
@@ -283,9 +283,9 @@ REVOKE ALL ON TABLE public.feature_trial_config FROM PUBLIC, anon, authenticated
 GRANT ALL ON TABLE public.feature_trial_config TO service_role;
 
 INSERT INTO public.feature_trial_config (feature, free_limit, window_days, enabled) VALUES
-  ('image_generation', 3, 28, true),
-  ('image_edit', 3, 28, true),
-  ('live_ai', 3, 28, true),
+  ('image_generation', 0, 28, false),
+  ('image_edit', 0, 28, false),
+  ('live_ai', 0, 28, false),
   ('cbt_generation', 5, 28, true),
   ('study_plan_generation', 5, 28, true)
 ON CONFLICT (feature) DO NOTHING;

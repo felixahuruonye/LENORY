@@ -4,7 +4,8 @@ import { renderDocx, renderPptx, renderXlsx, validateGenerated } from "../docRen
 import { ALL_FORMATS, FORMAT_INFO, normalizeFormat, renderOther } from "../formats";
 import { storage } from "../../storage";
 
-const BUCKET_CANDIDATES = ["lenory-kb-media", "generated-images", "assistant-files"];
+const ASSISTANT_PRIVATE_BUCKET = "chat-media";
+const SIGNED_ARTIFACT_URL_TTL = 7 * 24 * 60 * 60;
 
 async function trySupabaseUpload(
   buffer: Buffer,
@@ -16,53 +17,32 @@ async function trySupabaseUpload(
     const { supabaseDb } = await import("../../db");
     if (!supabaseDb) return null;
 
+    // Reuse the existing private chat-media bucket; never create or fall back
+    // to public KB/generated-image buckets for private assistant artifacts.
+    const { data: bucket, error: bucketError } = await supabaseDb.storage.getBucket(ASSISTANT_PRIVATE_BUCKET);
+    if (bucketError || !bucket || bucket.public) return null;
+
     const safeName = fileName.replace(/[^\w.\-]+/g, "_").slice(0, 80);
-    const pathKey = `assistant/${userId}/${Date.now()}-${safeName}`;
-
-    for (const bucket of BUCKET_CANDIDATES) {
-      try {
-        // Ensure bucket exists + public
-        const { error: createErr } = await supabaseDb.storage.createBucket(bucket, {
-          public: true,
-          fileSizeLimit: 80 * 1024 * 1024,
-        });
-        if (createErr && !/already exists/i.test(createErr.message || "")) {
-          // try update anyway
-        }
-        try {
-          await (supabaseDb.storage as any).updateBucket(bucket, { public: true });
-        } catch {}
-
-        let { error } = await supabaseDb.storage
-          .from(bucket)
-          .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: true });
-
-        if (error && /bucket not found/i.test(error.message || "")) {
-          await supabaseDb.storage.createBucket(bucket, { public: true }).catch(() => {});
-          ({ error } = await supabaseDb.storage
-            .from(bucket)
-            .upload(pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: true }));
-        }
-
-        if (!error) {
-          const { data } = supabaseDb.storage.from(bucket).getPublicUrl(pathKey);
-          if (data?.publicUrl) {
-            console.log(`[assistant] uploaded to ${bucket}: ${data.publicUrl}`);
-            return data.publicUrl;
-          }
-        } else {
-          console.warn(`[assistant] upload to ${bucket} failed:`, error.message);
-        }
-      } catch (e: any) {
-        console.warn(`[assistant] bucket ${bucket} error:`, e?.message);
-      }
+    const pathKey = `${userId}/assistant/${Date.now()}-${safeName}`;
+    const { error } = await supabaseDb.storage.from(ASSISTANT_PRIVATE_BUCKET).upload(
+      pathKey, buffer, { contentType: mimeType || "application/octet-stream", upsert: false }
+    );
+    if (error) {
+      console.warn("[assistant] private artifact upload failed:", error.message);
+      return null;
     }
+    const { data, error: signError } = await supabaseDb.storage
+      .from(ASSISTANT_PRIVATE_BUCKET).createSignedUrl(pathKey, SIGNED_ARTIFACT_URL_TTL);
+    if (signError || !data?.signedUrl) {
+      await supabaseDb.storage.from(ASSISTANT_PRIVATE_BUCKET).remove([pathKey]).catch(() => {});
+      return null;
+    }
+    return data.signedUrl;
   } catch (e: any) {
-    console.warn("[assistant] supabase upload unavailable:", e?.message);
+    console.warn("[assistant] private Supabase upload unavailable:", e?.message);
+    return null;
   }
-  return null;
 }
-
 
 export const SUPPORTED_FORMATS = [...ALL_FORMATS, "markdown", "jpg", "yml", "javascript", "typescript", "python"];
 const MAX_FILE_BYTES = 15 * 1024 * 1024;

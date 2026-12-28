@@ -98,6 +98,7 @@ const supabaseAdmin = supabaseUrl && supabaseServiceKey
 export interface AuthenticatedRequest extends Request {
   userId?: string;
   userEmail?: string;
+  emailVerified?: boolean;
   aiPrivacyNotice?: { action: "redact"; redactions: string[] };
 }
 
@@ -119,7 +120,7 @@ function applyAiPrivacyGateway(req: Request, res: Response): boolean {
 // Fail closed: never trust unverified JWT claims.
 async function verifyToken(
   token: string
-): Promise<{ userId: string; email: string; userMetadata?: Record<string, any> } | null> {
+): Promise<{ userId: string; email: string; emailVerified: boolean; userMetadata?: Record<string, any> } | null> {
   if (!token || !supabaseAdmin) {
     return null;
   }
@@ -132,6 +133,7 @@ async function verifyToken(
     return {
       userId: data.user.id,
       email: data.user.email || '',
+      emailVerified: Boolean(data.user.email_confirmed_at),
       userMetadata: data.user.user_metadata || undefined,
     };
   } catch {
@@ -193,7 +195,10 @@ export const supabaseAuth: RequestHandler = async (
   try {
     // The /api/admin router authenticates once at its mount point. Do not repeat
     // the expensive Supabase verification/user sync on each admin handler.
-    if (req.userId) return applyAiPrivacyGateway(req, res) ? next() : undefined;
+    if (req.userId) {
+      if (req.emailVerified !== true) return res.status(403).json({ code: 'EMAIL_NOT_VERIFIED', message: 'Verify your email to continue.' });
+      return applyAiPrivacyGateway(req, res) ? next() : undefined;
+    }
 
     const authHeader = req.headers.authorization;
 
@@ -207,12 +212,16 @@ export const supabaseAuth: RequestHandler = async (
     if (!user) {
       return res.status(401).json({ message: 'Unauthorized - Invalid or expired token' });
     }
+    if (!user.emailVerified) {
+      return res.status(403).json({ code: 'EMAIL_NOT_VERIFIED', message: 'Verify your email to continue.' });
+    }
 
     // Sync user to storage (await to avoid race condition on first request)
     await ensureUserExists(user.userId, user.email, user.userMetadata);
 
     req.userId = user.userId;
     req.userEmail = user.email;
+    req.emailVerified = true;
     if (!applyAiPrivacyGateway(req, res)) return;
 
     // Every AI call made while handling this request follows the student's mode (Free/Paid).
@@ -232,7 +241,7 @@ export const supabaseAuth: RequestHandler = async (
 
 export const optionalSupabaseAuth: RequestHandler = async (
   req: AuthenticatedRequest,
-  _res: Response,
+  res: Response,
   next: NextFunction
 ) => {
   try {
@@ -245,10 +254,14 @@ export const optionalSupabaseAuth: RequestHandler = async (
     const token = authHeader.slice(7).trim();
     const user = await verifyToken(token);
 
+    if (user && !user.emailVerified) {
+      return res.status(403).json({ code: 'EMAIL_NOT_VERIFIED', message: 'Verify your email to continue.' });
+    }
     if (user) {
       ensureUserExists(user.userId, user.email, user.userMetadata).catch(() => {});
       req.userId = user.userId;
       req.userEmail = user.email;
+      req.emailVerified = true;
     }
 
     next();

@@ -55,6 +55,7 @@ async function fetchServerProfile(userId: string, accessToken: string, attempt =
 export function useAuth() {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -71,6 +72,7 @@ export function useAuth() {
     } catch {}
     if (cachedProfile && isMounted) {
       setUser(cachedProfile);
+      setIsEmailVerified((cachedProfile as any).emailVerified === true);
       setIsLoading(false);
     }
 
@@ -86,7 +88,9 @@ export function useAuth() {
         if (!isMounted) return;
         if (sessionResult?.data?.session?.user) {
           const session = sessionResult.data.session;
-          const localUser = userFromAuth(session.user);
+          const verified = Boolean(session.user.email_confirmed_at);
+          setIsEmailVerified(verified);
+          const localUser = { ...userFromAuth(session.user), emailVerified: verified } as User;
           setUser(localUser);
           try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(localUser)); } catch {}
           setIsLoading(false);
@@ -99,6 +103,7 @@ export function useAuth() {
           // A completed online session check confirms sign-out. A timeout or
           // rejected/offline check must never erase the cached local identity.
           setUser(null);
+          setIsEmailVerified(false);
           try { localStorage.removeItem('lenory:offline-auth-profile'); } catch {}
         }
       } catch (err: any) {
@@ -113,8 +118,10 @@ export function useAuth() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!isMounted) return;
 
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
-        const localUser = userFromAuth(session.user);
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED' || event === 'PASSWORD_RECOVERY') && session?.user) {
+        const verified = Boolean(session.user.email_confirmed_at);
+          setIsEmailVerified(verified);
+          const localUser = { ...userFromAuth(session.user), emailVerified: verified } as User;
         setUser(localUser);
         try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(localUser)); } catch {}
         setIsLoading(false);
@@ -125,6 +132,7 @@ export function useAuth() {
         });
       } else if (event === 'SIGNED_OUT') {
         setUser(null);
+        setIsEmailVerified(false);
         setIsLoading(false);
         queryClient.clear();
       }
@@ -145,6 +153,7 @@ export function useAuth() {
     const { error } = await supabaseSignOut();
     if (!error) {
       setUser(null);
+      setIsEmailVerified(false);
       localStorage.removeItem('lenory:offline-auth-profile');
       localStorage.removeItem('lernory_device_token');
       localStorage.removeItem('lernory_user_id');
@@ -175,9 +184,35 @@ export function useAuth() {
     return { error: error ? new Error(error.message) : null };
   }, []);
 
+  const resendVerificationEmail = useCallback(async () => {
+    const email = String(user?.email || "").trim();
+    if (!email) return { error: new Error("Your account email is unavailable. Please sign in again.") };
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email,
+      options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+    });
+    return { error: error ? new Error(error.message) : null };
+  }, [user?.email]);
+
+  const refreshEmailVerification = useCallback(async () => {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data.user) return { verified: false, error: error ? new Error(error.message) : new Error("No active session.") };
+    const verified = Boolean(data.user.email_confirmed_at);
+    setIsEmailVerified(verified);
+    setUser((prev) => {
+      const next = prev ? ({ ...prev, emailVerified: verified } as User) : ({ ...userFromAuth(data.user), emailVerified: verified } as User);
+      try { localStorage.setItem('lenory:offline-auth-profile', JSON.stringify(next)); } catch {}
+      return next;
+    });
+    return { verified, error: null };
+  }, []);
+
   const refetchUser = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) return;
+    const verified = Boolean(session.user.email_confirmed_at);
+    setIsEmailVerified(verified);
     const serverProfile = await fetchServerProfile(session.user.id, session.access_token);
     if (serverProfile) {
       setUser(prev => prev ? { ...prev, ...serverProfile } : userFromAuth(session.user));
@@ -188,6 +223,9 @@ export function useAuth() {
     user,
     isLoading,
     isAuthenticated: !!user,
+    isEmailVerified,
+    resendVerificationEmail,
+    refreshEmailVerification,
     signInWithGoogle,
     signOut,
     signIn,
