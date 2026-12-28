@@ -16,7 +16,7 @@ const [auth, hook, app, gate, supabase, migration, routes, classroom] = await Pr
 
 describe("Verified email enforcement across LENORY", () => {
   it("requires confirmed email in server middleware and optional auth", () => {
-    assert.match(auth, /emailVerified: Boolean\\(data\\.user\\.email_confirmed_at\\)/);
+    assert.match(auth, /emailVerified: Boolean\(data\.user\.email_confirmed_at\)/);
     assert.match(auth, /EMAIL_NOT_VERIFIED/);
     assert.match(auth, /if \(user && !user\.emailVerified\)/);
   });
