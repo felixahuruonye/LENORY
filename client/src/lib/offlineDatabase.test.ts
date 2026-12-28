@@ -290,5 +290,10 @@ test("claims outbox operations atomically and recovers only expired sync leases"
   const recovered = await getPendingOfflineOperations("claim-user");
   assert.equal(recovered.length, 1);
   assert.equal(recovered[0].status, "pending");
-  assert.equal(await claimOfflineOperation("claim-user", "claim-op"), true);
+  const staleClaims = await Promise.all([
+    claimOfflineOperation("claim-user", "claim-op"),
+    claimOfflineOperation("claim-user", "claim-op"),
+  ]);
+  assert.equal(staleClaims.filter(Boolean).length, 1, "only one tab may recover and claim an expired lease");
+  assert.equal((await getPendingOfflineOperations("claim-user")).length, 0);
 });
