@@ -39,10 +39,16 @@ describe("Phase 4 Free, Pro and wallet policy", () => {
     assert.doesNotMatch(source, /update\(\{\s*balance:\s*newBalance/);
   });
 
-  it("uses separate configurable 28-day counters for the approved free trials", () => {
-    assert.match(migration, /'image_generation', 3, 28/);
-    assert.match(migration, /'image_edit', 3, 28/);
-    assert.match(migration, /'live_ai', 3, 28/);
+  it("keeps unapproved provider-cost trials disabled while preserving low-cost learning trials", () => {
+    assert.match(migration, /'image_generation', 0, 28, false/);
+    assert.match(migration, /'image_edit', 0, 28, false/);
+    assert.match(migration, /'live_ai', 0, 28, false/);
+    assert.match(migration, /'cbt_generation', 5, 28, true/);
+    assert.match(migration, /'study_plan_generation', 5, 28, true/);
+    assert.match(source, /feature: "image_generation", freeLimit: 0, windowDays: 28, enabled: false/);
+    assert.match(source, /feature: "image_edit", freeLimit: 0, windowDays: 28, enabled: false/);
+    assert.match(source, /feature: "image_full_generation", freeLimit: 0, windowDays: 7, enabled: false/);
+    assert.match(source, /feature: "live_ai", freeLimit: 0, windowDays: 28, enabled: false/);
     assert.match(migration, /CREATE OR REPLACE FUNCTION public\.consume_feature_trial/);
     assert.match(migration, /CREATE OR REPLACE FUNCTION public\.claim_trial_reset_notice/);
   });
