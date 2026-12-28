@@ -28,6 +28,8 @@ jobs:
         run: npm run test:file-storage
       - name: Browser automation cost and concurrency tests
         run: npm run test:cost
+      - name: Paystack webhook and wallet safety tests (mocked; no live charges)
+        run: npm run test:payments
       - name: Offline database migration tests
         run: npm run test:offline
       - name: Production build
