@@ -163,13 +163,33 @@ DECLARE
   v_service boolean;
 BEGIN
   FOR r IN
-    SELECT p.oid, p.oid::regprocedure AS signature, p.proname
+    SELECT
+      p.oid,
+      p.oid::regprocedure AS signature,
+      p.proname,
+      EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS a
+        JOIN pg_roles AS gr ON gr.oid = a.grantee
+        WHERE gr.rolname = 'authenticated'
+          AND a.privilege_type = 'EXECUTE'
+      ) AS auth_explicit,
+      EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS a
+        JOIN pg_roles AS gr ON gr.oid = a.grantee
+        WHERE gr.rolname = 'service_role'
+          AND a.privilege_type = 'EXECUTE'
+      ) AS service_explicit
     FROM pg_proc AS p
-    JOIN pg_namespace AS n ON n.oid=p.pronamespace
-    WHERE n.nspname='public' AND p.prosecdef
+    JOIN pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.prosecdef
   LOOP
-    v_auth := has_function_privilege('authenticated', r.oid, 'EXECUTE');
-    v_service := has_function_privilege('service_role', r.oid, 'EXECUTE');
+    -- has_function_privilege() is intentionally not used here: it includes
+    -- inherited PUBLIC access and would accidentally re-grant all 71 functions
+    -- to authenticated after PUBLIC is revoked.
+    v_auth := r.auth_explicit;
+    v_service := r.service_explicit;
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', r.signature);
     IF v_auth THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.signature); END IF;
     IF v_service THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', r.signature); END IF;
