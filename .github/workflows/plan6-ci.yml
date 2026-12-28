@@ -5,7 +5,7 @@ on:
     branches: [feat/plan6-image-math-engine]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   verify-plan6:
@@ -38,6 +38,21 @@ jobs:
               }));
             }
           '
+      - name: Apply only semver-compatible security updates
+        run: |
+          npm audit fix --legacy-peer-deps
+          npm audit --json > /tmp/npm-audit-after.json || true
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const audit = JSON.parse(fs.readFileSync("/tmp/npm-audit-after.json", "utf8"));
+            console.log("AUDIT_AFTER_SAFE_FIX", JSON.stringify(audit.metadata?.vulnerabilities || {}));
+            for (const [name, item] of Object.entries(audit.vulnerabilities || {})) {
+              console.log("AUDIT_REMAINING", JSON.stringify({
+                name, severity: item.severity, direct: item.isDirect,
+                range: item.range, fixAvailable: item.fixAvailable
+              }));
+            }
+          '
       - name: TypeScript check
         run: npm run check
       - name: Server TypeScript check
@@ -50,3 +65,14 @@ jobs:
         run: npx tsx --test server/assistant/tools/svgDiagram.test.ts
       - name: Production build
         run: npm run build
+      - name: Commit semver-compatible lockfile security updates
+        run: |
+          if ! git diff --quiet -- package-lock.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "fix(deps): apply semver-compatible audit updates"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          else
+            echo "No compatible lockfile updates were needed."
+          fi
