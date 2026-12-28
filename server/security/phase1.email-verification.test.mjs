@@ -51,6 +51,7 @@ describe("Verified email enforcement across LENORY", () => {
     assert.match(migration, /service_explicit/);
     assert.match(migration, /FROM PUBLIC, anon, authenticated/);
     assert.match(migration, /left\(r\.proname, 6\) <> 'admin_'/);
+    assert.match(migration, /NOT IN \('get_available_tasks', 'start_offer_task'\)/);
     assert.doesNotMatch(migration, /has_function_privilege\('authenticated'/);
   });
 
