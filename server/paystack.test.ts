@@ -16,7 +16,6 @@ afterEach(() => {
   delete process.env.PAYSTACK_SECRET_KEY;
 });
 
-const repoRoot = new URL("../", import.meta.url);
 const [paymentRoutes, walletMigration] = await Promise.all([
   readFile(new URL("../server/routes.ts", import.meta.url), "utf8"),
   readFile(new URL("../migrations/20261227_phase4_wallet_atomic_trials.sql", import.meta.url), "utf8"),
