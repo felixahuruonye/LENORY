@@ -52,7 +52,7 @@ import {
 } from "./gemini";
 import { analyzeFilesWithOpenRouterVision } from "./imageProviders";
 import { nanoid } from "nanoid";
-import { initializePayment, verifyPayment, convertNairaToKobo } from "./paystack";
+import { initializePayment, verifyPayment, convertNairaToKobo, verifyPaystackWebhookSignature } from "./paystack";
 import { nanoid as generateId } from "nanoid";
 
 import { registerChatRoutes } from "./replit_integrations/chat";
@@ -4023,7 +4023,6 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   app.post('/api/webhooks/paystack', async (req: any, res: Response) => {
     try {
-      const crypto = await import("crypto");
       const secret = process.env.PAYSTACK_SECRET_KEY;
       const signature = String(req.headers["x-paystack-signature"] || "");
       if (!secret) return res.status(500).send("Not configured");
@@ -4031,9 +4030,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         logAdminError("paystack-webhook", "Missing rawBody — signature cannot be verified");
         return res.status(400).send("Bad request");
       }
-      const expected = crypto.createHmac("sha512", secret).update(req.rawBody).digest();
-      const supplied = Buffer.from(signature, "hex");
-      if (supplied.length !== expected.length || !crypto.timingSafeEqual(expected, supplied)) {
+      if (!verifyPaystackWebhookSignature(req.rawBody, signature, secret)) {
         logAdminError("paystack-webhook", "Signature mismatch — request rejected");
         return res.status(401).send("Invalid signature");
       }

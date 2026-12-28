@@ -1,4 +1,5 @@
 import { Switch, Route, Redirect, useLocation } from "wouter";
+import { lazy, Suspense } from "react";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -11,56 +12,64 @@ import UpdateAvailableBanner from "@/components/UpdateAvailableBanner";
 import OfflineStatusBanner from "@/components/OfflineStatusBanner";
 import { useAuth } from "@/hooks/useAuth";
 import HeyLenoryButton from "@/components/HeyLenoryButton";
-import Landing from "@/pages/Landing";
-import Dashboard from "@/pages/Dashboard";
-import AdvancedDashboard from "@/pages/AdvancedDashboard";
-import AdvancedChat from "@/pages/AdvancedChat";
-import Chat from "@/pages/Chat";
-import Artifacts from "@/pages/Artifacts";
-import ProjectWorkspace from "@/pages/ProjectWorkspace";
-import MemoryPanel from "@/pages/MemoryPanel";
-import StudyPlans from "@/pages/StudyPlans";
-import Pricing from "@/pages/Pricing";
-import SettingsPanel from "@/pages/SettingsPanel";
-import AppUpdate from "@/pages/AppUpdate";
-import Capabilities from "@/pages/Capabilities";
-import ActionsConfig from "@/pages/ActionsConfig";
-import AudioSystem from "@/pages/AudioSystem";
-import AgentsPanel from "@/pages/AgentsPanel";
-import LiveSession from "@/pages/LiveSession";
-import Courses from "@/pages/Courses";
-import Marketplace from "@/pages/Marketplace";
-import Exams from "@/pages/Exams";
-import WebsiteGenerator from "@/pages/WebsiteGenerator";
-import WebsiteBuilder from "@/pages/WebsiteBuilder";
-import WebsiteEditor from "@/pages/WebsiteEditor";
-import WebsiteDeploy from "@/pages/WebsiteDeploy";
-import WebsiteTemplates from "@/pages/WebsiteTemplates";
-import ViewWebsite from "@/pages/ViewWebsite";
-import WebsiteMenu from "@/pages/WebsiteMenu";
-import WebsiteLearn from "@/pages/WebsiteLearn";
-import WebsiteDebug from "@/pages/WebsiteDebug";
-import Notifications from "@/pages/Notifications";
-import LiveAI from "@/pages/LiveAI";
+const Landing = lazy(() => import("@/pages/Landing"));
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const AdvancedDashboard = lazy(() => import("@/pages/AdvancedDashboard"));
+const AdvancedChat = lazy(() => import("@/pages/AdvancedChat"));
+const Chat = lazy(() => import("@/pages/Chat"));
+const Artifacts = lazy(() => import("@/pages/Artifacts"));
+const ProjectWorkspace = lazy(() => import("@/pages/ProjectWorkspace"));
+const MemoryPanel = lazy(() => import("@/pages/MemoryPanel"));
+const StudyPlans = lazy(() => import("@/pages/StudyPlans"));
+const Pricing = lazy(() => import("@/pages/Pricing"));
+const SettingsPanel = lazy(() => import("@/pages/SettingsPanel"));
+const AppUpdate = lazy(() => import("@/pages/AppUpdate"));
+const Capabilities = lazy(() => import("@/pages/Capabilities"));
+const ActionsConfig = lazy(() => import("@/pages/ActionsConfig"));
+const AudioSystem = lazy(() => import("@/pages/AudioSystem"));
+const AgentsPanel = lazy(() => import("@/pages/AgentsPanel"));
+const LiveSession = lazy(() => import("@/pages/LiveSession"));
+const Courses = lazy(() => import("@/pages/Courses"));
+const Marketplace = lazy(() => import("@/pages/Marketplace"));
+const Exams = lazy(() => import("@/pages/Exams"));
+const WebsiteGenerator = lazy(() => import("@/pages/WebsiteGenerator"));
+const WebsiteBuilder = lazy(() => import("@/pages/WebsiteBuilder"));
+const WebsiteEditor = lazy(() => import("@/pages/WebsiteEditor"));
+const WebsiteDeploy = lazy(() => import("@/pages/WebsiteDeploy"));
+const WebsiteTemplates = lazy(() => import("@/pages/WebsiteTemplates"));
+const ViewWebsite = lazy(() => import("@/pages/ViewWebsite"));
+const WebsiteMenu = lazy(() => import("@/pages/WebsiteMenu"));
+const WebsiteLearn = lazy(() => import("@/pages/WebsiteLearn"));
+const WebsiteDebug = lazy(() => import("@/pages/WebsiteDebug"));
+const Notifications = lazy(() => import("@/pages/Notifications"));
+const LiveAI = lazy(() => import("@/pages/LiveAI"));
 import LaneNoticeCard from "@/components/LaneNoticeCard";
-import CBTMode from "@/pages/CBTMode";
-import GeneratedLessons from "@/pages/GeneratedLessons";
-import AdminDashboard from "@/pages/AdminDashboard";
-import AuthCallback from "@/pages/AuthCallback";
-import Notes from "@/pages/Notes";
-import SharedFolder from "@/pages/SharedFolder";
-import Languages from "@/pages/Languages";
-import Login from "@/pages/Login";
-import Signup from "@/pages/Signup";
-import VoiceGallery from "@/pages/VoiceGallery";
-import OfflineLibrary from "@/pages/OfflineLibrary";
+const CBTMode = lazy(() => import("@/pages/CBTMode"));
+const GeneratedLessons = lazy(() => import("@/pages/GeneratedLessons"));
+const AdminDashboard = lazy(() => import("@/pages/AdminDashboard"));
+const AuthCallback = lazy(() => import("@/pages/AuthCallback"));
+const Notes = lazy(() => import("@/pages/Notes"));
+const SharedFolder = lazy(() => import("@/pages/SharedFolder"));
+const Languages = lazy(() => import("@/pages/Languages"));
+const Login = lazy(() => import("@/pages/Login"));
+const Signup = lazy(() => import("@/pages/Signup"));
+const VoiceGallery = lazy(() => import("@/pages/VoiceGallery"));
+const OfflineLibrary = lazy(() => import("@/pages/OfflineLibrary"));
 
 // ─── NEW IMPORTS FOR LEARN TO CODE ──────────────────────────────
-import LearnDashboard from "./pages/LearnDashboard";
-import LearnEditor from "./pages/LearnEditor";
-import EngineeringAgent from "@/pages/admin/EngineeringAgent";
-import ComplaintsPage from "@/pages/admin/ComplaintsPage";
-import HistoryPage from "@/pages/admin/HistoryPage";
+const LearnDashboard = lazy(() => import("./pages/LearnDashboard"));
+const LearnEditor = lazy(() => import("./pages/LearnEditor"));
+const EngineeringAgent = lazy(() => import("@/pages/admin/EngineeringAgent"));
+const ComplaintsPage = lazy(() => import("@/pages/admin/ComplaintsPage"));
+const HistoryPage = lazy(() => import("@/pages/admin/HistoryPage"));
+
+function RouteLoading() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background">
+      <p className="text-sm text-muted-foreground">Loading LENORY...</p>
+    </div>
+  );
+}
 
 function Router() {
   const { isAuthenticated, isEmailVerified, isLoading } = useAuth();
@@ -86,6 +95,7 @@ function Router() {
   // Not authenticated - show public routes (including shared notebook previews)
   if (!isAuthenticated) {
     return (
+      <Suspense fallback={<RouteLoading />}>
       <Switch>
         <Route path="/auth/callback" component={AuthCallback} />
         <Route path="/login" component={Login} />
@@ -98,11 +108,13 @@ function Router() {
           <Redirect to="/" />
         </Route>
       </Switch>
+      </Suspense>
     );
   }
 
   // Authenticated - show all app routes
   return (
+    <Suspense fallback={<RouteLoading />}>
     <Switch>
       <Route path="/auth/callback" component={AuthCallback} />
       <Route path="/login">
@@ -177,6 +189,7 @@ function Router() {
         <Redirect to="/dashboard" />
       </Route>
     </Switch>
+    </Suspense>
   );
 }
 

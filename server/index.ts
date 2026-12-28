@@ -285,6 +285,19 @@ app.use((req, res, next) => {
         console.warn("[image-self-test] module load failed", error?.message || error);
       });
     }, 3_000).unref?.();
+    // Read-only Paystack balance check: confirms the configured key and mode.
+    // It never initializes or charges a transaction.
+    setTimeout(() => {
+      import("./paystack").then(({ paystackSelfTest }) => {
+        paystackSelfTest().then((result) => {
+          console.log("[paystack-self-test]", JSON.stringify(result));
+        }).catch((error) => {
+          console.warn("[paystack-self-test] failed", error?.message || error);
+        });
+      }).catch((error) => {
+        console.warn("[paystack-self-test] module load failed", error?.message || error);
+      });
+    }, 3_000).unref?.();
     // Warm preferred models a few seconds after boot so the first real chat
     // after deploy doesn't pay cold-start latency. Re-warm every 45 min so
     // long-idle instances stay responsive.

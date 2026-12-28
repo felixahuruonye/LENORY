@@ -1,3 +1,5 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
 // Paystack payment integration for Nigerian market
 // CRITICAL: User explicitly requested Paystack (NOT Stripe) for Nigerian market
 
@@ -6,6 +8,18 @@ if (!process.env.PAYSTACK_SECRET_KEY) {
 }
 
 const PAYSTACK_API_BASE = "https://api.paystack.co";
+
+/** Verify Paystack's SHA-512 webhook signature against the exact raw request body. */
+export function verifyPaystackWebhookSignature(
+  rawBody: Buffer | Uint8Array | string | undefined,
+  signature: string,
+  secret: string | undefined,
+): boolean {
+  if (!secret || !rawBody || !/^[a-f0-9]{128}$/i.test(String(signature || ""))) return false;
+  const expected = createHmac("sha512", secret).update(rawBody).digest();
+  const supplied = Buffer.from(signature, "hex");
+  return supplied.length === expected.length && timingSafeEqual(expected, supplied);
+}
 
 interface PaystackInitializeResponse {
   status: boolean;
