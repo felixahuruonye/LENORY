@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [migration, atomicDebits, privacyLimits] = await Promise.all([
+const [migration, atomicDebits, privacyLimits, finalReview] = await Promise.all([
   readFile(new URL("migrations/20261227_phase1_function_hardening.sql", root), "utf8"),
   readFile(new URL("migrations/20261228_security_definer_atomic_debits.sql", root), "utf8"),
   readFile(new URL("migrations/20261228_security_definer_privacy_limits.sql", root), "utf8"),
+  readFile(new URL("migrations/20261229_security_definer_hardening_and_offer_pause.sql", root), "utf8"),
 ]);
 
 describe("Phase 1 function hardening contracts", () => {
@@ -58,5 +59,35 @@ describe("Phase 1 function hardening contracts", () => {
     for (const name of ["check_auto_withdrawal", "check_profile_update_allowed", "get_user_device_info", "handle_balance_transfer", "increment_checkin_balance", "log_balance_changes", "log_user_activity", "mark_hot_topic", "notify_user_events", "reward_vip_post", "update_updated_at_column", "update_user_balance_on_deposit"]) {
       assert.ok(migration.includes("ALTER FUNCTION public." + name), "missing search_path pin for " + name);
     }
+  });
+});
+
+
+describe("Final SECURITY DEFINER boundary review", () => {
+  it("pins public SECURITY DEFINER helpers ahead of the temporary schema", () => {
+    assert.match(finalReview, /p\.prosecdef/);
+    assert.match(finalReview, /search_path=public/);
+    assert.match(finalReview, /SET search_path = public, pg_temp/);
+  });
+
+  it("keeps all third-party task discovery, launch and click RPCs unavailable to client roles", () => {
+    for (const rpc of [
+      "get_available_tasks()",
+      "start_offer_task(uuid)",
+      "record_task_click(text, uuid, text, text)",
+      "record_task_click_v2(text, text, text, text)",
+    ]) {
+      assert.ok(
+        finalReview.includes("REVOKE EXECUTE ON FUNCTION public." + rpc),
+        "missing client-role revoke for " + rpc
+      );
+    }
+    assert.match(finalReview, /FROM PUBLIC, anon, authenticated/i);
+  });
+
+  it("removes direct browser grants and disables external provider configuration", () => {
+    assert.match(finalReview, /REVOKE ALL PRIVILEGES ON TABLE public\.task_provider_config\s+FROM PUBLIC, anon, authenticated/i);
+    assert.match(finalReview, /DROP POLICY IF EXISTS "Anyone can view enabled provider config"/);
+    assert.match(finalReview, /SET enabled = false,\s+maintenance_mode = true/);
   });
 });
