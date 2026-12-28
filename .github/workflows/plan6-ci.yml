@@ -46,6 +46,9 @@ jobs:
           npm audit --json > /tmp/npm-audit-after.json || true
       - name: Block unresolved moderate-or-higher vulnerabilities
         run: npm audit --audit-level=moderate --legacy-peer-deps
+      - name: Report remaining vulnerability details
+        if: always()
+        run: |
           node --input-type=module -e '
             import fs from "node:fs";
             const audit = JSON.parse(fs.readFileSync("/tmp/npm-audit-after.json", "utf8"));
