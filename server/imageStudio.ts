@@ -283,14 +283,15 @@ export async function falKeyPresent(): Promise<boolean> {
 
 export async function imageSelfTest() {
   const fal = await falKeyPresent();
-  const [falStorageAuthenticated, bucketResult] = await Promise.all([
-    fal ? testFalStorageAccess() : Promise.resolve(false),
+  const [falStorageTest, bucketResult] = await Promise.all([
+    fal ? testFalStorageAccess() : Promise.resolve({ ok: false, reason: "FAL_KEY is missing." }),
     supabaseDb ? supabaseDb.storage.getBucket(BUCKET).catch(() => ({ data: null, error: new Error("Storage unavailable") } as any)) : Promise.resolve({ data: null, error: new Error("Storage unavailable") } as any),
   ]);
   return {
     falKeyPresent: fal,
     falConfigured: fal,
-    falStorageAuthenticated,
+    falStorageAuthenticated: falStorageTest.ok,
+    falStorageError: falStorageTest.ok ? null : falStorageTest.reason,
     generatedImagesBucketExists: Boolean(bucketResult.data),
     generatedImagesPrivate: bucketResult.data?.public === false,
     services: IMAGE_SERVICES.filter((service) => service.provider === "fal").map((service) => ({ id: service.id, label: service.label, model: service.model })),
