@@ -426,13 +426,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (!billResponse.ok) throw new Error(billData?.message || "Could not settle the voice turn.");
       if (sequence !== turnSequenceRef.current || controller.signal.aborted) return;
 
-      const voice = (typeof localStorage !== "undefined" && localStorage.getItem("lenory_default_voice")) || "Idera";
       const speechResponse = await fetch("/api/live-ai/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
         credentials: "include",
         signal: controller.signal,
-        body: JSON.stringify({ sessionId: voiceSessionId, turnId, text: answer, voice }),
+        body: JSON.stringify({ sessionId: voiceSessionId, turnId, text: answer }),
       });
       if (!speechResponse.ok) {
         const detail = await speechResponse.json().catch(() => ({}));
