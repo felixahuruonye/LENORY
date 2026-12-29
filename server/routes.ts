@@ -3340,6 +3340,10 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!Number.isSafeInteger(amount) || amount < 0) {
         return res.status(409).json({ error: "INVALID_TURN_COST", message: "LENORY could not calculate the voice turn cost." });
       }
+      if (amount === 0) {
+        const balance = await getOrCreateCredits(req.userId, "free");
+        return res.json({ charged: 0, trial: false, balance: balance.balance });
+      }
       const reference = `live-ai-turn:${sessionId}:${turnId}`;
       try {
         const balanceAfter = await deductCredits(
@@ -3409,17 +3413,24 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!session || session.ended_at) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
 
       const { data: processedTurn, error: processedTurnError } = await supabaseAdmin.from("live_ai_turns")
-        .select("turn_id")
+        .select("lane, task_level, used_tool, answer_chars")
         .eq("session_id", sessionId)
         .eq("user_id", req.userId)
         .eq("turn_id", turnId)
         .maybeSingle();
       if (processedTurnError) throw processedTurnError;
-      if (!processedTurn) return res.status(409).json({ error: "TURN_NOT_PROCESSED", message: "The voice reply is not ready for speech output." });
+      if (!processedTurn || Number(processedTurn.answer_chars) <= 0) {
+        return res.status(409).json({ error: "TURN_NOT_PROCESSED", message: "The voice reply is not ready for speech output." });
+      }
 
       const user = await storage.getUser(req.userId);
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
-      if (!session.is_trial && !isAdminUser) {
+      const requiredCharge = processedTurn.used_tool
+        ? 5
+        : processedTurn.lane === "vision"
+          ? await getFeatureCost(`chat_vision_${processedTurn.task_level}`)
+          : 1;
+      if (!session.is_trial && !isAdminUser && requiredCharge > 0) {
         const reference = `live-ai-turn:${sessionId}:${turnId}`;
         const { data: chargedTurn, error: ledgerError } = await supabaseAdmin
           .from("wallet_ledger")
