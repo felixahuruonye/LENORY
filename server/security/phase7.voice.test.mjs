@@ -28,6 +28,17 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(yarnGuard < trialReservation, "YarnGPT must be configured before a free trial is reserved");
   });
 
+  it("validates the YarnGPT API key before consuming a Live AI trial", () => {
+    const start = routes.indexOf("app.post('/api/live-ai/voice-start'");
+    const end = routes.indexOf("app.post('/api/live-ai/turn'", start);
+    const voiceStart = routes.slice(start, end);
+    const yarnCheck = voiceStart.indexOf('https://api.yarngpt.ai/api/v1/voices');
+    const trialReservation = voiceStart.indexOf('consumeFeatureTrial(userId, "live_ai")');
+    assert.ok(yarnCheck >= 0);
+    assert.ok(yarnCheck < trialReservation, "YarnGPT authentication must pass before a free trial is reserved");
+    assert.ok(voiceStart.includes('error: "YARNGPT_INVALID_API_KEY"'));
+  });
+
   it("authenticates Flux using a one-time LENORY ticket and an owned active session", () => {
     assert.ok(proxy.includes("verifyTicket(ticket)"));
     assert.ok(proxy.includes("authorizeSession(identity.userId, sessionId)"));

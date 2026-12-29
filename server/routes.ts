@@ -3259,10 +3259,45 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
         });
       }
-      if (!getYarnGptApiKey()) {
+      const yarnGptKey = getYarnGptApiKey();
+      if (!yarnGptKey) {
         return res.status(503).json({
           error: "YARNGPT_NOT_CONFIGURED",
           message: "Live speech output is not configured on LENORY yet. Please try again later.",
+        });
+      }
+
+      // Authenticate the provider before consuming a free-session trial. The
+      // voices catalogue is a metadata endpoint; no speech is generated here.
+      let yarnVoicesCheck: Response;
+      try {
+        yarnVoicesCheck = await fetch("https://api.yarngpt.ai/api/v1/voices", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${yarnGptKey}` },
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch {
+        return res.status(503).json({
+          error: "YARNGPT_UNAVAILABLE",
+          message: "LENORY could not reach the Nigerian speech provider. No Live AI trial was used; please try again.",
+        });
+      }
+      if (!yarnVoicesCheck.ok) {
+        const status = yarnVoicesCheck.status;
+        const body = await yarnVoicesCheck.text().catch(() => "");
+        let providerCode = "";
+        try { providerCode = String(JSON.parse(body)?.error?.code || ""); } catch {}
+        if (status === 401 || providerCode === "INVALID_API_KEY") {
+          console.warn("[live-ai-start] YarnGPT rejected configured API key");
+          return res.status(503).json({
+            error: "YARNGPT_INVALID_API_KEY",
+            message: "YarnGPT rejected LENORY's API key. Create a new key in your existing YarnGPT account and replace YARNGPT_API_KEY in Render. No Live AI trial was used.",
+          });
+        }
+        console.warn(`[live-ai-start] YarnGPT voices check failed (${status})`);
+        return res.status(503).json({
+          error: "YARNGPT_UNAVAILABLE",
+          message: "LENORY could not verify Nigerian speech voices. No Live AI trial was used; please try again.",
         });
       }
       const user: any = await storage.getUser(userId);
