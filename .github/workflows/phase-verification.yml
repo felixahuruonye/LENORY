@@ -68,3 +68,5 @@ jobs:
         run: node --test client/src/lib/swStrategy.test.mjs
       - name: Offline database tests
         run: npm run test:offline
+      - name: Phase 7 Live AI routing and billing tests (mocked; no provider calls)
+        run: npm run test:live-ai && node --test server/security/phase7.voice.test.mjs
