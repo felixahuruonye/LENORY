@@ -184,10 +184,10 @@ export default function HeyLenoryButton({ onTranscript, onWakeWord, wakeSuspende
         .map((result: any) => String(result?.[0]?.transcript || ""))
         .join(" ")
         .toLowerCase()
-        .replace(/[^a-z0-9\\s]/g, " ")
-        .replace(/\\s+/g, " ")
+        .replace(/[^a-z0-9\s]/g, " ")
+        .replace(/\s+/g, " ")
         .trim();
-      if (!/\\bhey\\s+lenor(?:y|i)\\b/.test(heard)) return;
+      if (!/\bhey\s+lenor(?:y|i)\b/.test(heard)) return;
 
       wakeTriggerPendingRef.current = true;
       setTranscript("Hey LENORY");
