@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings] = await Promise.all([
+const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings, appSource, heySource] = await Promise.all([
   readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
@@ -15,6 +15,8 @@ const [proxy, routes, context, livePage, migration, readAloud, gallery, queryCli
   readFile(new URL("server/storage.ts", root), "utf8"),
   readFile(new URL("shared/voiceCatalog.ts", root), "utf8"),
   readFile(new URL("client/src/pages/SettingsPanel.tsx", root), "utf8"),
+  readFile(new URL("client/src/App.tsx", root), "utf8"),
+  readFile(new URL("client/src/components/HeyLenoryButton.tsx", root), "utf8"),
 ]);
 
 describe("Phase 7 Live AI security and billing contracts", () => {
@@ -174,4 +176,28 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(livePage.includes("Bluetooth"));
     assert.doesNotMatch(livePage, /Vapi|Gemini Live WebSocket/i);
   });
+  it("prepares Live AI replies on eager end-of-turn and cancels them when speech resumes", () => {
+    assert.ok(proxy.includes('url.searchParams.set("eager_eot_threshold"'));
+    assert.ok(context.includes('eventName === "EagerEndOfTurn"'));
+    assert.ok(context.includes('eventName === "TurnResumed"'));
+    assert.ok(context.includes("cancelPreparedVoiceAnswer"));
+    assert.ok(context.includes("pendingEagerTurnRef"));
+  });
+
+  it("ends a Live AI call on a spoken end-call command without sending it to chat", () => {
+    assert.ok(context.includes('command === "end_call"'));
+    assert.ok(context.includes('endVoiceCall();'));
+    assert.ok(context.includes("getLiveAiVoiceCommand"));
+  });
+
+  it("offers explicit foreground-only Hey LENORY wake-word mode", () => {
+    const wakeButton = settings; // Settings owns voice preferences; the wake listener is global.
+    assert.ok(wakeButton.includes("AI Response Voice"));
+    assert.ok(appSource.includes("HeyLenoryButton"));
+    assert.ok(heySource.includes("lenory_wake_word_enabled"));
+    assert.ok(heySource.includes("visibilitychange"));
+    assert.ok(heySource.includes("wakeSuspended"));
+    assert.ok(heySource.includes("your browser’s speech-recognition service"));
+  });
+
 });
