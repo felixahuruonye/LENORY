@@ -12,11 +12,6 @@ export interface LiveAiFluxProxyOptions {
 
 const MAX_CLIENT_PAYLOAD_BYTES = 32 * 1024;
 const MAX_SESSION_MS = 30 * 60 * 1000;
-const ALLOWED_YARN_VOICES = new Set([
-  "idera", "emma", "zainab", "osagie", "wura", "jude", "chinenye", "tayo",
-  "regina", "femi", "adaora", "umar", "mary", "nonso", "remi", "adam",
-]);
-
 /** Flux requires raw signed 16-bit PCM and the v2 WebSocket endpoint. */
 export function buildDeepgramFluxUrl(eotTimeoutMs = 3500): string {
   const safeTimeout = Number.isSafeInteger(eotTimeoutMs)
@@ -31,12 +26,6 @@ export function buildDeepgramFluxUrl(eotTimeoutMs = 3500): string {
   // EagerEndOfTurn stays disabled in V1 so an unfinished thought does not
   // start and charge a second model generation that may need to be cancelled.
   return url.toString();
-}
-
-/** YarnGPT voice identifiers are case-insensitive in the UI, but sent lower-case. */
-export function normalizeYarnGptVoice(value: unknown): string {
-  const voice = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return ALLOWED_YARN_VOICES.has(voice) ? voice : "idera";
 }
 
 function closeSocket(socket: WebSocket | null | undefined, code = 1000, reason = "Session ended") {
