@@ -5281,27 +5281,78 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!apiKey) return res.status(500).json({ error: "YarnGPT is not configured (missing YARNGPT_API_KEY)" });
 
       const ttsUser = await storage.getUser(userId);
+      const isAdmin = ttsUser?.email === REAL_ADMIN_EMAIL;
       const ttsTier = (ttsUser as any)?.subscriptionTier || 'free';
-      const gate = await checkCreditGate(userId, ttsUser?.email, ttsTier, 1, "Read aloud");
-      if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
 
-      const ytResponse = await fetch("https://yarngpt.ai/api/v1/tts", {
+      // The browser creates one key per synthesis and reuses it if the same
+      // request must be retried. Never mint a fresh key for a retry on the server.
+      const suppliedIdempotencyKey = req.get("Idempotency-Key") || req.body?.idempotencyKey;
+      const normalizedIdempotencyKey =
+        typeof suppliedIdempotencyKey === "string" ? suppliedIdempotencyKey.trim() : "";
+      const idempotencyKey = /^[A-Za-z0-9._:-]{1,128}$/.test(normalizedIdempotencyKey)
+        ? normalizedIdempotencyKey
+        : nanoid();
+      const walletReference = `usage:yarngpt-tts:${userId}:${idempotencyKey}`;
+
+      // The wallet ledger is durable and references are unique. Check it before
+      // the credit gate so a retry can replay audio even if the first attempt
+      // already spent the user's last LENORY credit.
+      let alreadyCharged = false;
+      if (!isAdmin) {
+        if (!supabaseAdmin) {
+          return res.status(503).json({ error: "Read aloud billing is temporarily unavailable. Retry with the same request key." });
+        }
+        const { data: priorDebit, error: priorDebitError } = await supabaseAdmin
+          .from("wallet_ledger")
+          .select("id")
+          .eq("user_id", userId)
+          .eq("reference", walletReference)
+          .maybeSingle();
+        if (priorDebitError) {
+          console.error("YarnGPT idempotency ledger lookup failed:", priorDebitError.message);
+          return res.status(503).json({ error: "Could not verify this read-aloud request. Retry with the same request key." });
+        }
+        alreadyCharged = !!priorDebit;
+      }
+
+      if (!alreadyCharged) {
+        const gate = await checkCreditGate(userId, ttsUser?.email, ttsTier, 1, "Read aloud");
+        if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
+      }
+
+      const ytResponse = await fetch("https://api.yarngpt.ai/api/v1/streaming/conversation", {
         method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text.slice(0, 2000), voice: speaker, response_format: "mp3" }),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({
+          text: text.slice(0, 2000),
+          voice: String(speaker).trim().toLowerCase(),
+          output_format: "mp3",
+        }),
         signal: AbortSignal.timeout(30000),
       });
 
-      if (!ytResponse.ok) {
+      if (!ytResponse.ok || !ytResponse.body) {
         const errText = await ytResponse.text().catch(() => "");
         console.warn(`YarnGPT failed (${ytResponse.status}): ${errText.slice(0, 200)}`);
         return res.status(502).json({ error: `YarnGPT TTS service error (${ytResponse.status})` });
       }
 
       const arrayBuffer = await ytResponse.arrayBuffer();
+      if (arrayBuffer.byteLength === 0) {
+        console.warn("YarnGPT returned an empty audio response");
+        return res.status(502).json({ error: "YarnGPT returned empty audio. Please retry." });
+      }
       const audioBase64 = Buffer.from(arrayBuffer).toString("base64");
-      logApiUsage("yarngpt", req.userId, "/api/tts/yarngpt");
-      if (ttsUser?.email !== REAL_ADMIN_EMAIL) await deductCredits(userId, 1);
+      logApiUsage("yarngpt", userId, "/api/tts/yarngpt");
+      if (!isAdmin) {
+        // apply_wallet_transaction uses the unique wallet reference as its
+        // idempotency guard, so provider replays cannot debit LENORY twice.
+        await deductCredits(userId, 1, walletReference, "yarngpt_read_aloud");
+      }
       res.json({ audioBase64, mimeType: "audio/mpeg" });
     } catch (error: any) {
       console.error("YarnGPT TTS error:", error);

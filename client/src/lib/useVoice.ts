@@ -170,11 +170,26 @@ export function useVoice() {
           const { data: { session } } = await supabase.auth.getSession();
           const token = session?.access_token || "";
 
-          const resp = await fetch("/api/tts/yarngpt", {
+          // One key belongs to this synthesis attempt. Keep the same request
+          // options (and key) if a network-level retry is needed.
+          const idempotencyKey = crypto.randomUUID();
+          const ttsRequest: RequestInit = {
             method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+              "Idempotency-Key": idempotencyKey,
+            },
             body: JSON.stringify({ text: processedText.slice(0, 500), speaker: preferredVoice }),
-          });
+          };
+          let resp: Response;
+          try {
+            resp = await fetch("/api/tts/yarngpt", ttsRequest);
+          } catch {
+            // The provider may have completed while the browser lost the response.
+            // Retrying the identical request with the same key prevents a second bill.
+            resp = await fetch("/api/tts/yarngpt", ttsRequest);
+          }
 
           if (!resp.ok) throw new Error("YarnGPT TTS failed");
           const data = await resp.json();
