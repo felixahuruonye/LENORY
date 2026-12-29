@@ -5,6 +5,7 @@ import {
 } from "react";
 import { apiRequest, getAuthHeaders, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { getLiveAiSilenceTailBlocks } from "@/lib/liveAiAudio";
 
 type VoiceStatus = "idle" | "connecting" | "active" | "error";
 
@@ -36,7 +37,7 @@ const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const SAMPLE_RATE = 16000;
 const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
 const VOICE_RMS_THRESHOLD = 0.008;
-const SILENCE_TAIL_BLOCKS = 7;
+const SILENCE_TAIL_MS = 4500;
 
 function explainApiError(error: unknown, fallback: string): string {
   const raw = String((error as any)?.message || error || "");
@@ -472,7 +473,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       const voiced = rms >= VOICE_RMS_THRESHOLD;
       if (voiced) {
         sendingSpeechRef.current = true;
-        silenceTailRef.current = SILENCE_TAIL_BLOCKS;
+        silenceTailRef.current = getLiveAiSilenceTailBlocks(audioContext.sampleRate, input.length, SILENCE_TAIL_MS);
       } else if (sendingSpeechRef.current && silenceTailRef.current > 0) {
         silenceTailRef.current -= 1;
       } else {
