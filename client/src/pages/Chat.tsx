@@ -408,9 +408,6 @@ export default function Chat() {
   useEffect(() => {
     if (!isPlaying) setPlayingMessageId(null);
   }, [isPlaying]);
-  useEffect(() => {
-    if (!isPlaying) setPlayingMessageId(null);
-  }, [isPlaying]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   // Everyone starts in Free Mode. The server restores the user's saved mode
   // after identity and paid-mode eligibility have been loaded.

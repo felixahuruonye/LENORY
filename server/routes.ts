@@ -3431,7 +3431,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
       const { data: session, error: sessionError } = await supabaseAdmin
         .from("live_ai_session_billing")
-        .select("is_trial, ended_at")
+        .select("is_trial, ended_at, trial_resets_at")
         .eq("session_id", sessionId)
         .eq("user_id", req.userId)
         .maybeSingle();
@@ -3495,7 +3495,12 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
 
       const apiKey = getYarnGptApiKey();
-      if (!apiKey) return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
+      if (!apiKey) {
+        if (session.is_trial && session.trial_resets_at) {
+          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at).catch(() => {});
+        }
+        return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
+      }
 
       const idempotencyKey = createHash("sha256")
         .update(`lenory-live-ai:${sessionId}:${turnId}`)
@@ -3525,6 +3530,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           providerMessage = String(parsed?.error?.user_message || "");
         } catch {}
         console.warn(`[live-ai-speak] YarnGPT refused speech request (${status}, ${providerCode || "no_code"})`);
+        if (session.is_trial && session.trial_resets_at) {
+          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at).catch((releaseError) => {
+            console.error("[live-ai-speak] Could not restore unused Live AI trial:", releaseError);
+          });
+        }
         if (status === 401 || providerCode === "INVALID_API_KEY") {
           return res.status(503).json({
             error: "YARNGPT_INVALID_API_KEY",
@@ -3546,6 +3556,9 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const reader = providerResponse.body.getReader();
       const first = await reader.read();
       if (first.done || !first.value?.byteLength) {
+        if (session.is_trial && session.trial_resets_at) {
+          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at).catch(() => {});
+        }
         return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "The speech provider returned no audio. No Live AI voice-turn credits were charged." });
       }
       // Commit the wallet debit only after the first real audio bytes arrive.
