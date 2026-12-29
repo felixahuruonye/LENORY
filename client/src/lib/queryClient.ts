@@ -29,6 +29,7 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  extraHeaders: Record<string, string> = {},
 ): Promise<Response> {
   const authHeaders = await getAuthHeaders();
   const isFormData = typeof FormData !== "undefined" && data instanceof FormData;
@@ -38,6 +39,7 @@ export async function apiRequest(
     headers: {
       ...authHeaders,
       ...(data && !isFormData ? { "Content-Type": "application/json" } : {}),
+      ...extraHeaders,
     },
     body: isFormData ? (data as FormData) : (data ? JSON.stringify(data) : undefined),
     credentials: "include",

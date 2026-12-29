@@ -78,6 +78,8 @@ export default function VoiceGallery() {
         const res = await apiRequest("POST", "/api/tts/yarngpt", {
           text: voice.sample,
           speaker: voice.speaker,
+        }, {
+          "Idempotency-Key": crypto.randomUUID(),
         });
         const data = await res.json();
 

@@ -5285,12 +5285,21 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const gate = await checkCreditGate(userId, ttsUser?.email, ttsTier, 1, "Read aloud");
       if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
 
+      // The browser creates one key per synthesis and reuses it if the same
+      // request must be retried. Never mint a fresh key for a retry on the server.
+      const suppliedIdempotencyKey = req.get("Idempotency-Key") || req.body?.idempotencyKey;
+      const normalizedIdempotencyKey =
+        typeof suppliedIdempotencyKey === "string" ? suppliedIdempotencyKey.trim() : "";
+      const idempotencyKey = /^[A-Za-z0-9._:-]{1,128}$/.test(normalizedIdempotencyKey)
+        ? normalizedIdempotencyKey
+        : nanoid();
+
       const ytResponse = await fetch("https://api.yarngpt.ai/api/v1/streaming/conversation", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
-          "Idempotency-Key": nanoid(),
+          "Idempotency-Key": idempotencyKey,
         },
         body: JSON.stringify({
           text: text.slice(0, 2000),
@@ -5307,6 +5316,10 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       }
 
       const arrayBuffer = await ytResponse.arrayBuffer();
+      if (arrayBuffer.byteLength === 0) {
+        console.warn("YarnGPT returned an empty audio response");
+        return res.status(502).json({ error: "YarnGPT returned empty audio. Please retry." });
+      }
       const audioBase64 = Buffer.from(arrayBuffer).toString("base64");
       logApiUsage("yarngpt", req.userId, "/api/tts/yarngpt");
       if (ttsUser?.email !== REAL_ADMIN_EMAIL) await deductCredits(userId, 1);

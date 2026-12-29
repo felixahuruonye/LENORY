@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [proxy, routes, context, livePage, migration] = await Promise.all([
+const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient] = await Promise.all([
   readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
   readFile(new URL("client/src/pages/LiveAI.tsx", root), "utf8"),
   readFile(new URL("migrations/20261229_live_ai_turn_records.sql", root), "utf8"),
+  readFile(new URL("client/src/lib/useVoice.ts", root), "utf8"),
+  readFile(new URL("client/src/pages/VoiceGallery.tsx", root), "utf8"),
+  readFile(new URL("client/src/lib/queryClient.ts", root), "utf8"),
 ]);
 
 describe("Phase 7 Live AI security and billing contracts", () => {
@@ -72,6 +75,23 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(context.includes("setSinkId"));
     assert.doesNotMatch(context, /\/api\/voice\/heartbeat/);
     assert.doesNotMatch(context, /\/api\/vapi\//);
+  });
+
+  it("uses a caller-stable YarnGPT idempotency key and never bills empty audio", () => {
+    const start = routes.indexOf("app.post('/api/tts/yarngpt'");
+    const end = routes.indexOf("// ─── ELEVENLABS TTS", start);
+    assert.ok(start >= 0 && end > start, "YarnGPT TTS route must exist");
+    const yarnRoute = routes.slice(start, end);
+    const emptyAudioGuard = yarnRoute.indexOf("if (arrayBuffer.byteLength === 0)");
+    const creditDeduction = yarnRoute.indexOf("deductCredits(userId, 1)");
+    assert.ok(yarnRoute.includes('req.get("Idempotency-Key")'));
+    assert.ok(yarnRoute.includes('"Idempotency-Key": idempotencyKey'));
+    assert.ok(emptyAudioGuard >= 0, "empty provider audio must be rejected");
+    assert.ok(creditDeduction > emptyAudioGuard, "empty audio must be rejected before credits are deducted");
+    assert.ok(readAloud.includes('"Idempotency-Key": idempotencyKey'));
+    assert.ok(readAloud.includes("resp = await fetch(\"/api/tts/yarngpt\", ttsRequest)"));
+    assert.ok(gallery.includes('"Idempotency-Key": crypto.randomUUID()'));
+    assert.ok(queryClient.includes("extraHeaders: Record<string, string> = {}"));
   });
 
   it("uses the new Live AI page and provides browser output-device selection", () => {
