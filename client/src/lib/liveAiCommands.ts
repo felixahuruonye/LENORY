@@ -8,8 +8,8 @@ export function getLiveAiVoiceCommand(transcript: string): LiveAiVoiceCommand | 
   const normalized = String(transcript || "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\\p{L}\\p{N}\\s]/gu, " ")
-    .replace(/\\s+/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+
     .trim();
   const withoutWakePrefix = normalized.replace(/^(?:hey )?lenor(?:y|i) /, "").trim();
   const phrase = withoutWakePrefix.replace(/^(?:please )/, "").replace(/(?: please| now)$/, "").trim();
