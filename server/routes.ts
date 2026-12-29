@@ -58,7 +58,7 @@ import { nanoid as generateId } from "nanoid";
 
 import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
-import { attachLiveAiFluxProxy, normalizeYarnGptVoice } from "./liveAiFlux";
+import { attachLiveAiFluxProxy } from "./liveAiFlux";
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
 import axios from 'axios';
@@ -1348,6 +1348,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
           task_level: taskLevel,
           used_tool: agentTools.length > 0,
           answer_chars: aiResponse.trim().length,
+          answer_hash: createHash("sha256").update(aiResponse.trim()).digest("hex"),
         });
         if (voiceTurnRecordError) {
           logAdminError("live-ai-turn-record", voiceTurnRecordError);
@@ -3311,7 +3312,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       // Billing facts are written by /api/chat/send after a real model reply.
       // Never trust the browser to declare the model lane, complexity or tool use.
       const { data: turn, error: turnError } = await supabaseAdmin.from("live_ai_turns")
-        .select("lane, task_level, used_tool, answer_chars")
+        .select("lane, task_level, used_tool, answer_chars, answer_hash")
         .eq("session_id", sessionId)
         .eq("user_id", req.userId)
         .eq("turn_id", turnId)
@@ -3396,7 +3397,6 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const sessionId = String(req.body?.sessionId || "").trim();
       const turnId = String(req.body?.turnId || "").trim();
       const text = String(req.body?.text || "").trim();
-      const voice = normalizeYarnGptVoice(req.body?.voice);
       if (!sessionId || !turnId || turnId.length > 128) {
         return res.status(400).json({ error: "INVALID_TURN" });
       }
@@ -3421,6 +3421,10 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (processedTurnError) throw processedTurnError;
       if (!processedTurn || Number(processedTurn.answer_chars) <= 0) {
         return res.status(409).json({ error: "TURN_NOT_PROCESSED", message: "The voice reply is not ready for speech output." });
+      }
+      const requestedAnswerHash = createHash("sha256").update(text).digest("hex");
+      if (!processedTurn.answer_hash || processedTurn.answer_hash !== requestedAnswerHash) {
+        return res.status(409).json({ error: "VOICE_TEXT_MISMATCH", message: "The spoken text does not match LENORY's saved reply." });
       }
 
       const user = await storage.getUser(req.userId);
@@ -3458,7 +3462,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           "Content-Type": "application/json",
           "Idempotency-Key": idempotencyKey,
         },
-        body: JSON.stringify({ text, voice, output_format: "mp3" }),
+        body: JSON.stringify({ text, output_format: "mp3" }),
         signal: controller.signal,
       });
       if (!providerResponse.ok || !providerResponse.body) {
