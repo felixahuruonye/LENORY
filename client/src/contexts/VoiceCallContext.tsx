@@ -70,15 +70,6 @@ function downsampleLinear16(input: Float32Array, inputRate: number): number[] {
   return output;
 }
 
-function parseSseChunk(chunk: string, onEvent: (event: any) => void) {
-  const frames = chunk.split(/\r?\n\r?\n/);
-  for (const frame of frames) {
-    const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
-    if (!data) continue;
-    try { onEvent(JSON.parse(data)); } catch {}
-  }
-}
-
 export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
   const [status, setStatus] = useState<VoiceStatus>("idle");
