@@ -420,7 +420,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       let finalPayload: any = null;
       let streamError: string | null = null;
       const consumeFrame = (frame: string) => {
-        const data = frame.split(/\\r?\\n/)
+        const data = frame.split(/\r?\n/)
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trim())
           .join("\\n");
@@ -437,7 +437,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           const part = await reader.read();
           if (part.done) break;
           buffer += decoder.decode(part.value, { stream: true });
-          const frames = buffer.split(/\\r?\\n\\r?\\n/);
+          const frames = buffer.split(/\r?\n\r?\n/);
           buffer = frames.pop() || "";
           for (const frame of frames) consumeFrame(frame);
         }
