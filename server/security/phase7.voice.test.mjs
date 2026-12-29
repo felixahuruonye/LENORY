@@ -145,6 +145,16 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(speakRoute.includes('error: "YARNGPT_INVALID_API_KEY"'));
   });
 
+  it("releases a failed Free trial only once by closing its billing session", () => {
+    const speakStart = routes.indexOf("app.post('/api/live-ai/speak'");
+    const speakEnd = routes.indexOf("app.post('/api/live-ai/document-upload'", speakStart);
+    const speakRoute = routes.slice(speakStart, speakEnd);
+    assert.ok(speakRoute.includes("const releaseUnusedTrial = async () =>"));
+    assert.ok(speakRoute.includes('.is("ended_at", null)'));
+    assert.ok(speakRoute.includes('await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at)'));
+    assert.ok(speakRoute.includes("await releaseUnusedTrial()"));
+  });
+
   it("charges a Live AI turn only after YarnGPT has returned audio bytes", () => {
     const turnStart = routes.indexOf("app.post('/api/live-ai/turn'");
     const turnEnd = routes.indexOf("app.post('/api/live-ai/voice-end'", turnStart);

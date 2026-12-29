@@ -3473,6 +3473,27 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (sessionError) throw sessionError;
       if (!session || session.ended_at) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
 
+      // End and release a failed Free trial in one guarded operation. The
+      // ended_at IS NULL filter makes this release idempotent across retries.
+      const releaseUnusedTrial = async () => {
+        if (!session.is_trial || !session.trial_resets_at) return;
+        const { data: endedSession, error: endingError } = await supabaseAdmin
+          .from("live_ai_session_billing")
+          .update({ ended_at: new Date().toISOString() })
+          .eq("session_id", sessionId)
+          .eq("user_id", req.userId)
+          .is("ended_at", null)
+          .select("session_id")
+          .maybeSingle();
+        if (endingError) {
+          console.error("[live-ai-speak] Could not close failed trial session:", endingError.message);
+          return;
+        }
+        if (endedSession) {
+          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at);
+        }
+      };
+
       const { data: processedTurn, error: processedTurnError } = await supabaseAdmin.from("live_ai_turns")
         .select("lane, task_level, used_tool, answer_chars, answer_hash")
         .eq("session_id", sessionId)
@@ -3531,9 +3552,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
       const apiKey = getYarnGptApiKey();
       if (!apiKey) {
-        if (session.is_trial && session.trial_resets_at) {
-          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at).catch(() => {});
-        }
+        await releaseUnusedTrial();
         return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
       }
 
@@ -3565,11 +3584,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           providerMessage = String(parsed?.error?.user_message || "");
         } catch {}
         console.warn(`[live-ai-speak] YarnGPT refused speech request (${status}, ${providerCode || "no_code"})`);
-        if (session.is_trial && session.trial_resets_at) {
-          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at).catch((releaseError) => {
-            console.error("[live-ai-speak] Could not restore unused Live AI trial:", releaseError);
-          });
-        }
+        await releaseUnusedTrial();
         if (status === 401 || providerCode === "INVALID_API_KEY") {
           return res.status(503).json({
             error: "YARNGPT_INVALID_API_KEY",
@@ -3591,9 +3606,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const reader = providerResponse.body.getReader();
       const first = await reader.read();
       if (first.done || !first.value?.byteLength) {
-        if (session.is_trial && session.trial_resets_at) {
-          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at).catch(() => {});
-        }
+        await releaseUnusedTrial();
         return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "The speech provider returned no audio. No Live AI voice-turn credits were charged." });
       }
       // Commit the wallet debit only after the first real audio bytes arrive.

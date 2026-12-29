@@ -437,6 +437,13 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       });
       if (!speechResponse.ok) {
         const detail = await speechResponse.json().catch(() => ({}));
+        if (detail?.error === "YARNGPT_INVALID_API_KEY" || detail?.error === "YARNGPT_NOT_CONFIGURED") {
+          const message = detail?.message || "Nigerian speech is not configured.";
+          setError(message);
+          toast({ title: "Live AI speech is unavailable", description: message, variant: "destructive" });
+          endVoiceCall();
+          return;
+        }
         throw new Error(detail?.message || "The spoken response could not be generated.");
       }
       if (sequence !== turnSequenceRef.current || controller.signal.aborted) return;
