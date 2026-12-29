@@ -176,12 +176,12 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(livePage.includes("Bluetooth"));
     assert.doesNotMatch(livePage, /Vapi|Gemini Live WebSocket/i);
   });
-  it("prepares Live AI replies on eager end-of-turn and cancels them when speech resumes", () => {
-    assert.ok(proxy.includes('url.searchParams.set("eager_eot_threshold"'));
-    assert.ok(context.includes('eventName === "EagerEndOfTurn"'));
-    assert.ok(context.includes('eventName === "TurnResumed"'));
-    assert.ok(context.includes("cancelPreparedVoiceAnswer"));
-    assert.ok(context.includes("pendingEagerTurnRef"));
+  it("uses a shorter confirmed end-of-turn window without speculative chat requests", () => {
+    assert.ok(proxy.includes("buildDeepgramFluxUrl(eotTimeoutMs = 1800)"));
+    assert.ok(proxy.includes('url.searchParams.set("eot_timeout_ms", String(safeTimeout))'));
+    assert.doesNotMatch(proxy, /eager_eot_threshold/);
+    assert.doesNotMatch(context, /EagerEndOfTurn|TurnResumed|prepareVoiceAnswer|pendingEagerTurnRef/);
+    assert.ok(context.includes("getLiveAiVoiceCommand"));
   });
 
   it("ends a Live AI call on a spoken end-call command without sending it to chat", () => {
