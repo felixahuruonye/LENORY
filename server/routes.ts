@@ -3269,7 +3269,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
       // Authenticate the provider before consuming a free-session trial. The
       // voices catalogue is a metadata endpoint; no speech is generated here.
-      let yarnVoicesCheck: Response;
+      let yarnVoicesCheck: Awaited<ReturnType<typeof fetch>>;
       try {
         yarnVoicesCheck = await fetch("https://api.yarngpt.ai/api/v1/voices", {
           method: "GET",
@@ -3635,8 +3635,8 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       res.setHeader("X-Accel-Buffering", "no");
       res.setHeader("Content-Disposition", "inline; filename=live-ai-reply.mp3");
-      speechAudioStarted = true;
       res.write(Buffer.from(first.value));
+      speechAudioStarted = true;
       while (!clientClosed) {
         const next = await reader.read();
         if (next.done) break;
