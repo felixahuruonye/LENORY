@@ -59,6 +59,7 @@ import { nanoid as generateId } from "nanoid";
 import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
 import { attachLiveAiFluxProxy } from "./liveAiFlux";
+import { getYarnGptApiKey } from "./yarnGptApiKey";
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
 import axios from 'axios';
@@ -3257,7 +3258,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
         });
       }
-      if (!process.env.YARNGPT_API_KEY) {
+      if (!getYarnGptApiKey()) {
         return res.status(503).json({
           error: "YARNGPT_NOT_CONFIGURED",
           message: "Live speech output is not configured on LENORY yet. Please try again later.",
@@ -3470,7 +3471,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         }
       }
 
-      const apiKey = process.env.YARNGPT_API_KEY;
+      const apiKey = getYarnGptApiKey();
       if (!apiKey) return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
 
       const idempotencyKey = createHash("sha256")
@@ -5276,7 +5277,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const userId = req.userId;
       const { text, speaker = "Idera" } = req.body;
       if (!text) return res.status(400).json({ error: "text is required" });
-      const apiKey = process.env.YARNGPT_API_KEY;
+      const apiKey = getYarnGptApiKey();
       if (!apiKey) return res.status(500).json({ error: "YarnGPT is not configured (missing YARNGPT_API_KEY)" });
 
       const ttsUser = await storage.getUser(userId);
