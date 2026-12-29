@@ -15,13 +15,16 @@ describe("Phase 7 Live AI provider boundaries", () => {
     assert.equal(url.searchParams.get("encoding"), "linear16");
     assert.equal(url.searchParams.get("sample_rate"), "16000");
     assert.equal(url.searchParams.get("eot_threshold"), "0.7");
-    assert.equal(url.searchParams.get("eager_eot_threshold"), null);
+    assert.equal(url.searchParams.get("eager_eot_threshold"), "0.45");
+    assert.equal(url.searchParams.get("eot_timeout_ms"), "1800");
   });
 
   it("clamps invalid end-of-turn timeouts", () => {
     assert.equal(new URL(buildDeepgramFluxUrl(10)).searchParams.get("eot_timeout_ms"), "500");
     assert.equal(new URL(buildDeepgramFluxUrl(120000)).searchParams.get("eot_timeout_ms"), "60000");
-    assert.equal(new URL(buildDeepgramFluxUrl(Number.NaN)).searchParams.get("eot_timeout_ms"), "3500");
+    assert.equal(new URL(buildDeepgramFluxUrl(Number.NaN)).searchParams.get("eot_timeout_ms"), "1800");
+    assert.equal(new URL(buildDeepgramFluxUrl(2100, 0.55)).searchParams.get("eager_eot_threshold"), "0.55");
+    assert.equal(new URL(buildDeepgramFluxUrl(2100, 0.95)).searchParams.get("eager_eot_threshold"), "0.45");
   });
 
   it("routes shared HTTP upgrades to the exact Live AI WebSocket path", async () => {
