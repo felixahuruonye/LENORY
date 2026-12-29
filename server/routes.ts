@@ -5285,14 +5285,22 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const gate = await checkCreditGate(userId, ttsUser?.email, ttsTier, 1, "Read aloud");
       if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
 
-      const ytResponse = await fetch("https://yarngpt.ai/api/v1/tts", {
+      const ytResponse = await fetch("https://api.yarngpt.ai/api/v1/streaming/conversation", {
         method: "POST",
-        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text.slice(0, 2000), voice: speaker, response_format: "mp3" }),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": nanoid(),
+        },
+        body: JSON.stringify({
+          text: text.slice(0, 2000),
+          voice: String(speaker).trim().toLowerCase(),
+          output_format: "mp3",
+        }),
         signal: AbortSignal.timeout(30000),
       });
 
-      if (!ytResponse.ok) {
+      if (!ytResponse.ok || !ytResponse.body) {
         const errText = await ytResponse.text().catch(() => "");
         console.warn(`YarnGPT failed (${ytResponse.status}): ${errText.slice(0, 200)}`);
         return res.status(502).json({ error: `YarnGPT TTS service error (${ytResponse.status})` });
