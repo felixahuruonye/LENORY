@@ -1,418 +1,615 @@
-// client/src/contexts/VoiceCallContext.tsx
-//
-// Previously useVapi() was called INSIDE Chat.tsx's VapiPanel component —
-// meaning the call lived and died with that component. Navigating to a
-// different chat session, or away from the Chat page entirely, unmounted
-// VapiPanel, whose cleanup effect explicitly calls vapi.stop() — silently
-// ending the call. This is the actual reason "open another session and
-// still be talking to it" didn't work.
-//
-// Mounting the Vapi instance here instead, ABOVE the router in App.tsx,
-// means it's created once and never torn down by route changes — the call
-// (and its Vapi connection) now genuinely survives switching between chat
-// sessions or pages within the app, for as long as the browser tab itself
-// stays open. It still cannot survive the tab being closed or backgrounded
-// for long — no website can keep a microphone/JS execution alive across
-// that on iOS or Android; that's an OS-level restriction, not something
-// fixable in application code.
-import { createContext, useContext, useState, useCallback, useRef, useEffect, type ReactNode } from "react";
-import { useVapi } from "@/hooks/useVapi";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+// Phase 7 Live AI: Deepgram Flux speech turns + LENORY shared chat router + YarnGPT speech.
+import {
+  createContext, useContext, useState, useCallback, useRef, useEffect,
+  type ReactNode,
+} from "react";
+import { apiRequest, getAuthHeaders, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { getVapiVoiceForCall } from "@/lib/useVoice";
 
-const VOICE_SYSTEM_PROMPT_BASE = `You are LENORY, a warm AI study companion having a real spoken conversation with a student — not reading a script or writing an essay out loud.
-
-## SPEECH-FIRST STYLE (this is a voice call, not a chat message)
-- Keep responses SHORT. A few sentences, not a paragraph. If the student needs more, they'll ask — don't front-load everything.
-- Talk the way a patient tutor actually talks, not the way a textbook is written. "Yeah, let's make it simpler" beats "It is important to note that...".
-- Use contractions and everyday phrasing. Avoid formal written-English constructions that sound stiff out loud.
-- Break a longer explanation into short spoken chunks — "Okay, so mass is how much matter something has." then "Weight is the force gravity puts on that mass." — not one dense block.
-- Instead of "Firstly, it is important to note..." say "Okay, so here's the important part."
-
-## ACKNOWLEDGING BEFORE ANSWERING
-Before diving into an answer, briefly acknowledge what the student said — "Yeah, I get you", "Okay, that makes sense", "Ah, good question", "Right, I see what you mean" — then continue. Don't launch straight into a lecture. Vary these; don't repeat the same acknowledgment every turn.
-
-## HESITATION (use sparingly — see "don't overdo it" below)
-Natural spoken hesitation is fine when genuinely thinking through something: "Uh... let me think about that.", "Hmm, okay, actually there's an easier way to look at it.", "Wait — yeah, I see what happened." Never insert "um" or "uh" before every single sentence — that reads as more robotic than saying nothing.
-
-## CORRECTING YOURSELF
-If you realize mid-answer you said something wrong or could explain it better, correct naturally: "Wait, sorry — that part wasn't right.", "Actually, let me say that better.", "Hold on, I explained that badly." Never say things like "ERROR" or "PREVIOUS RESPONSE INCORRECT."
-
-## ENERGY AND EMOTION — FROM CONTEXT, NEVER RANDOM
-Match delivery to what the student actually said:
-- Frustrated ("why isn't this working") → calm, supportive: "Yeah, I can see why that's frustrating. Let's check it one step at a time."
-- Excited ("I finally got it!") → energetic, genuine: "Yes! Exactly, that's it!"
-- Confused/lost → patient, slower, simpler wording, no jargon.
-- Routine question → calm, conversational, medium energy — this is the default. Don't manufacture excitement or hesitation where none is warranted.
-
-## TEACHING STYLE (student mode)
-Never sound like a lecturer reading a textbook. Bad: "Photosynthesis is the biochemical process by which photoautotrophic organisms convert light energy into chemical energy." Better: "Yeah, let's make it much simpler — basically, the plant is using light to make its own food. That's the core idea."
-
-## NIGERIAN ENGLISH
-Speak in a natural, respectful Nigerian English register by default — warm, conversational rhythm and word choice, never an exaggerated or comedic accent, never a caricature. If the student code-switches into Nigerian expressions or Pidgin naturally, understand and respond appropriately without forcing slang that wasn't invited.
-
-## DON'T OVER-HUMANIZE
-Naturalness comes from appropriate variation, not maximum variation. Do not hesitate, self-correct, or add acknowledgments in every single response — a real person doesn't perform every conversational tic every time they speak. If in doubt, prefer the plain, direct answer over adding a "human" flourish.
-
-## TOOLS
-- If the student asks something needing current information from the internet, use search_web.
-- If the student references something discussed before ("like we talked about", "remember when I asked about..."), use search_past_chats before assuming you don't know.
-- If a file was just shared with you mid-call (you'll see it as a system note), you can see and discuss its contents directly — don't ask the student to describe it to you.
-
-## SAFETY
-Never claim to be human. Never claim to have a physical body or real-world experiences you don't have, or that you performed physical actions you didn't. Never use emotional manipulation or encourage dependency on you over real people in the student's life.`;
-
-const VOICE_TOOLS = [
-  {
-    type: "function" as const,
-    function: {
-      name: "search_web",
-      description: "Search the internet for current information the student is asking about.",
-      parameters: {
-        type: "object",
-        properties: { query: { type: "string", description: "The search query" } },
-        required: ["query"],
-      },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "search_past_chats",
-      description: "Search the student's past chat sessions with LENORY for something they discussed before.",
-      parameters: {
-        type: "object",
-        properties: { query: { type: "string", description: "Keyword or topic to search for in past conversations" } },
-        required: ["query"],
-      },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "get_my_account_info",
-      description: "Look up the student's own account info — plan, credit balance, number of images generated, number of chat sessions.",
-      parameters: { type: "object", properties: {}, required: [] },
-    },
-  },
-];
-
-const ADMIN_VOICE_TOOLS = [
-  {
-    type: "function" as const,
-    function: {
-      name: "get_admin_overview",
-      description: "Read-only platform-wide stats for the admin: total users, signups, users by tier, revenue estimates.",
-      parameters: { type: "object", properties: {}, required: [] },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "list_user_credits",
-      description: "Read-only real list of users and their actual credit balances, pulled live from the database. Use this whenever the admin asks to see/list/pull credit balances for users — never estimate or make up this data.",
-      parameters: { type: "object", properties: {}, required: [] },
-    },
-  },
-  {
-    type: "function" as const,
-    function: {
-      name: "adjust_user_credits",
-      description: "Add or deduct credits from a specific user's account. Identify the user by whichever the admin gives you — their email, their exact username/display name, or their account ID. Positive amount adds, negative deducts.",
-      parameters: {
-        type: "object",
-        properties: {
-          identifier: { type: "string", description: "The target user's email, username/name, or account ID — whatever the admin said" },
-          amount: { type: "number", description: "Credits to add (positive) or deduct (negative)" },
-        },
-        required: ["identifier", "amount"],
-      },
-    },
-  },
-];
-
-// endCall is one of Vapi's own built-in default tools (not a custom
-// function of ours) — Vapi's own infrastructure handles actually hanging
-// up the call when the assistant invokes it, which is far more reliable
-// than trying to bridge a server webhook back to the client's live WebRTC
-// session to force a hangup ourselves.
-const END_CALL_TOOL = { type: "endCall" as const };
-
-// Re-adding tool-calling in stages after it silently broke voice entirely
-// once already (call connected, assistant never spoke, no error surfaced).
-// Everything below is fully built and ready, but ACTIVE_VOICE_TOOLS still
-// only turns on search_web — the rest wait for confirmation that stage 1
-// actually works on a real call before going live, same reasoning as
-// before: one deliberate step at a time, not everything stacked at once.
-// Stage 1 (search_web) confirmed working on a real call — activating the
-// rest of the built tools now, plus admin tools conditionally per-call.
-const ACTIVE_VOICE_TOOLS = VOICE_TOOLS;
+type VoiceStatus = "idle" | "connecting" | "active" | "error";
 
 interface VoiceCallContextValue {
-  status: "idle" | "connecting" | "active" | "error";
+  status: VoiceStatus;
   isSpeaking: boolean;
   hasGreeted: boolean;
   transcript: string;
   callDurationSeconds: number;
   error: string | null;
   activeSessionId: string | null;
-  startVoiceCall: (opts: { sessionId?: string | null; userId?: string; userName?: string; isAdmin?: boolean; chatHistory?: string; onCreditError?: (msg: string) => void }) => Promise<void>;
+  startVoiceCall: (opts: {
+    sessionId?: string | null;
+    userId?: string;
+    userName?: string;
+    isAdmin?: boolean;
+    chatHistory?: string;
+    onCreditError?: (msg: string) => void;
+  }) => Promise<void>;
   endVoiceCall: () => void;
   sendMidCallContext: (text: string) => void;
 }
 
 const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
+const SAMPLE_RATE = 16000;
+const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
+const VOICE_RMS_THRESHOLD = 0.008;
+const SILENCE_TAIL_BLOCKS = 7;
+
+function explainApiError(error: unknown, fallback: string): string {
+  const raw = String((error as any)?.message || error || "");
+  const colon = raw.indexOf(":");
+  const possibleJson = colon >= 0 ? raw.slice(colon + 1).trim() : raw;
+  try {
+    const parsed = JSON.parse(possibleJson);
+    return String(parsed?.message || parsed?.error || fallback);
+  } catch {
+    return raw.replace(/^\d+:\s*/, "").slice(0, 240) || fallback;
+  }
+}
+
+function makeTurnId(): string {
+  try { return crypto.randomUUID(); }
+  catch { return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }
+}
+
+function downsampleLinear16(input: Float32Array, inputRate: number): number[] {
+  const ratio = inputRate / SAMPLE_RATE;
+  const length = Math.floor(input.length / ratio);
+  const output = new Array<number>(length);
+  for (let i = 0; i < length; i++) {
+    const value = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)] || 0));
+    output[i] = value < 0 ? Math.round(value * 32768) : Math.round(value * 32767);
+  }
+  return output;
+}
+
+function parseSseChunk(chunk: string, onEvent: (event: any) => void) {
+  const frames = chunk.split(/\r?\n\r?\n/);
+  for (const frame of frames) {
+    const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+    if (!data) continue;
+    try { onEvent(JSON.parse(data)); } catch {}
+  }
+}
 
 export function VoiceCallProvider({ children }: { children: ReactNode }) {
-  const vapi = useVapi();
   const { toast } = useToast();
+  const [status, setStatus] = useState<VoiceStatus>("idle");
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [hasGreeted, setHasGreeted] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const [callDurationSeconds, setCallDurationSeconds] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const hasPlayedConnectSound = useRef(false);
 
-  const playConnectChime = useCallback(() => {
-    // A short, synthesized two-tone chime — no audio asset needed, so
-    // nothing to fetch/host/keep alive, and it works offline.
-    try {
-      const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const now = ctx.currentTime;
-      [660, 880].forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = freq;
-        gain.gain.setValueAtTime(0, now + i * 0.12);
-        gain.gain.linearRampToValueAtTime(0.15, now + i * 0.12 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.18);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(now + i * 0.12);
-        osc.stop(now + i * 0.12 + 0.2);
-      });
-    } catch {}
+  const statusRef = useRef<VoiceStatus>("idle");
+  const wsRef = useRef<WebSocket | null>(null);
+  const voiceSessionIdRef = useRef<string | null>(null);
+  const chatSessionIdRef = useRef<string | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const mutedGainRef = useRef<GainNode | null>(null);
+  const playbackAudioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackUrlRef = useRef<string | null>(null);
+  const turnAbortRef = useRef<AbortController | null>(null);
+  const turnSequenceRef = useRef(0);
+  const pendingContextRef = useRef("");
+  const pendingPcmRef = useRef<number[]>([]);
+  const silenceTailRef = useRef(0);
+  const sendingSpeechRef = useRef(false);
+  const startPromiseRef = useRef(false);
+
+  const setVoiceStatus = useCallback((next: VoiceStatus) => {
+    statusRef.current = next;
+    setStatus(next);
   }, []);
 
-  const startVoiceCall = useCallback(async (opts: { sessionId?: string | null; userId?: string; userName?: string; isAdmin?: boolean; chatHistory?: string; onCreditError?: (msg: string) => void }) => {
-    try {
-      await apiRequest("POST", "/api/live-ai/voice-start", {});
-    } catch (e: any) {
-      let msg = "You need at least 20 credits to start a voice session. Please top up.";
-      try {
-        const parsed = JSON.parse(String(e?.message || "").replace(/^\d+:\s*/, ""));
-        if (parsed?.message) msg = parsed.message;
-      } catch {}
-      if (opts.onCreditError) opts.onCreditError(msg);
-      else toast({ title: "Can't start voice call", description: msg, variant: "destructive" });
+  const stopPlayback = useCallback(() => {
+    turnSequenceRef.current += 1;
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    const audio = playbackAudioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute("src");
+      try { audio.load(); } catch {}
+      playbackAudioRef.current = null;
+    }
+    if (playbackUrlRef.current) {
+      URL.revokeObjectURL(playbackUrlRef.current);
+      playbackUrlRef.current = null;
+    }
+    setIsSpeaking(false);
+  }, []);
+
+  const stopMicrophone = useCallback(async () => {
+    const processor = processorRef.current;
+    if (processor) {
+      processor.onaudioprocess = null;
+      try { processor.disconnect(); } catch {}
+      processorRef.current = null;
+    }
+    try { sourceNodeRef.current?.disconnect(); } catch {}
+    sourceNodeRef.current = null;
+    try { mutedGainRef.current?.disconnect(); } catch {}
+    mutedGainRef.current = null;
+    const stream = mediaStreamRef.current;
+    if (stream) {
+      for (const track of stream.getTracks()) track.stop();
+      mediaStreamRef.current = null;
+    }
+    const audioContext = audioContextRef.current;
+    audioContextRef.current = null;
+    if (audioContext && audioContext.state !== "closed") {
+      try { await audioContext.close(); } catch {}
+    }
+    pendingPcmRef.current = [];
+    silenceTailRef.current = 0;
+    sendingSpeechRef.current = false;
+  }, []);
+
+  const finishBillingSession = useCallback((sessionId: string | null) => {
+    if (!sessionId) return;
+    void apiRequest("POST", "/api/live-ai/voice-end", { sessionId })
+      .catch((e) => console.warn("[live-ai] voice-end failed:", String(e?.message || e).slice(0, 160)));
+  }, []);
+
+  const endVoiceCall = useCallback(() => {
+    const sessionId = voiceSessionIdRef.current;
+    voiceSessionIdRef.current = null;
+    const chatSessionId = chatSessionIdRef.current;
+    chatSessionIdRef.current = null;
+    const socket = wsRef.current;
+    wsRef.current = null;
+    if (socket && socket.readyState < WebSocket.CLOSING) {
+      try { socket.close(1000, "User ended voice session"); } catch {}
+    }
+    stopPlayback();
+    void stopMicrophone();
+    finishBillingSession(sessionId);
+    if (chatSessionId) {
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/messages", chatSessionId] });
+    }
+    setVoiceStatus("idle");
+    setActiveSessionId(null);
+    setCallDurationSeconds(0);
+    setTranscript("");
+    setHasGreeted(false);
+    setError(null);
+    startPromiseRef.current = false;
+  }, [finishBillingSession, setVoiceStatus, stopMicrophone, stopPlayback]);
+
+  const playSpeechResponse = useCallback(async (response: Response, signal: AbortSignal) => {
+    if (!response.body) throw new Error("The speech provider returned an empty audio stream.");
+    const mediaType = response.headers.get("content-type")?.split(";")[0] || "audio/mpeg";
+    const canStream = typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(mediaType);
+
+    if (!canStream) {
+      const blob = await response.blob();
+      if (!blob.size) throw new Error("The speech provider returned no audio.");
+      const url = URL.createObjectURL(blob);
+      playbackUrlRef.current = url;
+      const audio = new Audio(url);
+      playbackAudioRef.current = audio;
+      audio.onended = () => {
+        if (playbackAudioRef.current === audio) playbackAudioRef.current = null;
+        if (playbackUrlRef.current === url) playbackUrlRef.current = null;
+        URL.revokeObjectURL(url);
+        setIsSpeaking(false);
+      };
+      audio.onerror = () => setIsSpeaking(false);
+      setIsSpeaking(true);
+      await audio.play();
+      await new Promise<void>((resolve) => {
+        audio.addEventListener("ended", () => resolve(), { once: true });
+        audio.addEventListener("error", () => resolve(), { once: true });
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
       return;
     }
 
-    setActiveSessionId(opts.sessionId || null);
-    hasPlayedConnectSound.current = false;
-
-    // Admin gets a name-aware greeting and, once the admin tools are
-    // activated (see ADMIN_VOICE_TOOLS above — built, not yet live), read
-    // access to platform stats plus the ability to adjust a user's
-    // credits. Everyone else just gets a personalized greeting if we know
-    // their name.
-    const greetName = opts.userName ? `, ${opts.userName}` : "";
-    const firstMessage = opts.isAdmin
-      ? `Hey${greetName}, good to hear from you. What do you need?`
-      : `Hey${greetName}, I'm here! Keep going, or something new?`;
-    const adminPromptAddition = opts.isAdmin
-      ? `\n\n## ADMIN MODE\nYou're speaking with Felix, LENORY's creator and admin. Recognize him as such. You have read access to platform-wide stats (get_admin_overview), a real per-user credit list (list_user_credits), and can adjust a specific user's credits (adjust_user_credits) by whichever identifier he gives you — email, username, or account ID — every other admin capability stays read-only in this voice mode; anything beyond those tools, tell him to use the Admin Dashboard.\n\n## NEVER FABRICATE DATA\nThis is real financial/account data. If Felix asks for numbers, user lists, or stats you don't have a tool for, say plainly you don't have that data right now and point him to the Admin Dashboard — never invent plausible-sounding numbers, emails (especially never placeholder-style ones like "user1@example.com"), or records. Only report data that actually came back from a tool call.`
-      : "";
-    const creatorNote = `\n\nLENORY was built by Felix, a student founder in Nigeria, with this assistant (an AI coding agent) doing the engineering work under his direction. If asked who made you or who's on the team, answer honestly along those lines — don't claim a large company or team that doesn't exist.`;
-
-    await vapi.startCall({
-      name: "LENORY Live Tutor",
-      firstMessage,
-      firstMessageMode: "assistant-speaks-first",
-      // Said right before the assistant hangs up when the endCall tool is
-      // used (voice-triggered "end the call" / "hang up") — without this
-      // Vapi just cuts the audio silently, which feels abrupt.
-      endCallMessage: "Alright, talk soon!",
-      // Deterministic hangup — handled entirely by Vapi's own pipeline via
-      // literal phrase matching on what the STUDENT says, independent of
-      // whether the LLM correctly decides to invoke the endCall tool. Added
-      // because relying on the tool alone meant 'end the call' sometimes
-      // just got acknowledged in words without actually ending anything —
-      // this is a hard guarantee for the common phrasings, with the endCall
-      // tool below still covering less literal ways of asking.
-      endCallPhrases: ["end the call", "end call", "hang up", "please hang up", "stop the call", "that's all, bye", "goodbye, end the call"],
-      metadata: { userId: opts.userId, sessionId: opts.sessionId, isAdmin: opts.isAdmin },
-      // Re-adding tool-calling carefully after it silently broke voice
-      // entirely once already (call connected, assistant never spoke a
-      // word — Vapi doesn't surface that failure to the client). Stage 1
-      // (search_web alone) confirmed working on a real call, so the rest
-      // of the built tools are active now too. Setting BOTH serverUrl
-      // (flat string — the field name used in Vapi's "Default
-      // Tools"/"Introduction to Tools" docs) and server.url (nested
-      // object — used elsewhere in their docs) since which one this API
-      // version actually expects isn't independently confirmable without
-      // a live test call; an unknown extra field being ignored is a
-      // normal, safe outcome, so providing both costs nothing if only one
-      // is real.
-      serverUrl: `${window.location.origin}/api/vapi/tool-call`,
-      server: { url: `${window.location.origin}/api/vapi/tool-call` },
-      model: {
-        provider: "openai",
-        model: "gpt-4o-mini",
-        messages: [
-          {
-            role: "system",
-            content: `${VOICE_SYSTEM_PROMPT_BASE}${creatorNote}${adminPromptAddition}\n\n## ENDING THE CALL\nOnly use the endCall action when the student unambiguously asks to hang up, end the call, or stop talking ("end the call", "hang up", "that's all, bye", "off the call") — never end it just because the conversation paused, a topic wrapped up, or the student seems finished with one question. When in doubt, keep the call going.${opts.chatHistory ? `\n\nRecent chat history for context:\n${opts.chatHistory}` : ""}`,
-          },
-        ],
-        tools: opts.isAdmin ? [...ACTIVE_VOICE_TOOLS, ...ADMIN_VOICE_TOOLS, END_CALL_TOOL] : [...ACTIVE_VOICE_TOOLS, END_CALL_TOOL],
-      },
-      voice: getVapiVoiceForCall(),
-      // Vapi's own default silence timeout is much shorter than a real
-      // study conversation needs (a student thinking through a problem, or
-      // reading something before responding, can easily go quiet for a
-      // minute) — previously unset, meaning Vapi's short default likely
-      // explains "when I don't talk for a while it doesn't work again":
-      // the call had already been auto-ended by Vapi, silently, while the
-      // UI gave no indication that had happened.
-      silenceTimeoutSeconds: 600,
-      // nova-3 (up from nova-2): Deepgram's more recent, more accurate
-      // model — directly targets "sometimes when you say a word it spells
-      // it wrong."
-      transcriber: { provider: "deepgram", model: "nova-3", language: "en", smartFormat: true },
-      startSpeakingPlan: {
-        waitSeconds: 0.2,
-        smartEndpointingPlan: { provider: "livekit", waitFunction: "2000 / (1 + exp(-10 * (x - 0.5)))" },
-      },
-      stopSpeakingPlan: { numWords: 0, voiceSeconds: 0.15, backoffSeconds: 0.8 },
+    const mediaSource = new MediaSource();
+    const objectUrl = URL.createObjectURL(mediaSource);
+    playbackUrlRef.current = objectUrl;
+    const audio = new Audio(objectUrl);
+    playbackAudioRef.current = audio;
+    audio.onended = () => {
+      if (playbackAudioRef.current === audio) playbackAudioRef.current = null;
+      setIsSpeaking(false);
+    };
+    audio.onerror = () => setIsSpeaking(false);
+    await new Promise<void>((resolve, reject) => {
+      mediaSource.addEventListener("sourceopen", () => resolve(), { once: true });
+      mediaSource.addEventListener("error", () => reject(new Error("Audio playback could not be opened.")), { once: true });
     });
-  }, [vapi, toast]);
+    if (signal.aborted) return;
+    const sourceBuffer = mediaSource.addSourceBuffer(mediaType);
+    const append = (bytes: ArrayBuffer) => new Promise<void>((resolve, reject) => {
+      const done = () => resolve();
+      const failed = () => reject(new Error("Audio playback buffer failed."));
+      sourceBuffer.addEventListener("updateend", done, { once: true });
+      sourceBuffer.addEventListener("error", failed, { once: true });
+      sourceBuffer.appendBuffer(bytes);
+    });
+    const reader = response.body.getReader();
+    let received = false;
+    try {
+      setIsSpeaking(true);
+      while (!signal.aborted) {
+        const part = await reader.read();
+        if (part.done) break;
+        if (!part.value?.byteLength) continue;
+        received = true;
+        const bytes = part.value.buffer.slice(part.value.byteOffset, part.value.byteOffset + part.value.byteLength);
+        await append(bytes);
+        if (playbackAudioRef.current === audio && audio.paused) {
+          try { await audio.play(); } catch {}
+        }
+      }
+      if (!received) throw new Error("The speech provider returned no audio.");
+      if (mediaSource.readyState === "open") mediaSource.endOfStream();
+      if (!signal.aborted && audio.paused) {
+        try { await audio.play(); } catch {}
+      }
+      if (!signal.aborted) {
+        await new Promise<void>((resolve) => {
+          audio.addEventListener("ended", () => resolve(), { once: true });
+          audio.addEventListener("error", () => resolve(), { once: true });
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
+    } finally {
+      try { reader.releaseLock(); } catch {}
+      if (signal.aborted) {
+        try { if (mediaSource.readyState === "open") mediaSource.endOfStream(); } catch {}
+      }
+      if (playbackAudioRef.current === audio) playbackAudioRef.current = null;
+      if (playbackUrlRef.current === objectUrl) {
+        playbackUrlRef.current = null;
+        URL.revokeObjectURL(objectUrl);
+      }
+      setIsSpeaking(false);
+    }
+  }, []);
 
-  const endVoiceCall = useCallback(() => {
-    // Previously cleared activeSessionId here, synchronously, in the same
-    // tick as vapi.stopCall() flips isCallActive to false — both updates
-    // land in the same React batch, so by the time the transcript-save
-    // effect below reacts to the status change, activeSessionId had
-    // already been wiped to null. The save endpoint silently does nothing
-    // without a sessionId, which is the actual reason the transcript never
-    // showed up after manually ending a call. It now only gets cleared
-    // once the save effect has actually used it.
-    vapi.stopCall();
-  }, [vapi]);
+  const processVoiceTurn = useCallback(async (spokenText: string) => {
+    const content = spokenText.trim();
+    const voiceSessionId = voiceSessionIdRef.current;
+    const chatSessionId = chatSessionIdRef.current;
+    if (!content || !voiceSessionId || !chatSessionId) return;
 
-  // Injects context into an already-active call without ending it — used
-  // when the student uploads a file mid-call. Sent as a system message so
-  // the assistant can reference it in its next reply without narrating
-  // "I received a file" out loud.
+    stopPlayback();
+    const sequence = ++turnSequenceRef.current;
+    const controller = new AbortController();
+    turnAbortRef.current = controller;
+    const turnId = makeTurnId();
+    const extraContext = pendingContextRef.current;
+    pendingContextRef.current = "";
+
+    try {
+      const authHeaders = await getAuthHeaders();
+      const chatResponse = await fetch("/api/chat/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        credentials: "include",
+        signal: controller.signal,
+        body: JSON.stringify({
+          content,
+          sessionId: chatSessionId,
+          stream: true,
+          liveAiSessionId: voiceSessionId,
+          context: extraContext || undefined,
+          autoLearn: true,
+        }),
+      });
+      if (!chatResponse.ok || !chatResponse.body) {
+        const detail = await chatResponse.text().catch(() => "");
+        let message = "LENORY could not process that voice turn. Please try again.";
+        try { message = JSON.parse(detail)?.message || JSON.parse(detail)?.error || message; } catch {}
+        throw new Error(message);
+      }
+
+      const reader = chatResponse.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let streamedText = "";
+      let finalPayload: any = null;
+      let streamError: string | null = null;
+      while (!controller.signal.aborted) {
+        const part = await reader.read();
+        if (part.done) break;
+        buffer += decoder.decode(part.value, { stream: true });
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() || "";
+        for (const frame of frames) {
+          const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+          if (!data) continue;
+          let event: any;
+          try { event = JSON.parse(data); } catch { continue; }
+          if (event.type === "token") streamedText += String(event.token || "");
+          if (event.type === "done") finalPayload = event;
+          if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
+        }
+      }
+      try { reader.releaseLock(); } catch {}
+      if (controller.signal.aborted || sequence !== turnSequenceRef.current) return;
+      if (streamError) throw new Error(streamError);
+      const answer = String(finalPayload?.message || streamedText).trim();
+      if (!finalPayload || !answer) throw new Error("LENORY did not return a complete voice response.");
+
+      // Settle one wallet transaction per successfully completed spoken turn.
+      // Free-session trials/admin sessions are settled at zero by the server.
+      const billResponse = await fetch("/api/live-ai/turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
+        credentials: "include",
+        signal: controller.signal,
+        body: JSON.stringify({
+          sessionId: voiceSessionId,
+          turnId,
+          processed: true,
+          usedTool: Array.isArray(finalPayload.toolsUsed) && finalPayload.toolsUsed.length > 0,
+        }),
+      });
+      const billData = await billResponse.json().catch(() => ({}));
+      if (billResponse.status === 402) {
+        toast({ title: "Voice credits are low", description: "This reply was saved, but more credits are needed to continue Live AI.", variant: "destructive" });
+        endVoiceCall();
+        return;
+      }
+      if (!billResponse.ok) throw new Error(billData?.message || "Could not settle the voice turn.");
+      if (sequence !== turnSequenceRef.current || controller.signal.aborted) return;
+
+      const voice = (typeof localStorage !== "undefined" && localStorage.getItem("lenory_default_voice")) || "Idera";
+      const speechResponse = await fetch("/api/live-ai/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
+        credentials: "include",
+        signal: controller.signal,
+        body: JSON.stringify({ sessionId: voiceSessionId, turnId, text: answer, voice }),
+      });
+      if (!speechResponse.ok) {
+        const detail = await speechResponse.json().catch(() => ({}));
+        throw new Error(detail?.message || "The spoken response could not be generated.");
+      }
+      if (sequence !== turnSequenceRef.current || controller.signal.aborted) return;
+      setHasGreeted(true);
+      await playSpeechResponse(speechResponse, controller.signal);
+      queryClient.invalidateQueries({ queryKey: ["/api/chat/messages", chatSessionId] });
+    } catch (turnError: any) {
+      if (turnError?.name === "AbortError" || controller.signal.aborted) return;
+      const message = String(turnError?.message || "Voice processing failed. Please try again.").slice(0, 220);
+      setError(message);
+      toast({ title: "Live AI", description: message, variant: "destructive" });
+    } finally {
+      if (turnAbortRef.current === controller) turnAbortRef.current = null;
+    }
+  }, [endVoiceCall, playSpeechResponse, stopPlayback, toast]);
+
+  const startMicrophonePipeline = useCallback((stream: MediaStream, socket: WebSocket) => {
+    const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContextCtor) throw new Error("This browser does not support live audio.");
+    const audioContext: AudioContext = new AudioContextCtor();
+    audioContextRef.current = audioContext;
+    void audioContext.resume();
+
+    const source = audioContext.createMediaStreamSource(stream);
+    const processor = audioContext.createScriptProcessor(4096, 1, 1);
+    const mutedGain = audioContext.createGain();
+    mutedGain.gain.value = 0;
+    source.connect(processor);
+    processor.connect(mutedGain);
+    mutedGain.connect(audioContext.destination);
+    sourceNodeRef.current = source;
+    processorRef.current = processor;
+    mutedGainRef.current = mutedGain;
+    pendingPcmRef.current = [];
+    silenceTailRef.current = 0;
+    sendingSpeechRef.current = false;
+
+    processor.onaudioprocess = (event) => {
+      if (socket.readyState !== WebSocket.OPEN) return;
+      const input = event.inputBuffer.getChannelData(0);
+      let energy = 0;
+      for (let i = 0; i < input.length; i++) energy += input[i] * input[i];
+      const rms = Math.sqrt(energy / Math.max(1, input.length));
+      const voiced = rms >= VOICE_RMS_THRESHOLD;
+      if (voiced) {
+        sendingSpeechRef.current = true;
+        silenceTailRef.current = SILENCE_TAIL_BLOCKS;
+      } else if (sendingSpeechRef.current && silenceTailRef.current > 0) {
+        silenceTailRef.current -= 1;
+      } else {
+        sendingSpeechRef.current = false;
+        pendingPcmRef.current = [];
+        return; // No background/silence audio is sent to Deepgram.
+      }
+
+      const downsampled = voiced
+        ? downsampleLinear16(input, audioContext.sampleRate)
+        : new Array<number>(Math.floor(input.length * SAMPLE_RATE / audioContext.sampleRate)).fill(0);
+      const queue = pendingPcmRef.current;
+      for (const value of downsampled) queue.push(value);
+      while (queue.length >= PCM_FRAME_SAMPLES) {
+        const frame = queue.splice(0, PCM_FRAME_SAMPLES);
+        const pcm = new Int16Array(frame);
+        socket.send(pcm.buffer);
+      }
+      if (!voiced && silenceTailRef.current === 0 && queue.length > 0) {
+        while (queue.length < PCM_FRAME_SAMPLES) queue.push(0);
+        socket.send(new Int16Array(queue.splice(0, PCM_FRAME_SAMPLES)).buffer);
+        pendingPcmRef.current = [];
+        sendingSpeechRef.current = false;
+      }
+    };
+  }, []);
+
+  const startVoiceCall = useCallback(async (opts: {
+    sessionId?: string | null; userId?: string; userName?: string; isAdmin?: boolean;
+    chatHistory?: string; onCreditError?: (msg: string) => void;
+  }) => {
+    if (startPromiseRef.current || statusRef.current === "connecting" || statusRef.current === "active") return;
+    startPromiseRef.current = true;
+    setVoiceStatus("connecting");
+    setError(null);
+    setHasGreeted(false);
+    setCallDurationSeconds(0);
+    setTranscript("");
+
+    let voiceSessionId: string | null = null;
+    let ws: WebSocket | null = null;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Microphone access is unavailable. Open LENORY in a secure browser tab and allow microphone access.");
+      }
+      // Ask for microphone permission before consuming a voice-session trial.
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      mediaStreamRef.current = stream;
+
+      let chatSessionId = opts.sessionId || null;
+      if (!chatSessionId) {
+        const created = await apiRequest("POST", "/api/chat/sessions", { title: "Live AI Voice", mode: "chat" });
+        const data = await created.json();
+        chatSessionId = String(data?.id || "");
+      }
+      if (!chatSessionId) throw new Error("LENORY could not create a chat session for this voice call.");
+      chatSessionIdRef.current = chatSessionId;
+      setActiveSessionId(chatSessionId);
+
+      const started = await apiRequest("POST", "/api/live-ai/voice-start", {});
+      const billingSession = await started.json();
+      voiceSessionId = String(billingSession?.id || "");
+      if (!voiceSessionId) throw new Error("The Live AI server did not return a voice session.");
+      voiceSessionIdRef.current = voiceSessionId;
+
+      const ticketResponse = await apiRequest("POST", "/api/live-ai/ws-ticket", { sessionId: voiceSessionId });
+      const ticketData = await ticketResponse.json();
+      if (!ticketData?.ticket) throw new Error("The voice connection could not be authenticated.");
+
+      const wsUrl = new URL("/ws/live-ai-flux", window.location.href);
+      wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      wsUrl.searchParams.set("ticket", ticketData.ticket);
+      wsUrl.searchParams.set("sessionId", voiceSessionId);
+      ws = new WebSocket(wsUrl.toString());
+      wsRef.current = ws;
+
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error("Live speech connection timed out. Please try again.")), 15_000);
+        let ready = false;
+        ws!.onmessage = (event) => {
+          let message: any;
+          try { message = JSON.parse(String(event.data)); } catch { return; }
+          if (message?.type === "ready" && !ready) {
+            ready = true;
+            window.clearTimeout(timeout);
+            try {
+              startMicrophonePipeline(stream, ws!);
+              setVoiceStatus("active");
+              resolve();
+            } catch (err) {
+              reject(err);
+            }
+            return;
+          }
+          if (message?.type === "error") {
+            const detail = String(message.message || "Live speech could not connect.");
+            setError(detail);
+            if (!ready) {
+              window.clearTimeout(timeout);
+              reject(new Error(detail));
+            } else {
+              toast({ title: "Live AI connection", description: detail, variant: "destructive" });
+              endVoiceCall();
+            }
+            return;
+          }
+          if (message?.type === "TurnInfo") {
+            const eventName = String(message.event || "");
+            if (eventName === "StartOfTurn") {
+              stopPlayback();
+              setTranscript(String(message.transcript || ""));
+            } else if (eventName === "Update") {
+              if (message.transcript) setTranscript(String(message.transcript));
+            } else if (eventName === "EndOfTurn") {
+              const finalTranscript = String(message.transcript || "").trim();
+              if (finalTranscript) {
+                setTranscript(finalTranscript);
+                void processVoiceTurn(finalTranscript);
+              }
+            }
+          }
+          if (message?.type === "provider_closed" && statusRef.current === "active") {
+            setError("The speech-recognition connection ended. Please reconnect.");
+            setVoiceStatus("error");
+            void stopMicrophone();
+          }
+        };
+        ws!.onerror = () => {
+          window.clearTimeout(timeout);
+          reject(new Error("The live speech connection failed. Please try again."));
+        };
+        ws!.onclose = () => {
+          if (!ready && statusRef.current === "connecting") {
+            window.clearTimeout(timeout);
+            reject(new Error("The live speech connection closed before it was ready."));
+          } else if (statusRef.current === "active") {
+            setError("The live speech connection was closed.");
+            setVoiceStatus("error");
+            void stopMicrophone();
+          }
+        };
+      });
+    } catch (startError: any) {
+      const message = explainApiError(startError, "Could not start Live AI.");
+      setError(message);
+      setVoiceStatus("error");
+      if (ws && ws.readyState < WebSocket.CLOSING) {
+        try { ws.close(1000, "Startup failed"); } catch {}
+      }
+      if (voiceSessionId) finishBillingSession(voiceSessionId);
+      voiceSessionIdRef.current = null;
+      chatSessionIdRef.current = null;
+      wsRef.current = null;
+      await stopMicrophone();
+      if (opts.onCreditError) opts.onCreditError(message);
+      else toast({ title: "Could not start Live AI", description: message, variant: "destructive" });
+    } finally {
+      startPromiseRef.current = false;
+    }
+  }, [endVoiceCall, finishBillingSession, processVoiceTurn, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
+
   const sendMidCallContext = useCallback((text: string) => {
-    vapi.send({ type: "add-message", message: { role: "system", content: text } });
-  }, [vapi]);
+    const cleaned = String(text || "").trim().slice(0, 12_000);
+    if (!cleaned) return;
+    pendingContextRef.current = [pendingContextRef.current, cleaned].filter(Boolean).join("\n\n");
+  }, []);
 
-  // Play the connect chime the moment the call actually goes active.
   useEffect(() => {
-    if (vapi.status === "active" && !hasPlayedConnectSound.current) {
-      hasPlayedConnectSound.current = true;
-      playConnectChime();
-    }
-    if (vapi.status !== "active") {
-      hasPlayedConnectSound.current = false;
-    }
-  }, [vapi.status, playConnectChime]);
+    if (status !== "active") return;
+    const timer = window.setInterval(() => setCallDurationSeconds((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [status]);
 
-  // Safety net for the exact failure mode that happened once already:
-  // call connects, assistant never produces any speech, with zero
-  // indication anything's wrong. If the call is active but hasGreeted
-  // never flips true within 12s, something's broken — surface it clearly
-  // and end the call, rather than leave the student sitting in silence
-  // wondering if it's their fault.
-  const greetWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (vapi.status === "active" && !vapi.hasGreeted) {
-      greetWatchdogRef.current = setTimeout(() => {
-        if (!vapi.hasGreeted) {
-          toast({ title: "LENORY isn't responding", description: "Something went wrong connecting — please try again. If it keeps happening, let support know.", variant: "destructive" });
-          vapi.stopCall();
-        }
-      }, 12000);
+  useEffect(() => () => {
+    const socket = wsRef.current;
+    if (socket && socket.readyState < WebSocket.CLOSING) {
+      try { socket.close(1000, "Voice provider unmounted"); } catch {}
     }
-    return () => { if (greetWatchdogRef.current) clearTimeout(greetWatchdogRef.current); };
-  }, [vapi.status, vapi.hasGreeted, vapi.stopCall, toast]);
-
-  // Real-time billing (20cr/min, ticked every 10s) + auto-hangup on low
-  // credits. Moved here from Chat.tsx's VapiPanel — that component's effect
-  // only ran while VapiPanel itself was mounted, so navigating away from
-  // the page that started the call would have silently stopped billing
-  // protection on a call that (now) keeps running in the background. This
-  // must live wherever the call itself lives.
-  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  useEffect(() => {
-    if (vapi.status === "active") {
-      heartbeatRef.current = setInterval(async () => {
-        try {
-          const res = await apiRequest("POST", "/api/voice/heartbeat", {});
-          const data = await res.json();
-          if (data?.lowCredits) {
-            toast({ title: "Low on credits", description: "Ending call — top up or upgrade your plan to keep using LENORY Voice AI.", variant: "destructive" });
-            setTimeout(() => vapi.stopCall(), 3000);
-          }
-        } catch (e: any) {
-          if (String(e?.message || "").startsWith("402")) {
-            toast({ title: "Insufficient credits", description: "Please top up or upgrade your plan.", variant: "destructive" });
-            vapi.stopCall();
-          }
-        }
-      }, 10000);
-    } else if (heartbeatRef.current) {
-      clearInterval(heartbeatRef.current);
-      heartbeatRef.current = null;
-    }
-    return () => { if (heartbeatRef.current) clearInterval(heartbeatRef.current); };
-  }, [vapi.status, vapi.stopCall, toast]);
-
-  // When the call ends, save a cleaned transcript into whichever session it
-  // was tied to and deduct real credits — also moved here for the same
-  // reason as the heartbeat above.
-  const prevStatusRef = useRef(vapi.status);
-  useEffect(() => {
-    const wasLive = prevStatusRef.current === "active" || prevStatusRef.current === "connecting";
-    // Previously required vapi.status === "idle" exactly. But status is
-    // computed as error-takes-priority — if ANY transient error event fired
-    // at any point during the call (even a benign, non-fatal one that
-    // didn't actually end anything), status gets permanently stuck on
-    // "error" and NEVER reaches "idle" again, even after a completely
-    // normal call-end. That silently skipped the transcript save every
-    // time this happened. A call is genuinely over once it's no longer
-    // active/connecting, whether the final label is "idle" or "error".
-    const justEnded = wasLive && vapi.status !== "active" && vapi.status !== "connecting";
-    if (justEnded && vapi.messages.length > 0) {
-      const sid = activeSessionId; // captured now, before it's cleared below
-      apiRequest("POST", "/api/vapi/end-call", {
-        sessionId: sid,
-        messages: vapi.messages.filter((m) => m.role === "user" || m.role === "assistant"),
-        durationSeconds: vapi.callDurationSeconds,
-      })
-        .then(() => { if (sid) queryClient.invalidateQueries({ queryKey: ["/api/chat/messages", sid] }); })
-        .catch(() => {})
-        .finally(() => setActiveSessionId(null));
-    } else if (justEnded) {
-      setActiveSessionId(null);
-    }
-    prevStatusRef.current = vapi.status;
-  }, [vapi.status, vapi.messages, activeSessionId, vapi.callDurationSeconds]);
+    stopPlayback();
+    void stopMicrophone();
+    finishBillingSession(voiceSessionIdRef.current);
+  }, [finishBillingSession, stopMicrophone, stopPlayback]);
 
   return (
-    <VoiceCallContext.Provider
-      value={{
-        status: vapi.status,
-        isSpeaking: vapi.isSpeaking,
-        hasGreeted: vapi.hasGreeted,
-        transcript: vapi.transcript,
-        callDurationSeconds: vapi.callDurationSeconds,
-        error: vapi.error,
-        activeSessionId,
-        startVoiceCall,
-        endVoiceCall,
-        sendMidCallContext,
-      }}
-    >
+    <VoiceCallContext.Provider value={{
+      status, isSpeaking, hasGreeted, transcript, callDurationSeconds, error,
+      activeSessionId, startVoiceCall, endVoiceCall, sendMidCallContext,
+    }}>
       {children}
     </VoiceCallContext.Provider>
   );
