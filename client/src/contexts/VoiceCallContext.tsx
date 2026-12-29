@@ -39,7 +39,7 @@ const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const SAMPLE_RATE = 16000;
 const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
 const VOICE_RMS_THRESHOLD = 0.008;
-const SILENCE_TAIL_MS = 2600;
+const SILENCE_TAIL_MS = 4500;
 
 function explainApiError(error: unknown, fallback: string): string {
   const raw = String((error as any)?.message || error || "");
@@ -52,17 +52,6 @@ function explainApiError(error: unknown, fallback: string): string {
     return raw.replace(/^\d+:\s*/, "").slice(0, 240) || fallback;
   }
 }
-
-type PreparedVoiceAnswer = {
-  transcript: string;
-  sessionId: string;
-  chatSessionId: string;
-  turnId: string;
-  sequence: number;
-  controller: AbortController;
-  extraContext: string;
-  promise: Promise<{ answer: string }>;
-};
 
 function makeTurnId(): string {
   try { return crypto.randomUUID(); }
@@ -112,7 +101,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const selectedOutputDeviceRef = useRef(selectedOutputDeviceId);
   const playbackUrlRef = useRef<string | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
-  const pendingEagerTurnRef = useRef<PreparedVoiceAnswer | null>(null);
   const turnSequenceRef = useRef(0);
   const pendingContextRef = useRef("");
   const pendingPcmRef = useRef<number[]>([]);
@@ -182,9 +170,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     voiceSessionIdRef.current = null;
     const chatSessionId = chatSessionIdRef.current;
     chatSessionIdRef.current = null;
-    const pendingEagerTurn = pendingEagerTurnRef.current;
-    pendingEagerTurnRef.current = null;
-    if (pendingEagerTurn?.extraContext && !pendingContextRef.current) pendingContextRef.current = pendingEagerTurn.extraContext;
     const socket = wsRef.current;
     wsRef.current = null;
     if (socket && socket.readyState < WebSocket.CLOSING) {
@@ -348,45 +333,21 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const cancelPreparedVoiceAnswer = useCallback(() => {
-    const pending = pendingEagerTurnRef.current;
-    if (!pending) return;
-    pendingEagerTurnRef.current = null;
-    pending.controller.abort();
-    if (turnAbortRef.current === pending.controller) turnAbortRef.current = null;
-    if (pending.extraContext && !pendingContextRef.current) {
-      pendingContextRef.current = pending.extraContext;
-    }
-    if (turnSequenceRef.current === pending.sequence) turnSequenceRef.current += 1;
-  }, []);
-
-  // Prepare the shared LENORY chat answer as soon as Flux raises EagerEndOfTurn.
-  // Nothing is spoken or charged until Flux confirms EndOfTurn. If the user
-  // resumes, TurnResumed aborts this request and the next transcript replaces it.
-  const prepareVoiceAnswer = useCallback((spokenText: string): PreparedVoiceAnswer | null => {
+  const processVoiceTurn = useCallback(async (spokenText: string) => {
     const content = spokenText.trim();
     const voiceSessionId = voiceSessionIdRef.current;
     const chatSessionId = chatSessionIdRef.current;
-    if (!content || !voiceSessionId || !chatSessionId) return null;
+    if (!content || !voiceSessionId || !chatSessionId) return;
 
+    stopPlayback();
     const sequence = ++turnSequenceRef.current;
     const controller = new AbortController();
+    turnAbortRef.current = controller;
     const turnId = makeTurnId();
     const extraContext = pendingContextRef.current;
     pendingContextRef.current = "";
 
-    const prepared: PreparedVoiceAnswer = {
-      transcript: content,
-      sessionId: voiceSessionId,
-      chatSessionId,
-      turnId,
-      sequence,
-      controller,
-      extraContext,
-      promise: Promise.resolve({ answer: "" }),
-    };
-
-    prepared.promise = (async () => {
+    try {
       const authHeaders = await getAuthHeaders();
       const chatResponse = await fetch("/api/chat/send", {
         method: "POST",
@@ -406,10 +367,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (!chatResponse.ok || !chatResponse.body) {
         const detail = await chatResponse.text().catch(() => "");
         let message = "LENORY could not process that voice turn. Please try again.";
-        try {
-          const parsed = JSON.parse(detail);
-          message = parsed?.message || parsed?.error || message;
-        } catch {}
+        try { message = JSON.parse(detail)?.message || JSON.parse(detail)?.error || message; } catch {}
         throw new Error(message);
       }
 
@@ -419,72 +377,29 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       let streamedText = "";
       let finalPayload: any = null;
       let streamError: string | null = null;
-      const consumeFrame = (frame: string) => {
-        const data = frame.split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).trim())
-          .join("\n");
-        if (!data) return;
-        let event: any;
-        try { event = JSON.parse(data); } catch { return; }
-        if (event.type === "token") streamedText += String(event.token || "");
-        if (event.type === "done") finalPayload = event;
-        if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
-      };
-
-      try {
-        while (!controller.signal.aborted) {
-          const part = await reader.read();
-          if (part.done) break;
-          buffer += decoder.decode(part.value, { stream: true });
-          const frames = buffer.split(/\r?\n\r?\n/);
-          buffer = frames.pop() || "";
-          for (const frame of frames) consumeFrame(frame);
+      while (!controller.signal.aborted) {
+        const part = await reader.read();
+        if (part.done) break;
+        buffer += decoder.decode(part.value, { stream: true });
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop() || "";
+        for (const frame of frames) {
+          const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+          if (!data) continue;
+          let event: any;
+          try { event = JSON.parse(data); } catch { continue; }
+          if (event.type === "token") streamedText += String(event.token || "");
+          if (event.type === "done") finalPayload = event;
+          if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
         }
-        buffer += decoder.decode();
-        if (buffer.trim()) consumeFrame(buffer);
-      } finally {
-        try { reader.releaseLock(); } catch {}
       }
-
-      if (controller.signal.aborted || sequence !== turnSequenceRef.current) {
-        throw new DOMException("Voice turn was superseded.", "AbortError");
-      }
+      try { reader.releaseLock(); } catch {}
+      if (controller.signal.aborted || sequence !== turnSequenceRef.current) return;
       if (streamError) throw new Error(streamError);
       const answer = String(finalPayload?.message || streamedText).trim();
       if (!finalPayload || !answer) throw new Error("LENORY did not return a complete voice response.");
       if (finalPayload.voiceTurnProcessed !== true) {
         throw new Error("LENORY could not complete and record this voice turn. No voice-turn credit was charged.");
-      }
-      return { answer };
-    })();
-
-    turnAbortRef.current = controller;
-    pendingEagerTurnRef.current = prepared;
-    // Eager synthesis is intentionally speculative. Mark its rejection handled
-    // now; the confirmed EndOfTurn path awaits the same promise and reports it.
-    void prepared.promise.catch(() => {});
-    return prepared;
-  }, []);
-
-  const processVoiceTurn = useCallback(async (spokenText: string) => {
-    const content = spokenText.trim();
-    let prepared = pendingEagerTurnRef.current;
-
-    if (!prepared || prepared.transcript !== content || prepared.controller.signal.aborted) {
-      cancelPreparedVoiceAnswer();
-      prepared = prepareVoiceAnswer(content);
-    } else {
-      pendingEagerTurnRef.current = null;
-    }
-    if (!prepared) return;
-
-    const { sessionId: voiceSessionId, chatSessionId, turnId, sequence, controller } = prepared;
-    try {
-      const { answer } = await prepared.promise;
-      if (controller.signal.aborted || sequence !== turnSequenceRef.current) return;
-      if (prepared.extraContext && !pendingContextRef.current) {
-        // It was consumed by this confirmed turn; do not restore it.
       }
 
       // Settle one wallet transaction per successfully completed spoken turn.
@@ -544,7 +459,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     } finally {
       if (turnAbortRef.current === controller) turnAbortRef.current = null;
     }
-  }, [cancelPreparedVoiceAnswer, endVoiceCall, playSpeechResponse, prepareVoiceAnswer, toast]);
+  }, [endVoiceCall, playSpeechResponse, stopPlayback, toast]);
 
   const startMicrophonePipeline = useCallback((stream: MediaStream, socket: WebSocket) => {
     const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
@@ -688,36 +603,24 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           }
           if (message?.type === "TurnInfo") {
             const eventName = String(message.event || "");
-            const eventTranscript = String(message.transcript || "").trim();
             if (eventName === "StartOfTurn") {
-              cancelPreparedVoiceAnswer();
+              // Interrupt the current spoken reply immediately when the caller
+              // starts a new turn, just like a natural phone conversation.
               stopPlayback();
-              setTranscript(eventTranscript);
+              setTranscript(String(message.transcript || ""));
             } else if (eventName === "Update") {
-              if (eventTranscript) setTranscript(eventTranscript);
-            } else if (eventName === "EagerEndOfTurn") {
-              if (eventTranscript && !getLiveAiVoiceCommand(eventTranscript)) {
-                const pending = pendingEagerTurnRef.current;
-                if (!pending || pending.transcript !== eventTranscript) {
-                  cancelPreparedVoiceAnswer();
-                  prepareVoiceAnswer(eventTranscript);
-                }
-              }
-            } else if (eventName === "TurnResumed") {
-              cancelPreparedVoiceAnswer();
+              if (message.transcript) setTranscript(String(message.transcript));
             } else if (eventName === "EndOfTurn") {
-              const finalTranscript = eventTranscript;
+              const finalTranscript = String(message.transcript || "").trim();
               if (finalTranscript) {
                 setTranscript(finalTranscript);
                 const command = getLiveAiVoiceCommand(finalTranscript);
                 if (command === "end_call") {
-                  cancelPreparedVoiceAnswer();
                   endVoiceCall();
                   toast({ title: "Live AI", description: "Call ended by voice command." });
                   return;
                 }
                 if (command === "stop_speaking") {
-                  cancelPreparedVoiceAnswer();
                   stopPlayback();
                   return;
                 }
@@ -767,7 +670,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     } finally {
       startPromiseRef.current = false;
     }
-  }, [cancelPreparedVoiceAnswer, endVoiceCall, finishBillingSession, prepareVoiceAnswer, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
+  }, [endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
 
   const sendMidCallContext = useCallback((text: string) => {
     const cleaned = String(text || "").trim().slice(0, 12_000);
@@ -783,8 +686,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => () => {
     const socket = wsRef.current;
-    pendingEagerTurnRef.current?.controller.abort();
-    pendingEagerTurnRef.current = null;
     if (socket && socket.readyState < WebSocket.CLOSING) {
       try { socket.close(1000, "Voice provider unmounted"); } catch {}
     }
