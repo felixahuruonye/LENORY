@@ -852,7 +852,12 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
       const userId = req.userId;
       let { content, sessionId, context: extraContext, overrideResponse, isLongPaste } = req.body;
       const liveAiSessionId = String(req.body?.liveAiSessionId || "").trim();
+      const liveAiTurnId = String(req.body?.liveAiTurnId || "").trim();
       let liveAiVoiceMode = false;
+      let liveAiVoiceTurnProcessed = false;
+      if (liveAiSessionId && !/^[a-zA-Z0-9_-]{8,128}$/.test(liveAiTurnId)) {
+        return res.status(400).json({ error: "INVALID_VOICE_TURN_ID" });
+      }
       if (!content?.trim()) {
         return res.status(400).json({ message: "Message content is required" });
       }
@@ -1331,6 +1336,26 @@ Please try again. Your selected mode is still available unless Admin → Provide
         attachments = { ...(attachments || {}), ...(agentConfirmations.length ? { confirmations: agentConfirmations } : {}), ...(agentImages.length ? { images: [...(attachments?.images || []), ...agentImages] } : {}), ...(agentArtifacts.length ? { artifacts: agentArtifacts } : {}), ...(searchSources.length ? { sources: searchSources.map((x: any) => ({ title: x.title, link: x.link, snippet: x.snippet })) } : {}) };
       }
 
+      if (liveAiVoiceMode && providerCompleted && aiResponse.trim()) {
+        if (!supabaseAdmin || !liveAiTurnId) {
+          return res.status(503).json({ error: "LIVE_AI_TURN_RECORD_UNAVAILABLE", message: "The voice reply could not be safely recorded for billing." });
+        }
+        const { error: voiceTurnRecordError } = await supabaseAdmin.from("live_ai_turns").insert({
+          session_id: liveAiSessionId,
+          user_id: userId,
+          turn_id: liveAiTurnId,
+          lane: laneId,
+          task_level: taskLevel,
+          used_tool: agentTools.length > 0,
+          answer_chars: aiResponse.trim().length,
+        });
+        if (voiceTurnRecordError) {
+          logAdminError("live-ai-turn-record", voiceTurnRecordError);
+          throw new Error("The voice reply could not be recorded safely. Please retry the turn.");
+        }
+        liveAiVoiceTurnProcessed = true;
+      }
+
       await storage.createChatMessage({ userId, sessionId: sessionId || null, role: "assistant", content: aiResponse, attachments });
       perf.persistenceDone = Date.now();
 
@@ -1349,7 +1374,17 @@ Please try again. Your selected mode is still available unless Admin → Provide
       }
 
       logApiUsage(modelUsedForLog, userId, "/api/chat/send");
-      const finalPayload = { success: true, message: aiResponse, verified, sources: searchSources.length > 0 ? searchSources : undefined, artifacts: agentArtifacts.length ? agentArtifacts : undefined, toolsUsed: agentTools.length ? agentTools : undefined, folders: agentFolders.length ? agentFolders : undefined, requestId };
+      const finalPayload = {
+        success: true,
+        message: aiResponse,
+        verified,
+        sources: searchSources.length > 0 ? searchSources : undefined,
+        artifacts: agentArtifacts.length ? agentArtifacts : undefined,
+        toolsUsed: agentTools.length ? agentTools : undefined,
+        folders: agentFolders.length ? agentFolders : undefined,
+        requestId,
+        ...(liveAiVoiceMode ? { voiceTurnProcessed: liveAiVoiceTurnProcessed } : {}),
+      };
       if (wantsStream) {
         try { sendPerf(); } catch {}
         stopHeartbeat();
@@ -3263,17 +3298,29 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
       const sessionId = String(req.body?.sessionId || "").trim();
       const turnId = String(req.body?.turnId || "").trim();
-      const processed = req.body?.processed === true;
-      const usedTool = req.body?.usedTool === true;
-      if (!sessionId || !turnId || turnId.length > 128 || !processed) {
-        return res.status(400).json({ error: "INVALID_TURN", message: "A successfully processed user turn and unique turn ID are required." });
+      if (!sessionId || !/^[a-zA-Z0-9_-]{8,128}$/.test(turnId)) {
+        return res.status(400).json({ error: "INVALID_TURN", message: "A valid voice session and turn ID are required." });
       }
-      const { data: session, error } = await supabaseAdmin.from("live_ai_session_billing")
+      const { data: session, error: sessionError } = await supabaseAdmin.from("live_ai_session_billing")
         .select("is_trial, ended_at")
         .eq("session_id", sessionId).eq("user_id", req.userId).maybeSingle();
-      if (error) throw error;
+      if (sessionError) throw sessionError;
       if (!session) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
       if (session.ended_at) return res.status(409).json({ error: "SESSION_ENDED" });
+
+      // Billing facts are written by /api/chat/send after a real model reply.
+      // Never trust the browser to declare the model lane, complexity or tool use.
+      const { data: turn, error: turnError } = await supabaseAdmin.from("live_ai_turns")
+        .select("lane, task_level, used_tool, answer_chars")
+        .eq("session_id", sessionId)
+        .eq("user_id", req.userId)
+        .eq("turn_id", turnId)
+        .maybeSingle();
+      if (turnError) throw turnError;
+      if (!turn || Number(turn.answer_chars) <= 0) {
+        return res.status(409).json({ error: "TURN_NOT_PROCESSED", message: "LENORY has not completed this voice reply, so it cannot be charged." });
+      }
+
       const turnUser = await storage.getUser(req.userId);
       const isAdminUser = turnUser?.email === REAL_ADMIN_EMAIL;
       if (session.is_trial || isAdminUser) {
@@ -3285,10 +3332,22 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         });
       }
 
-      const amount = usedTool ? 5 : 1;
+      const amount = turn.used_tool
+        ? 5
+        : turn.lane === "vision"
+          ? await getFeatureCost(`chat_vision_${turn.task_level}`)
+          : 1;
+      if (!Number.isSafeInteger(amount) || amount < 0) {
+        return res.status(409).json({ error: "INVALID_TURN_COST", message: "LENORY could not calculate the voice turn cost." });
+      }
       const reference = `live-ai-turn:${sessionId}:${turnId}`;
       try {
-        const balanceAfter = await deductCredits(req.userId, amount, reference, usedTool ? "live_ai_tool_turn" : "live_ai_simple_turn");
+        const balanceAfter = await deductCredits(
+          req.userId,
+          amount,
+          reference,
+          turn.used_tool ? "live_ai_tool_turn" : turn.lane === "vision" ? `live_ai_vision_${turn.task_level}` : "live_ai_simple_turn",
+        );
         return res.json({ charged: amount, trial: false, balance: balanceAfter });
       } catch (debitError: any) {
         if (/insufficient credits/i.test(String(debitError?.message || debitError))) {
@@ -3348,6 +3407,15 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         .maybeSingle();
       if (sessionError) throw sessionError;
       if (!session || session.ended_at) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
+
+      const { data: processedTurn, error: processedTurnError } = await supabaseAdmin.from("live_ai_turns")
+        .select("turn_id")
+        .eq("session_id", sessionId)
+        .eq("user_id", req.userId)
+        .eq("turn_id", turnId)
+        .maybeSingle();
+      if (processedTurnError) throw processedTurnError;
+      if (!processedTurn) return res.status(409).json({ error: "TURN_NOT_PROCESSED", message: "The voice reply is not ready for speech output." });
 
       const user = await storage.getUser(req.userId);
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
