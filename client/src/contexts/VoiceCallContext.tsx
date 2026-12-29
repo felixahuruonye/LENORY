@@ -423,7 +423,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         const data = frame.split(/\r?\n/)
           .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trim())
-          .join("\\n");
+          .join("\n");
         if (!data) return;
         let event: any;
         try { event = JSON.parse(data); } catch { return; }
