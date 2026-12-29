@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 
 export interface LiveAiTicketIdentity {
@@ -50,7 +50,7 @@ function closeSocket(socket: WebSocket | null | undefined, code = 1000, reason =
  * WebSocket ticket, never a provider credential.
  */
 export function attachLiveAiFluxProxy(
-  server: ReturnType<typeof createServer>,
+  server: Server,
   options: LiveAiFluxProxyOptions,
 ): WebSocketServer {
   const wss = new WebSocketServer({
