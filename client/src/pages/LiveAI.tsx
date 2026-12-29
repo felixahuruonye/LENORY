@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { ArrowLeft, Headphones, Loader2, Mic, PhoneOff, Radio, Volume2 } from "lucide-react";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -7,25 +6,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useVoiceCall } from "@/contexts/VoiceCallContext";
 import { apiRequest } from "@/lib/queryClient";
-
-const YARNGPT_VOICES = [
-  { id: "Idera", label: "Idera" },
-  { id: "Emma", label: "Emma" },
-  { id: "Zainab", label: "Zainab" },
-  { id: "Osagie", label: "Osagie" },
-  { id: "Wura", label: "Wura" },
-  { id: "Jude", label: "Jude" },
-  { id: "Chinenye", label: "Chinenye" },
-  { id: "Tayo", label: "Tayo" },
-  { id: "Regina", label: "Regina" },
-  { id: "Femi", label: "Femi" },
-  { id: "Adaora", label: "Adaora" },
-  { id: "Umar", label: "Umar" },
-  { id: "Mary", label: "Mary" },
-  { id: "Nonso", label: "Nonso" },
-  { id: "Remi", label: "Remi" },
-  { id: "Adam", label: "Adam" },
-];
 
 function formatDuration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
@@ -37,15 +17,10 @@ export default function LiveAI() {
   const { user } = useAuth();
   const { toast } = useToast();
   const voice = useVoiceCall();
-  const [selectedVoice, setSelectedVoice] = useState(() => {
-    try { return localStorage.getItem("lenory_default_voice") || "Idera"; }
-    catch { return "Idera"; }
-  });
   const busy = voice.status === "connecting" || voice.status === "active";
 
   const start = async () => {
     try {
-      localStorage.setItem("lenory_default_voice", selectedVoice);
       const response = await apiRequest("POST", "/api/chat/sessions", {
         title: "Live AI Voice",
         mode: "chat",
@@ -111,19 +86,10 @@ export default function LiveAI() {
             )}
 
             <div className="mt-7 flex w-full max-w-sm flex-col gap-3">
-              <label className="text-left text-sm font-medium" htmlFor="live-ai-voice">Spoken voice</label>
-              <select
-                id="live-ai-voice"
-                value={selectedVoice}
-                onChange={(event) => {
-                  setSelectedVoice(event.target.value);
-                  try { localStorage.setItem("lenory_default_voice", event.target.value); } catch {}
-                }}
-                disabled={busy}
-                className="h-11 rounded-lg border border-input bg-background px-3 text-sm"
-              >
-                {YARNGPT_VOICES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-              </select>
+              <div className="rounded-lg border border-input bg-muted/30 px-3 py-3 text-left text-sm">
+                <div className="font-medium">Spoken voice</div>
+                <div className="mt-1 text-xs text-muted-foreground">YarnGPT’s current default voice</div>
+              </div>
 
               <label className="mt-2 text-left text-sm font-medium" htmlFor="live-ai-output">Audio output</label>
               <select
