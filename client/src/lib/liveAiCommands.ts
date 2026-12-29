@@ -8,16 +8,21 @@ export function getLiveAiVoiceCommand(transcript: string): LiveAiVoiceCommand | 
   const normalized = String(transcript || "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-
+    .replace(/[^\\p{L}\\p{N}\\s]/gu, " ")
+    .replace(/\\s+/g, " ")
     .trim();
-  const withoutWakePrefix = normalized.replace(/^(?:hey )?lenor(?:y|i) /, "").trim();
-  const phrase = withoutWakePrefix.replace(/^(?:please )/, "").replace(/(?: please| now)$/, "").trim();
+  const withoutWakePrefix = normalized.replace(/^(?:hey )?lenor(?:y|i)(?:\\s+|$)/, "").trim();
+  const phrase = withoutWakePrefix
+    .replace(/^(?:please )/, "")
+    .replace(/(?: please| now)$/, "")
+    .trim();
 
-  if (/^(?:end|hang up|disconnect|close|finish)(?: the)? (?:call|voice call|conversation|session)$/.test(phrase)) {
-    return "end_call";
-  }
-  if (/^(?:goodbye|bye)(?: lenor(?:y|i))?$/.test(phrase)) return "end_call";
+  if (
+    /^(?:end|close|finish)(?: (?:the|this))? (?:call|voice call|conversation|session)$/.test(phrase) ||
+    /^(?:hang up|disconnect)$/.test(phrase) ||
+    /^(?:goodbye|bye)(?: lenor(?:y|i))?$/.test(phrase)
+  ) return "end_call";
+
   if (/^(?:stop|pause) (?:talking|speaking)$/.test(phrase) || /^(?:be quiet|stop talking)$/.test(phrase)) {
     return "stop_speaking";
   }
