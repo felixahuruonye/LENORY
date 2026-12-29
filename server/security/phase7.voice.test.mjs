@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient] = await Promise.all([
+const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings] = await Promise.all([
   readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
@@ -12,6 +12,9 @@ const [proxy, routes, context, livePage, migration, readAloud, gallery, queryCli
   readFile(new URL("client/src/lib/useVoice.ts", root), "utf8"),
   readFile(new URL("client/src/pages/VoiceGallery.tsx", root), "utf8"),
   readFile(new URL("client/src/lib/queryClient.ts", root), "utf8"),
+  readFile(new URL("server/storage.ts", root), "utf8"),
+  readFile(new URL("shared/voiceCatalog.ts", root), "utf8"),
+  readFile(new URL("client/src/pages/SettingsPanel.tsx", root), "utf8"),
 ]);
 
 describe("Phase 7 Live AI security and billing contracts", () => {
@@ -23,6 +26,17 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(deepgramGuard >= 0 && yarnGuard >= 0, "both provider preflight guards must exist");
     assert.ok(deepgramGuard < trialReservation, "Deepgram must be configured before a free trial is reserved");
     assert.ok(yarnGuard < trialReservation, "YarnGPT must be configured before a free trial is reserved");
+  });
+
+  it("validates the YarnGPT API key before consuming a Live AI trial", () => {
+    const start = routes.indexOf("app.post('/api/live-ai/voice-start'");
+    const end = routes.indexOf("app.post('/api/live-ai/turn'", start);
+    const voiceStart = routes.slice(start, end);
+    const yarnCheck = voiceStart.indexOf('https://api.yarngpt.ai/api/v1/voices');
+    const trialReservation = voiceStart.indexOf('consumeFeatureTrial(userId, "live_ai")');
+    assert.ok(yarnCheck >= 0);
+    assert.ok(yarnCheck < trialReservation, "YarnGPT authentication must pass before a free trial is reserved");
+    assert.ok(voiceStart.includes('error: "YARNGPT_INVALID_API_KEY"'));
   });
 
   it("authenticates Flux using a one-time LENORY ticket and an owned active session", () => {
@@ -44,7 +58,7 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(migration.includes("REVOKE ALL PRIVILEGES ON TABLE public.live_ai_turns FROM PUBLIC, anon, authenticated"));
     assert.ok(routes.includes('from("live_ai_turns")'));
     assert.ok(routes.includes("voiceTurnProcessed"));
-    assert.ok(routes.includes('select("lane, task_level, used_tool, answer_chars")'));
+    assert.ok(routes.includes('select("lane, task_level, used_tool, answer_chars, answer_hash")'));
     assert.ok(routes.includes("turn.used_tool"));
     assert.ok(routes.includes("getFeatureCost"));
     assert.doesNotMatch(context, /usedTool/);
@@ -92,10 +106,66 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(creditDeduction > emptyAudioGuard, "empty audio must be rejected before credits are deducted");
     assert.ok(walletLedgerLookup >= 0 && walletLedgerLookup < creditGate, "wallet replay lookup must happen before the credit gate");
     assert.ok(yarnRoute.includes('eq("reference", walletReference)'), "wallet reference must identify one synthesis attempt");
-    assert.ok(readAloud.includes('"Idempotency-Key": idempotencyKey'));
-    assert.ok(readAloud.includes("resp = await fetch(\"/api/tts/yarngpt\", ttsRequest)"));
-    assert.ok(gallery.includes('"Idempotency-Key": crypto.randomUUID()'));
+    assert.ok(readAloud.includes('"Idempotency-Key": createRequestId()'));
+    assert.ok(readAloud.includes('"/api/tts/yarngpt"'));
+    assert.ok(gallery.includes("await speak(sample, voiceId)"));
     assert.ok(queryClient.includes("extraHeaders: Record<string, string> = {}"));
+  });
+
+  it("creates and reads Live AI voice sessions through the real Supabase client", () => {
+    const start = storage.indexOf("async createVoiceConversation(");
+    const end = storage.indexOf("async createDocumentUpload(", start);
+    const voiceStorage = storage.slice(start, end);
+    assert.ok(voiceStorage.includes("await supabaseDb"));
+    assert.ok(voiceStorage.includes('.from("voice_conversations")'));
+    assert.ok(voiceStorage.includes('.insert({'));
+    assert.ok(voiceStorage.includes('.select("*")'));
+    assert.doesNotMatch(voiceStorage, /db\.insert\(voiceConversations\)/);
+  });
+
+  it("uses only Nigerian YarnGPT voices and never falls back to browser or OpenAI speech", () => {
+    assert.ok(voiceCatalog.includes('id: "idera"'));
+    assert.ok(voiceCatalog.includes('id: "umar"'));
+    assert.ok(voiceCatalog.includes("resolveNigerianVoiceId"));
+    assert.ok(gallery.includes("NIGERIAN_VOICES.map"));
+    assert.ok(gallery.includes("await speak(sample, voiceId)"));
+    assert.doesNotMatch(gallery, /International Voices|OpenAI TTS|\/api\/tts\/openai|Vapi/);
+    assert.doesNotMatch(readAloud, /SpeechSynthesis|speechSynthesis|browserSpeak|\/api\/tts\/openai|Vapi/);
+    assert.ok(settings.includes('value={voice.id}'));
+    assert.doesNotMatch(settings, /OpenAI|Alloy|Nova/);
+  });
+
+  it("selects the same Nigerian voice for Live AI replies", () => {
+    assert.ok(context.includes("resolveNigerianVoiceId"));
+    assert.ok(context.includes('voice: resolveNigerianVoiceId('));
+    const speakStart = routes.indexOf("app.post('/api/live-ai/speak'");
+    const speakEnd = routes.indexOf("app.post('/api/live-ai/document-upload'", speakStart);
+    const speakRoute = routes.slice(speakStart, speakEnd);
+    assert.ok(speakRoute.includes("voice: resolveNigerianVoiceId(req.body?.voice)"));
+    assert.ok(speakRoute.includes('error: "YARNGPT_INVALID_API_KEY"'));
+  });
+
+  it("releases a failed Free trial only once by closing its billing session", () => {
+    const speakStart = routes.indexOf("app.post('/api/live-ai/speak'");
+    const speakEnd = routes.indexOf("app.post('/api/live-ai/document-upload'", speakStart);
+    const speakRoute = routes.slice(speakStart, speakEnd);
+    assert.ok(speakRoute.includes("releaseUnusedTrial = async () =>"));
+    assert.ok(speakRoute.includes('.is("ended_at", null)'));
+    assert.ok(speakRoute.includes('await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at)'));
+    assert.ok(speakRoute.includes("await releaseUnusedTrial?.()"));
+    assert.ok(speakRoute.includes("let speechAudioStarted = false"));
+    assert.ok(speakRoute.includes("if (!speechAudioStarted && releaseUnusedTrial)"));
+  });
+
+  it("charges a Live AI turn only after YarnGPT has returned audio bytes", () => {
+    const turnStart = routes.indexOf("app.post('/api/live-ai/turn'");
+    const turnEnd = routes.indexOf("app.post('/api/live-ai/voice-end'", turnStart);
+    const speakStart = routes.indexOf("app.post('/api/live-ai/speak'");
+    const speakEnd = routes.indexOf("app.post('/api/live-ai/document-upload'", speakStart);
+    const turnRoute = routes.slice(turnStart, turnEnd);
+    const speakRoute = routes.slice(speakStart, speakEnd);
+    assert.doesNotMatch(turnRoute, /deductCredits\(/);
+    assert.ok(speakRoute.indexOf("first.value") < speakRoute.indexOf("deductCredits("));
   });
 
   it("uses the new Live AI page and provides browser output-device selection", () => {

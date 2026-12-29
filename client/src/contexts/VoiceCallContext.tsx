@@ -6,6 +6,7 @@ import {
 import { apiRequest, getAuthHeaders, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { getLiveAiSilenceTailBlocks } from "@/lib/liveAiAudio";
+import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 
 type VoiceStatus = "idle" | "connecting" | "active" | "error";
 
@@ -423,10 +424,26 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
         credentials: "include",
         signal: controller.signal,
-        body: JSON.stringify({ sessionId: voiceSessionId, turnId, text: answer }),
+        body: JSON.stringify({
+          sessionId: voiceSessionId,
+          turnId,
+          text: answer,
+          voice: resolveNigerianVoiceId(
+            typeof window !== "undefined"
+              ? localStorage.getItem("lenory_default_voice") || localStorage.getItem("selectedVoice") || DEFAULT_NIGERIAN_VOICE_ID
+              : DEFAULT_NIGERIAN_VOICE_ID,
+          ),
+        }),
       });
       if (!speechResponse.ok) {
         const detail = await speechResponse.json().catch(() => ({}));
+        if (detail?.error === "YARNGPT_INVALID_API_KEY" || detail?.error === "YARNGPT_NOT_CONFIGURED") {
+          const message = detail?.message || "Nigerian speech is not configured.";
+          setError(message);
+          toast({ title: "Live AI speech is unavailable", description: message, variant: "destructive" });
+          endVoiceCall();
+          return;
+        }
         throw new Error(detail?.message || "The spoken response could not be generated.");
       }
       if (sequence !== turnSequenceRef.current || controller.signal.aborted) return;

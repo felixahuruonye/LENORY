@@ -60,6 +60,7 @@ import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
 import { attachLiveAiFluxProxy } from "./liveAiFlux";
 import { getYarnGptApiKey } from "./yarnGptApiKey";
+import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
 import axios from 'axios';
@@ -3258,10 +3259,45 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
         });
       }
-      if (!getYarnGptApiKey()) {
+      const yarnGptKey = getYarnGptApiKey();
+      if (!yarnGptKey) {
         return res.status(503).json({
           error: "YARNGPT_NOT_CONFIGURED",
           message: "Live speech output is not configured on LENORY yet. Please try again later.",
+        });
+      }
+
+      // Authenticate the provider before consuming a free-session trial. The
+      // voices catalogue is a metadata endpoint; no speech is generated here.
+      let yarnVoicesCheck: Awaited<ReturnType<typeof fetch>>;
+      try {
+        yarnVoicesCheck = await fetch("https://api.yarngpt.ai/api/v1/voices", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${yarnGptKey}` },
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch {
+        return res.status(503).json({
+          error: "YARNGPT_UNAVAILABLE",
+          message: "LENORY could not reach the Nigerian speech provider. No Live AI trial was used; please try again.",
+        });
+      }
+      if (!yarnVoicesCheck.ok) {
+        const status = yarnVoicesCheck.status;
+        const body = await yarnVoicesCheck.text().catch(() => "");
+        let providerCode = "";
+        try { providerCode = String(JSON.parse(body)?.error?.code || ""); } catch {}
+        if (status === 401 || providerCode === "INVALID_API_KEY") {
+          console.warn("[live-ai-start] YarnGPT rejected configured API key");
+          return res.status(503).json({
+            error: "YARNGPT_INVALID_API_KEY",
+            message: "YarnGPT rejected LENORY's API key. Create a new key in your existing YarnGPT account and replace YARNGPT_API_KEY in Render. No Live AI trial was used.",
+          });
+        }
+        console.warn(`[live-ai-start] YarnGPT voices check failed (${status})`);
+        return res.status(503).json({
+          error: "YARNGPT_UNAVAILABLE",
+          message: "LENORY could not verify Nigerian speech voices. No Live AI trial was used; please try again.",
         });
       }
       const user: any = await storage.getUser(userId);
@@ -3367,22 +3403,25 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         const balance = await getOrCreateCredits(req.userId, "free");
         return res.json({ charged: 0, trial: false, balance: balance.balance });
       }
-      const reference = `live-ai-turn:${sessionId}:${turnId}`;
-      try {
-        const balanceAfter = await deductCredits(
-          req.userId,
-          amount,
-          reference,
-          turn.used_tool ? "live_ai_tool_turn" : turn.lane === "vision" ? `live_ai_vision_${turn.task_level}` : "live_ai_simple_turn",
-        );
-        return res.json({ charged: amount, trial: false, balance: balanceAfter });
-      } catch (debitError: any) {
-        if (/insufficient credits/i.test(String(debitError?.message || debitError))) {
-          const balance = await getOrCreateCredits(req.userId, "free");
-          return res.status(402).json({ error: "INSUFFICIENT_CREDITS", required: amount, balance: balance.balance });
-        }
-        throw debitError;
+      const turnTier = String(turnUser?.subscriptionTier || "free");
+      const gate = await checkCreditGate(
+        req.userId,
+        turnUser?.email,
+        turnTier,
+        amount,
+        "Live AI spoken reply",
+      );
+      if (!gate.allowed) {
+        return res.status(402).json({
+          error: "INSUFFICIENT_CREDITS",
+          required: amount,
+          balance: gate.balance,
+          message: gate.message,
+        });
       }
+      // Do not debit yet. /api/live-ai/speak commits this idempotent wallet
+      // transaction only after YarnGPT has actually returned the first audio bytes.
+      return res.json({ charged: 0, pendingCharge: amount, trial: false, balance: gate.balance });
     } catch (error) {
       logAdminError("live-ai-turn-billing", error);
       return res.status(500).json({ message: "Could not settle Live AI turn." });
@@ -3408,6 +3447,8 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/live-ai/speak', supabaseAuth, async (req: any, res: Response) => {
     const controller = new AbortController();
     let clientClosed = false;
+    let speechAudioStarted = false;
+    let releaseUnusedTrial: (() => Promise<void>) | null = null;
     res.on("close", () => {
       if (!res.writableEnded) {
         clientClosed = true;
@@ -3427,15 +3468,36 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
       const { data: session, error: sessionError } = await supabaseAdmin
         .from("live_ai_session_billing")
-        .select("is_trial, ended_at")
+        .select("is_trial, ended_at, trial_resets_at")
         .eq("session_id", sessionId)
         .eq("user_id", req.userId)
         .maybeSingle();
       if (sessionError) throw sessionError;
       if (!session || session.ended_at) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
 
+      // End and release a failed Free trial in one guarded operation. The
+      // ended_at IS NULL filter makes this release idempotent across retries.
+      releaseUnusedTrial = async () => {
+        if (!session.is_trial || !session.trial_resets_at) return;
+        const { data: endedSession, error: endingError } = await supabaseAdmin
+          .from("live_ai_session_billing")
+          .update({ ended_at: new Date().toISOString() })
+          .eq("session_id", sessionId)
+          .eq("user_id", req.userId)
+          .is("ended_at", null)
+          .select("session_id")
+          .maybeSingle();
+        if (endingError) {
+          console.error("[live-ai-speak] Could not close failed trial session:", endingError.message);
+          return;
+        }
+        if (endedSession) {
+          await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at);
+        }
+      };
+
       const { data: processedTurn, error: processedTurnError } = await supabaseAdmin.from("live_ai_turns")
-        .select("lane, task_level, used_tool, answer_chars")
+        .select("lane, task_level, used_tool, answer_chars, answer_hash")
         .eq("session_id", sessionId)
         .eq("user_id", req.userId)
         .eq("turn_id", turnId)
@@ -3456,23 +3518,45 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         : processedTurn.lane === "vision"
           ? await getFeatureCost(`chat_vision_${processedTurn.task_level}`)
           : 1;
+      if (!Number.isSafeInteger(requiredCharge) || requiredCharge < 0) {
+        return res.status(409).json({ error: "INVALID_TURN_COST", message: "LENORY could not calculate the voice turn cost." });
+      }
+      const walletReference = `live-ai-turn:${sessionId}:${turnId}`;
+      const chargeFeature = processedTurn.used_tool
+        ? "live_ai_tool_turn"
+        : processedTurn.lane === "vision"
+          ? `live_ai_vision_${processedTurn.task_level}`
+          : "live_ai_simple_turn";
+      let alreadyCharged = false;
       if (!session.is_trial && !isAdminUser && requiredCharge > 0) {
-        const reference = `live-ai-turn:${sessionId}:${turnId}`;
         const { data: chargedTurn, error: ledgerError } = await supabaseAdmin
           .from("wallet_ledger")
           .select("id")
           .eq("user_id", req.userId)
-          .eq("reference", reference)
+          .eq("reference", walletReference)
           .eq("event_type", "usage_debit")
           .maybeSingle();
         if (ledgerError) throw ledgerError;
-        if (!chargedTurn) {
-          return res.status(409).json({ error: "TURN_NOT_SETTLED", message: "The processed voice turn must be settled before speech is generated." });
+        alreadyCharged = !!chargedTurn;
+        if (!alreadyCharged) {
+          const tier = String((user as any)?.subscriptionTier || "free");
+          const gate = await checkCreditGate(req.userId, user?.email, tier, requiredCharge, "Live AI spoken reply");
+          if (!gate.allowed) {
+            return res.status(402).json({
+              error: "INSUFFICIENT_CREDITS",
+              required: requiredCharge,
+              balance: gate.balance,
+              message: gate.message,
+            });
+          }
         }
       }
 
       const apiKey = getYarnGptApiKey();
-      if (!apiKey) return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
+      if (!apiKey) {
+        await releaseUnusedTrial?.();
+        return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
+      }
 
       const idempotencyKey = createHash("sha256")
         .update(`lenory-live-ai:${sessionId}:${turnId}`)
@@ -3484,20 +3568,67 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           "Content-Type": "application/json",
           "Idempotency-Key": idempotencyKey,
         },
-        body: JSON.stringify({ text, output_format: "mp3" }),
+        body: JSON.stringify({
+          text,
+          voice: resolveNigerianVoiceId(req.body?.voice),
+          output_format: "mp3",
+        }),
         signal: controller.signal,
       });
       if (!providerResponse.ok || !providerResponse.body) {
         const status = providerResponse.status;
-        await providerResponse.text().catch(() => "");
-        console.warn(`[live-ai-speak] YarnGPT refused speech request (${status})`);
-        return res.status(502).json({ error: "SPEECH_PROVIDER_FAILED", message: "LENORY could not prepare the spoken reply. Your voice turn remains saved." });
+        const providerBody = await providerResponse.text().catch(() => "");
+        let providerCode = "";
+        let providerMessage = "";
+        try {
+          const parsed = JSON.parse(providerBody);
+          providerCode = String(parsed?.error?.code || "");
+          providerMessage = String(parsed?.error?.user_message || "");
+        } catch {}
+        console.warn(`[live-ai-speak] YarnGPT refused speech request (${status}, ${providerCode || "no_code"})`);
+        await releaseUnusedTrial?.();
+        if (status === 401 || providerCode === "INVALID_API_KEY") {
+          return res.status(503).json({
+            error: "YARNGPT_INVALID_API_KEY",
+            message: "YarnGPT rejected LENORY's configured API key. Replace YARNGPT_API_KEY in Render with a newly created active key.",
+          });
+        }
+        if (status === 404 || providerCode === "VOICE_NOT_FOUND") {
+          return res.status(422).json({
+            error: "YARNGPT_VOICE_NOT_FOUND",
+            message: "YarnGPT no longer recognises the selected voice. Choose another Nigerian voice from the gallery.",
+          });
+        }
+        return res.status(502).json({
+          error: "SPEECH_PROVIDER_FAILED",
+          message: providerMessage || "LENORY could not prepare the spoken reply. Your voice turn was not charged.",
+        });
       }
 
       const reader = providerResponse.body.getReader();
       const first = await reader.read();
       if (first.done || !first.value?.byteLength) {
-        return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "The speech provider returned no audio. Please try again." });
+        await releaseUnusedTrial?.();
+        return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "The speech provider returned no audio. No Live AI voice-turn credits were charged." });
+      }
+      // Commit the wallet debit only after the first real audio bytes arrive.
+      // The reference is unique per processed turn, so retries cannot double-charge.
+      if (!session.is_trial && !isAdminUser && requiredCharge > 0 && !alreadyCharged) {
+        try {
+          await deductCredits(req.userId, requiredCharge, walletReference, chargeFeature);
+        } catch (debitError: any) {
+          try { await reader.cancel(); } catch {}
+          if (/insufficient credits/i.test(String(debitError?.message || debitError))) {
+            const balance = await getOrCreateCredits(req.userId, "free");
+            return res.status(402).json({
+              error: "INSUFFICIENT_CREDITS",
+              required: requiredCharge,
+              balance: balance.balance,
+              message: "Your Live AI reply was prepared, but your credits are no longer sufficient to play it.",
+            });
+          }
+          throw debitError;
+        }
       }
       res.status(200);
       res.setHeader("Content-Type", providerResponse.headers.get("content-type") || "audio/mpeg");
@@ -3505,6 +3636,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       res.setHeader("X-Accel-Buffering", "no");
       res.setHeader("Content-Disposition", "inline; filename=live-ai-reply.mp3");
       res.write(Buffer.from(first.value));
+      speechAudioStarted = true;
       while (!clientClosed) {
         const next = await reader.read();
         if (next.done) break;
@@ -3513,6 +3645,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!clientClosed) res.end();
       logApiUsage("yarngpt-live-ai", req.userId, "/api/live-ai/speak");
     } catch (error: any) {
+      if (!speechAudioStarted && releaseUnusedTrial) {
+        await releaseUnusedTrial().catch((releaseError) => {
+          console.error("[live-ai-speak] Could not restore unused trial after speech failure:", releaseError);
+        });
+      }
       if (error?.name === "AbortError" || clientClosed) return;
       logAdminError("live-ai-speak", error);
       if (!res.headersSent) return res.status(502).json({ error: "SPEECH_PROVIDER_FAILED", message: "LENORY could not prepare spoken audio. Please try again." });
@@ -5275,7 +5412,8 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/tts/yarngpt', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { text, speaker = "Idera" } = req.body;
+      const { text } = req.body;
+      const speaker = resolveNigerianVoiceId(req.body?.speaker || DEFAULT_NIGERIAN_VOICE_ID);
       if (!text) return res.status(400).json({ error: "text is required" });
       const apiKey = getYarnGptApiKey();
       if (!apiKey) return res.status(500).json({ error: "YarnGPT is not configured (missing YARNGPT_API_KEY)" });
@@ -5329,7 +5467,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         },
         body: JSON.stringify({
           text: text.slice(0, 2000),
-          voice: String(speaker).trim().toLowerCase(),
+          voice: speaker,
           output_format: "mp3",
         }),
         signal: AbortSignal.timeout(30000),
@@ -5337,8 +5475,30 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
       if (!ytResponse.ok || !ytResponse.body) {
         const errText = await ytResponse.text().catch(() => "");
-        console.warn(`YarnGPT failed (${ytResponse.status}): ${errText.slice(0, 200)}`);
-        return res.status(502).json({ error: `YarnGPT TTS service error (${ytResponse.status})` });
+        let providerCode = "";
+        let providerMessage = "";
+        try {
+          const parsed = JSON.parse(errText);
+          providerCode = String(parsed?.error?.code || "");
+          providerMessage = String(parsed?.error?.user_message || "");
+        } catch {}
+        console.warn(`YarnGPT refused Read Aloud (${ytResponse.status}, ${providerCode || "no_code"})`);
+        if (ytResponse.status === 401 || providerCode === "INVALID_API_KEY") {
+          return res.status(503).json({
+            error: "YARNGPT_INVALID_API_KEY",
+            message: "YarnGPT rejected LENORY's configured API key. Replace YARNGPT_API_KEY in Render with a newly created active key.",
+          });
+        }
+        if (ytResponse.status === 404 || providerCode === "VOICE_NOT_FOUND") {
+          return res.status(422).json({
+            error: "YARNGPT_VOICE_NOT_FOUND",
+            message: "YarnGPT no longer recognises that voice. Select another Nigerian voice.",
+          });
+        }
+        return res.status(502).json({
+          error: "YARNGPT_TTS_FAILED",
+          message: providerMessage || "YarnGPT could not create the audio. Your LENORY credits were not charged.",
+        });
       }
 
       const arrayBuffer = await ytResponse.arrayBuffer();

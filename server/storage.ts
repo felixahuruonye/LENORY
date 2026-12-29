@@ -6,7 +6,7 @@ import {
   chatMessages, chatSessions, memoryEntries, purchases, analyticsEvents,
   fileUploads, studyPlans, userProgress,
   codeSnippets, examResults, generatedWebsites, learningHistory,
-  generatedImages, topicExplanations, notifications, voiceConversations,
+  generatedImages, topicExplanations, notifications,
   documentUploads, liveAiFeatures, cbtExams, cbtQuestions, cbtSessions,
   cbtAnswers, cbtExamHistory, cbtAnalytics, cbtQuestionLicensing,
   generatedLessons,
@@ -784,12 +784,63 @@ export class DatabaseStorage implements IStorage {
 
   // LIVE AI operations
   async createVoiceConversation(conversation: InsertVoiceConversation): Promise<VoiceConversation> {
-    const [newConversation] = await db.insert(voiceConversations).values(conversation).returning();
-    return newConversation;
+    // The Drizzle-compatible db object is a mock in this deployment. Use the
+    // existing server-only Supabase client so the inserted row and UUID are real.
+    if (!supabaseDb) throw new Error("Supabase storage is unavailable; voice session was not created.");
+    const { data, error } = await supabaseDb
+      .from("voice_conversations")
+      .insert({
+        user_id: conversation.userId,
+        subject: conversation.subject ?? null,
+        initial_prompt: conversation.initialPrompt ?? null,
+        turn_count: conversation.turnCount ?? 0,
+        audio_segments: conversation.audioSegments ?? null,
+        current_phase: conversation.currentPhase ?? null,
+        last_activity_at: conversation.lastActivityAt ?? null,
+        is_active: conversation.isActive ?? false,
+      })
+      .select("*")
+      .single();
+    if (error || !data) {
+      console.error("[storage] createVoiceConversation failed:", error?.message || "No row returned");
+      throw new Error("Supabase could not create the Live AI voice session.");
+    }
+    return {
+      id: data.id,
+      userId: data.user_id,
+      subject: data.subject,
+      initialPrompt: data.initial_prompt,
+      turnCount: data.turn_count,
+      audioSegments: data.audio_segments,
+      currentPhase: data.current_phase,
+      lastActivityAt: data.last_activity_at ? new Date(data.last_activity_at) : null,
+      isActive: data.is_active,
+      createdAt: new Date(data.created_at),
+      updatedAt: new Date(data.updated_at),
+    } as VoiceConversation;
   }
 
   async getVoiceConversationsByUser(userId: string): Promise<VoiceConversation[]> {
-    return await db.select().from(voiceConversations).where(eq(voiceConversations.userId, userId)).orderBy(desc(voiceConversations.createdAt));
+    if (!supabaseDb) throw new Error("Supabase storage is unavailable.");
+    const { data, error } = await supabaseDb
+      .from("voice_conversations")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+    if (error) throw new Error("Could not load Live AI voice sessions.");
+    return (data || []).map((row: any) => ({
+      id: row.id,
+      userId: row.user_id,
+      subject: row.subject,
+      initialPrompt: row.initial_prompt,
+      turnCount: row.turn_count,
+      audioSegments: row.audio_segments,
+      currentPhase: row.current_phase,
+      lastActivityAt: row.last_activity_at ? new Date(row.last_activity_at) : null,
+      isActive: row.is_active,
+      createdAt: new Date(row.created_at),
+      updatedAt: new Date(row.updated_at),
+    })) as VoiceConversation[];
   }
 
   async createDocumentUpload(doc: InsertDocumentUpload): Promise<DocumentUpload> {

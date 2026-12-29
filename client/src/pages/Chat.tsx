@@ -405,6 +405,9 @@ export default function Chat() {
   const [chatSteps, setChatSteps] = useState<{ status: string; detail?: string }[]>([]);
   const [isSearching] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isPlaying) setPlayingMessageId(null);
+  }, [isPlaying]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   // Everyone starts in Free Mode. The server restores the user's saved mode
   // after identity and paid-mode eligibility have been loaded.
@@ -846,10 +849,6 @@ export default function Chat() {
     setOptimisticMessages([]);
     setStreamingContent("");
   }, [currentSessionId]);
-
-  useEffect(() => {
-    if (!isPlaying) setPlayingMessageId(null);
-  }, [isPlaying]);
 
   useEffect(() => {
     if (user) {
@@ -1938,7 +1937,14 @@ export default function Chat() {
                             <button
                               onClick={() => {
                                 if (playingMessageId === msg.id) { stop(); setPlayingMessageId(null); }
-                                else { if (playingMessageId) stop(); setPlayingMessageId(msg.id); speak(msg.content); }
+                                else {
+                                  if (playingMessageId) stop();
+                                  setPlayingMessageId(msg.id);
+                                  void speak(msg.content).catch((error) => {
+                                    setPlayingMessageId(null);
+                                    toast({ title: "Nigerian voice unavailable", description: error?.message || "YarnGPT could not generate speech.", variant: "destructive" });
+                                  });
+                                }
                               }}
                               className={`flex items-center gap-1 text-xs px-2 py-1 rounded-md transition-colors ${
                                 playingMessageId === msg.id ? "text-primary bg-primary/10" : "text-muted-foreground hover:text-foreground hover:bg-muted"
