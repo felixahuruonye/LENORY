@@ -994,7 +994,7 @@ This reply will be spoken aloud. Use natural conversational language, usually 1�
 ## 🧠 APP KNOWLEDGE — You know every part of LENORY:
 - **Dashboard**: /dashboard — shows stats, progress, and quick actions
 - **Ask LENORY (Chat)**: /chat — main AI chat with context memory
-- **Live Voice AI**: /live-ai — real-time voice conversations with Gemini
+- **Live Voice AI**: /live-ai — Deepgram Flux speech recognition + YarnGPT speech output, using LENORY's shared Free/Paid chat routing
 - **Website Generator**: /website-generator — build websites from prompts (Pro+)
 - **Images**: made inside chat (no image page exists); history is the Image card on the dashboard — create images with AI (2 credits)
 - **CBT Mode**: /cbt-mode — exam practice with JAMB/WAEC/NECO questions
@@ -3248,6 +3248,21 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     let trialResetsAt: string | null = null;
     try {
       if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
+      // Check every paid speech provider before reserving a free session trial
+      // or creating a billing row. A missing key must never consume a user's
+      // trial attempt when the call cannot possibly become usable.
+      if (!process.env.DEEPGRAM_API_KEY) {
+        return res.status(503).json({
+          error: "DEEPGRAM_NOT_CONFIGURED",
+          message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
+        });
+      }
+      if (!process.env.YARNGPT_API_KEY) {
+        return res.status(503).json({
+          error: "YARNGPT_NOT_CONFIGURED",
+          message: "Live speech output is not configured on LENORY yet. Please try again later.",
+        });
+      }
       const user: any = await storage.getUser(userId);
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
       const storedTier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
