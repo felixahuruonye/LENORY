@@ -1,4 +1,3 @@
-import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 
 export interface LiveAiTicketIdentity {
@@ -39,12 +38,12 @@ function closeSocket(socket: WebSocket | null | undefined, code = 1000, reason =
  * WebSocket ticket, never a provider credential.
  */
 export function attachLiveAiFluxProxy(
-  server: Server,
   options: LiveAiFluxProxyOptions,
 ): WebSocketServer {
+  // Use noServer so this endpoint can share the HTTP server with the app's
+  // other WebSocket endpoints. A single upgrade dispatcher selects the path.
   const wss = new WebSocketServer({
-    server,
-    path: "/ws/live-ai-flux",
+    noServer: true,
     maxPayload: MAX_CLIENT_PAYLOAD_BYTES,
     perMessageDeflate: false,
   });
