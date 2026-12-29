@@ -12,6 +12,16 @@ const [proxy, routes, context, livePage, migration] = await Promise.all([
 ]);
 
 describe("Phase 7 Live AI security and billing contracts", () => {
+  it("checks both speech providers before reserving a free-session trial", () => {
+    const start = routes.slice(routes.indexOf("app.post('/api/live-ai/voice-start'"));
+    const deepgramGuard = start.indexOf('error: "DEEPGRAM_NOT_CONFIGURED"');
+    const yarnGuard = start.indexOf('error: "YARNGPT_NOT_CONFIGURED"');
+    const trialReservation = start.indexOf('consumeFeatureTrial(userId, "live_ai")');
+    assert.ok(deepgramGuard >= 0 && yarnGuard >= 0, "both provider preflight guards must exist");
+    assert.ok(deepgramGuard < trialReservation, "Deepgram must be configured before a free trial is reserved");
+    assert.ok(yarnGuard < trialReservation, "YarnGPT must be configured before a free trial is reserved");
+  });
+
   it("authenticates Flux using a one-time LENORY ticket and an owned active session", () => {
     assert.ok(proxy.includes("verifyTicket(ticket)"));
     assert.ok(proxy.includes("authorizeSession(identity.userId, sessionId)"));
