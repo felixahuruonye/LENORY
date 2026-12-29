@@ -125,6 +125,22 @@ export default function LiveAI() {
                 {YARNGPT_VOICES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
 
+              <label className="mt-2 text-left text-sm font-medium" htmlFor="live-ai-output">Audio output</label>
+              <select
+                id="live-ai-output"
+                value={voice.selectedOutputDeviceId}
+                onChange={(event) => void voice.setOutputDevice(event.target.value)}
+                className="h-11 rounded-lg border border-input bg-background px-3 text-sm"
+              >
+                <option value="default">System default (speaker / Bluetooth)</option>
+                {voice.outputDevices.filter((item) => item.deviceId !== "default").map((item) => (
+                  <option key={item.deviceId} value={item.deviceId}>{item.label}</option>
+                ))}
+              </select>
+              <p className="text-left text-xs text-muted-foreground">
+                Choose a Bluetooth headset here when your browser supports output selection, or set it as the system default.
+              </p>
+
               {busy ? (
                 <Button size="lg" variant="destructive" onClick={voice.endVoiceCall} className="mt-2 gap-2">
                   <PhoneOff className="h-4 w-4" /> End voice session
