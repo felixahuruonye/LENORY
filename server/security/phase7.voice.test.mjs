@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient] = await Promise.all([
+const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings] = await Promise.all([
   readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
@@ -12,6 +12,9 @@ const [proxy, routes, context, livePage, migration, readAloud, gallery, queryCli
   readFile(new URL("client/src/lib/useVoice.ts", root), "utf8"),
   readFile(new URL("client/src/pages/VoiceGallery.tsx", root), "utf8"),
   readFile(new URL("client/src/lib/queryClient.ts", root), "utf8"),
+  readFile(new URL("server/storage.ts", root), "utf8"),
+  readFile(new URL("shared/voiceCatalog.ts", root), "utf8"),
+  readFile(new URL("client/src/pages/SettingsPanel.tsx", root), "utf8"),
 ]);
 
 describe("Phase 7 Live AI security and billing contracts", () => {
@@ -96,6 +99,49 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(readAloud.includes("resp = await fetch(\"/api/tts/yarngpt\", ttsRequest)"));
     assert.ok(gallery.includes('"Idempotency-Key": crypto.randomUUID()'));
     assert.ok(queryClient.includes("extraHeaders: Record<string, string> = {}"));
+  });
+
+  it("creates and reads Live AI voice sessions through the real Supabase client", () => {
+    const start = storage.indexOf("async createVoiceConversation(");
+    const end = storage.indexOf("async createDocumentUpload(", start);
+    const voiceStorage = storage.slice(start, end);
+    assert.ok(voiceStorage.includes('supabaseDb.from("voice_conversations")'));
+    assert.ok(voiceStorage.includes('.insert({'));
+    assert.ok(voiceStorage.includes('.select("*")'));
+    assert.doesNotMatch(voiceStorage, /db\.insert\(voiceConversations\)/);
+  });
+
+  it("uses only Nigerian YarnGPT voices and never falls back to browser or OpenAI speech", () => {
+    assert.ok(voiceCatalog.includes('id: "idera"'));
+    assert.ok(voiceCatalog.includes('id: "umar"'));
+    assert.ok(voiceCatalog.includes("resolveNigerianVoiceId"));
+    assert.ok(gallery.includes("NIGERIAN_VOICES.map"));
+    assert.ok(gallery.includes("await speak(sample, voiceId)"));
+    assert.doesNotMatch(gallery, /International Voices|OpenAI TTS|/api/tts/openai|Vapi/);
+    assert.doesNotMatch(readAloud, /SpeechSynthesis|speechSynthesis|browserSpeak|/api/tts/openai|Vapi/);
+    assert.ok(settings.includes('value={voice.id}'));
+    assert.doesNotMatch(settings, /OpenAI|Alloy|Nova/);
+  });
+
+  it("selects the same Nigerian voice for Live AI replies", () => {
+    assert.ok(context.includes("resolveNigerianVoiceId"));
+    assert.ok(context.includes('voice: resolveNigerianVoiceId('));
+    const speakStart = routes.indexOf("app.post('/api/live-ai/speak'");
+    const speakEnd = routes.indexOf("app.post('/api/live-ai/document-upload'", speakStart);
+    const speakRoute = routes.slice(speakStart, speakEnd);
+    assert.ok(speakRoute.includes("voice: resolveNigerianVoiceId(req.body?.voice)"));
+    assert.ok(speakRoute.includes('error: "YARNGPT_INVALID_API_KEY"'));
+  });
+
+  it("charges a Live AI turn only after YarnGPT has returned audio bytes", () => {
+    const turnStart = routes.indexOf("app.post('/api/live-ai/turn'");
+    const turnEnd = routes.indexOf("app.post('/api/live-ai/voice-end'", turnStart);
+    const speakStart = routes.indexOf("app.post('/api/live-ai/speak'");
+    const speakEnd = routes.indexOf("app.post('/api/live-ai/document-upload'", speakStart);
+    const turnRoute = routes.slice(turnStart, turnEnd);
+    const speakRoute = routes.slice(speakStart, speakEnd);
+    assert.doesNotMatch(turnRoute, /deductCredits\(/);
+    assert.ok(speakRoute.indexOf("first.value") < speakRoute.indexOf("deductCredits("));
   });
 
   it("uses the new Live AI page and provides browser output-device selection", () => {

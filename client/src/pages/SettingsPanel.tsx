@@ -458,17 +458,17 @@ export default function SettingsPanel() {
                     <label className="text-sm font-medium mb-2 block">AI Response Voice</label>
                     <select
                       value={selectedVoice}
-                      onChange={(e) => { setSelectedVoice(e.target.value); speak("Voice changed successfully"); }}
+                      onChange={(e) => setSelectedVoice(e.target.value)}
                       className="w-full px-3 py-2 rounded-md border border-border bg-background text-foreground"
                       data-testid="select-voice-dropdown"
                     >
                       {AVAILABLE_VOICES.map((voice: any) => (
-                        <option key={voice.name} value={voice.name}>{voice.name}{voice.nigerian || voice.category === "nigerian" ? " (Nigerian)" : ""}</option>
+                        <option key={voice.id} value={voice.id}>{voice.name} (Nigerian)</option>
                       ))}
                     </select>
                   </div>
                   <div className="flex gap-2 flex-wrap">
-                    <Button size="sm" variant="outline" onClick={() => speak(`Testing ${selectedVoice} voice`)} data-testid="button-test-voice">
+                    <Button size="sm" variant="outline" onClick={() => { void speak(`Testing the ${selectedVoice} Nigerian voice.`, selectedVoice).catch((error) => toast({ title: "Nigerian voice unavailable", description: error?.message || "YarnGPT could not generate speech.", variant: "destructive" })); }} data-testid="button-test-voice">
                       Test Voice
                     </Button>
                     <Button size="sm" variant="outline" asChild data-testid="button-open-voice-gallery">
