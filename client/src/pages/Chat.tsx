@@ -2282,7 +2282,7 @@ export default function Chat() {
                   <button
                     onClick={async () => {
                       setShowPlusMenu(false);
-                      if (voiceCall.status !== "idle") return;
+                      if (voiceCall.status === "connecting" || voiceCall.status === "active") return;
                       const history = messages?.map((m: any) => `${m.role}: ${m.content}`).join("\n") || "";
                       // Previously passed currentSessionId straight through
                       // even when it was null (a brand-new chat with no

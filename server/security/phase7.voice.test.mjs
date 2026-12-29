@@ -1,0 +1,73 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const root = new URL("../../", import.meta.url);
+const [proxy, routes, context, livePage, migration] = await Promise.all([
+  readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
+  readFile(new URL("server/routes.ts", root), "utf8"),
+  readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
+  readFile(new URL("client/src/pages/LiveAI.tsx", root), "utf8"),
+  readFile(new URL("migrations/20261229_live_ai_turn_records.sql", root), "utf8"),
+]);
+
+describe("Phase 7 Live AI security and billing contracts", () => {
+  it("authenticates Flux using a one-time LENORY ticket and an owned active session", () => {
+    assert.ok(proxy.includes("verifyTicket(ticket)"));
+    assert.ok(proxy.includes("authorizeSession(identity.userId, sessionId)"));
+    assert.ok(proxy.includes("Authorization:"));
+    assert.ok(proxy.includes("process.env.DEEPGRAM_API_KEY"));
+    assert.ok(proxy.includes("buildDeepgramFluxUrl()"));
+  });
+
+  it("limits unauthenticated WebSocket use and concurrent connections", () => {
+    assert.ok(proxy.includes("maxPayload: MAX_CLIENT_PAYLOAD_BYTES"));
+    assert.ok(proxy.includes("MAX_SESSION_MS"));
+    assert.ok(proxy.includes("activeByUser"));
+  });
+
+  it("stores each completed voice turn in a server-only table", () => {
+    assert.ok(migration.includes("CREATE TABLE IF NOT EXISTS public.live_ai_turns"));
+    assert.ok(migration.includes("REVOKE ALL PRIVILEGES ON TABLE public.live_ai_turns FROM PUBLIC, anon, authenticated"));
+    assert.ok(routes.includes('from("live_ai_turns")'));
+    assert.ok(routes.includes("voiceTurnProcessed"));
+    assert.ok(routes.includes('select("lane, task_level, used_tool, answer_chars")'));
+    assert.ok(routes.includes("turn.used_tool"));
+    assert.ok(routes.includes("getFeatureCost"));
+    assert.doesNotMatch(context, /usedTool/);
+  });
+
+  it("settles only an existing processed turn owned by the authenticated user", () => {
+    assert.ok(routes.includes("liveAiTurnId"));
+    assert.ok(routes.includes("liveAiSessionId"));
+    assert.ok(routes.includes("DEEPGRAM_NOT_CONFIGURED"));
+    assert.ok(routes.includes('eq("user_id", req.userId)'));
+    assert.ok(routes.includes("TURN_NOT_PROCESSED"));
+    assert.ok(routes.includes("live-ai-turn:"));
+  });
+
+  it("uses the shared LENORY chat response and avoids duplicate chat billing", () => {
+    assert.ok(context.includes('fetch("/api/chat/send"'));
+    assert.ok(context.includes('fetch("/api/live-ai/turn"'));
+    assert.ok(context.includes('fetch("/api/live-ai/speak"'));
+    assert.ok(context.includes('event.type === "done"'));
+    assert.ok(context.includes("liveAiTurnId: turnId"));
+    assert.ok(routes.includes("!liveAiVoiceMode && user?.email"));
+  });
+
+  it("interrupts speech on the next user turn and avoids continuous background silence", () => {
+    assert.ok(context.includes('eventName === "StartOfTurn"'));
+    assert.ok(context.includes("stopPlayback()"));
+    assert.ok(context.includes("No background/silence audio is sent to Deepgram"));
+    assert.ok(context.includes("setSinkId"));
+    assert.doesNotMatch(context, /\/api\/voice\/heartbeat/);
+    assert.doesNotMatch(context, /\/api\/vapi\//);
+  });
+
+  it("uses the new Live AI page and provides browser output-device selection", () => {
+    assert.ok(livePage.includes("useVoiceCall()"));
+    assert.ok(livePage.includes("live-ai-output"));
+    assert.ok(livePage.includes("Bluetooth"));
+    assert.doesNotMatch(livePage, /Vapi|Gemini Live WebSocket/i);
+  });
+});
