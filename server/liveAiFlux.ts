@@ -12,22 +12,18 @@ export interface LiveAiFluxProxyOptions {
 const MAX_CLIENT_PAYLOAD_BYTES = 32 * 1024;
 const MAX_SESSION_MS = 30 * 60 * 1000;
 /** Flux requires raw signed 16-bit PCM and the v2 WebSocket endpoint. */
-export function buildDeepgramFluxUrl(eotTimeoutMs = 1800, eagerEotThreshold = 0.45): string {
+export function buildDeepgramFluxUrl(eotTimeoutMs = 1800): string {
   const safeTimeout = Number.isSafeInteger(eotTimeoutMs)
     ? Math.max(500, Math.min(60000, eotTimeoutMs))
     : 1800;
-  const safeEagerThreshold = Number.isFinite(eagerEotThreshold) && eagerEotThreshold >= 0.3 && eagerEotThreshold <= 0.9
-    ? eagerEotThreshold
-    : 0.45;
   const url = new URL("wss://api.deepgram.com/v2/listen");
   url.searchParams.set("model", "flux-general-en");
   url.searchParams.set("encoding", "linear16");
   url.searchParams.set("sample_rate", "16000");
   url.searchParams.set("eot_threshold", "0.7");
-  url.searchParams.set("eager_eot_threshold", String(safeEagerThreshold));
   url.searchParams.set("eot_timeout_ms", String(safeTimeout));
-  // EagerEndOfTurn lets LENORY prepare the answer while the user pauses.
-  // TurnResumed cancels that speculative request if the user keeps speaking.
+  // A shorter end-of-turn window reduces conversational dead air while
+  // retaining a small pause for people who speak in complete thoughts.
   return url.toString();
 }
 
