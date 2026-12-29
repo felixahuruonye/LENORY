@@ -12,12 +12,21 @@ export interface LiveAiFluxProxyOptions {
 const MAX_CLIENT_PAYLOAD_BYTES = 32 * 1024;
 const MAX_SESSION_MS = 30 * 60 * 1000;
 /** Flux requires raw signed 16-bit PCM and the v2 WebSocket endpoint. */
-export function buildDeepgramFluxUrl(eotTimeoutMs = 1800): string {
+export function buildDeepgramFluxUrl(
+  eotTimeoutMs = 1800,
+  model = process.env.DEEPGRAM_FLUX_MODEL || "flux-general-en",
+  keyterms = (process.env.DEEPGRAM_FLUX_KEYTERMS || "LENORY").split(","),
+): string {
   const safeTimeout = Number.isSafeInteger(eotTimeoutMs)
     ? Math.max(500, Math.min(60000, eotTimeoutMs))
     : 1800;
+  const safeModel = /^flux-general-(en|multi)(-v1\\.[05])?$/.test(model) ? model : "flux-general-en";
   const url = new URL("wss://api.deepgram.com/v2/listen");
-  url.searchParams.set("model", "flux-general-en");
+  url.searchParams.set("model", safeModel);
+  for (const term of keyterms.slice(0, 30)) {
+    const safeTerm = String(term || "").trim().slice(0, 80);
+    if (safeTerm) url.searchParams.append("keyterm", safeTerm);
+  }
   url.searchParams.set("encoding", "linear16");
   url.searchParams.set("sample_rate", "16000");
   url.searchParams.set("eot_threshold", "0.7");
