@@ -60,7 +60,11 @@ function downsampleLinear16(input: Float32Array, inputRate: number): number[] {
   const length = Math.floor(input.length / ratio);
   const output = new Array<number>(length);
   for (let i = 0; i < length; i++) {
-    const value = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)] || 0));
+    const start = Math.floor(i * ratio);
+    const end = Math.max(start + 1, Math.min(input.length, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let sample = start; sample < end; sample++) sum += input[sample] || 0;
+    const value = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
     output[i] = value < 0 ? Math.round(value * 32768) : Math.round(value * 32767);
   }
   return output;
@@ -361,6 +365,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           sessionId: chatSessionId,
           stream: true,
           liveAiSessionId: voiceSessionId,
+          liveAiTurnId: turnId,
           context: extraContext || undefined,
           autoLearn: true,
         }),
@@ -399,6 +404,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (streamError) throw new Error(streamError);
       const answer = String(finalPayload?.message || streamedText).trim();
       if (!finalPayload || !answer) throw new Error("LENORY did not return a complete voice response.");
+      if (finalPayload.voiceTurnProcessed !== true) {
+        throw new Error("LENORY could not complete and record this voice turn. No voice-turn credit was charged.");
+      }
 
       // Settle one wallet transaction per successfully completed spoken turn.
       // Free-session trials/admin sessions are settled at zero by the server.
@@ -407,12 +415,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
         credentials: "include",
         signal: controller.signal,
-        body: JSON.stringify({
-          sessionId: voiceSessionId,
-          turnId,
-          processed: true,
-          usedTool: Array.isArray(finalPayload.toolsUsed) && finalPayload.toolsUsed.length > 0,
-        }),
+        body: JSON.stringify({ sessionId: voiceSessionId, turnId }),
       });
       const billData = await billResponse.json().catch(() => ({}));
       if (billResponse.status === 402) {
