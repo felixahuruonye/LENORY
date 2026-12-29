@@ -40,6 +40,7 @@ describe("Phase 7 Live AI security and billing contracts", () => {
   it("settles only an existing processed turn owned by the authenticated user", () => {
     assert.ok(routes.includes("liveAiTurnId"));
     assert.ok(routes.includes("liveAiSessionId"));
+    assert.ok(routes.includes("DEEPGRAM_NOT_CONFIGURED"));
     assert.ok(routes.includes('eq("user_id", req.userId)'));
     assert.ok(routes.includes("TURN_NOT_PROCESSED"));
     assert.ok(routes.includes("live-ai-turn:"));
