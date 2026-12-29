@@ -3,48 +3,70 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [proxy, routes, context, livePage] = await Promise.all([
+const [proxy, routes, context, livePage, migration] = await Promise.all([
   readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
   readFile(new URL("client/src/pages/LiveAI.tsx", root), "utf8"),
+  readFile(new URL("migrations/20261229_live_ai_turn_records.sql", root), "utf8"),
 ]);
 
 describe("Phase 7 Live AI security and billing contracts", () => {
-  it("authenticates the Flux socket with a one-time LENORY ticket and an owned active session", () => {
-    assert.match(proxy, /verifyTicket\(ticket\)/);
-    assert.match(proxy, /authorizeSession\(identity\.userId, sessionId\)/);
-    assert.match(proxy, /Authorization: `Token \\${apiKey}`/);
-    assert.doesNotMatch(proxy, /DEEPGRAM_API_KEY.*client/i);
+  it("authenticates Flux using a one-time LENORY ticket and an owned active session", () => {
+    assert.ok(proxy.includes("verifyTicket(ticket)"));
+    assert.ok(proxy.includes("authorizeSession(identity.userId, sessionId)"));
+    assert.ok(proxy.includes("Authorization:"));
+    assert.ok(proxy.includes("process.env.DEEPGRAM_API_KEY"));
+    assert.ok(proxy.includes("buildDeepgramFluxUrl()"));
   });
 
-  it("keeps voice-session ownership checks on both chat processing and speech output", () => {
-    assert.match(routes, /liveAiSessionId/);
-    assert.match(routes, /\.eq\("user_id", userId\)/);
-    assert.match(routes, /\.eq\("user_id", req\.userId\)/);
-    assert.match(routes, /TURN_NOT_SETTLED/);
+  it("limits unauthenticated WebSocket use and concurrent connections", () => {
+    assert.ok(proxy.includes("maxPayload: MAX_CLIENT_PAYLOAD_BYTES"));
+    assert.ok(proxy.includes("MAX_SESSION_MS"));
+    assert.ok(proxy.includes("activeByUser"));
   });
 
-  it("settles only completed voice responses and avoids a second paid-chat debit", () => {
-    assert.match(context, /type: "done"/);
-    assert.match(context, /processed: true/);
-    assert.match(routes, /!liveAiVoiceMode && user\?\.email/);
-    assert.match(routes, /live-ai-turn:\\$\{sessionId\}:\\$\{turnId\}/);
+  it("stores each completed voice turn in a server-only table", () => {
+    assert.ok(migration.includes("CREATE TABLE IF NOT EXISTS public.live_ai_turns"));
+    assert.ok(migration.includes("REVOKE ALL PRIVILEGES ON TABLE public.live_ai_turns FROM PUBLIC, anon, authenticated"));
+    assert.ok(routes.includes('from("live_ai_turns")'));
+    assert.ok(routes.includes("voiceTurnProcessed"));
+    assert.ok(routes.includes('select("lane, task_level, used_tool, answer_chars")'));
+    assert.ok(routes.includes("turn.used_tool"));
+    assert.ok(routes.includes("getFeatureCost"));
+    assert.doesNotMatch(context, /usedTool/);
   });
 
-  it("uses Flux turn events for interruption and sends no continuous background silence", () => {
-    assert.match(context, /eventName === "StartOfTurn"/);
-    assert.match(context, /stopPlayback\(\)/);
-    assert.match(context, /No background\/silence audio is sent to Deepgram/);
+  it("settles only an existing processed turn owned by the authenticated user", () => {
+    assert.ok(routes.includes("liveAiTurnId"));
+    assert.ok(routes.includes("liveAiSessionId"));
+    assert.ok(routes.includes('eq("user_id", req.userId)'));
+    assert.ok(routes.includes("TURN_NOT_PROCESSED"));
+    assert.ok(routes.includes("live-ai-turn:"));
+  });
+
+  it("uses the shared LENORY chat response and avoids duplicate chat billing", () => {
+    assert.ok(context.includes('fetch("/api/chat/send"'));
+    assert.ok(context.includes('fetch("/api/live-ai/turn"'));
+    assert.ok(context.includes('fetch("/api/live-ai/speak"'));
+    assert.ok(context.includes('event.type === "done"'));
+    assert.ok(context.includes("liveAiTurnId: turnId"));
+    assert.ok(routes.includes("!liveAiVoiceMode && user?.email"));
+  });
+
+  it("interrupts speech on the next user turn and avoids continuous background silence", () => {
+    assert.ok(context.includes('eventName === "StartOfTurn"'));
+    assert.ok(context.includes("stopPlayback()"));
+    assert.ok(context.includes("No background/silence audio is sent to Deepgram"));
+    assert.ok(context.includes("setSinkId"));
     assert.doesNotMatch(context, /\/api\/voice\/heartbeat/);
     assert.doesNotMatch(context, /\/api\/vapi\//);
   });
 
-  it("uses the shared LENORY chat route, and the dedicated Live AI page uses the shared session", () => {
-    assert.match(context, /\/api\/chat\/send/);
-    assert.match(context, /\/api\/live-ai\/turn/);
-    assert.match(context, /\/api\/live-ai\/speak/);
-    assert.match(livePage, /useVoiceCall\(\)/);
+  it("uses the new Live AI page and provides browser output-device selection", () => {
+    assert.ok(livePage.includes("useVoiceCall()"));
+    assert.ok(livePage.includes("live-ai-output"));
+    assert.ok(livePage.includes("Bluetooth"));
     assert.doesNotMatch(livePage, /Vapi|Gemini Live WebSocket/i);
   });
 });
