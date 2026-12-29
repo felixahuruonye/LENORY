@@ -5,7 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import { VoiceCallProvider } from "@/contexts/VoiceCallContext";
+import { VoiceCallProvider, useVoiceCall } from "@/contexts/VoiceCallContext";
 import VoiceOrb from "@/components/VoiceOrb";
 import EmailVerificationGate from "@/components/EmailVerificationGate";
 import UpdateAvailableBanner from "@/components/UpdateAvailableBanner";
@@ -196,9 +196,16 @@ function Router() {
 function GlobalVoiceButton() {
   const { isAuthenticated, isEmailVerified } = useAuth();
   const [, navigate] = useLocation();
+  const voice = useVoiceCall();
   if (!isAuthenticated || !isEmailVerified) return null;
   return (
     <HeyLenoryButton
+      wakeSuspended={voice.status === "connecting" || voice.status === "active"}
+      onWakeWord={() => {
+        if (voice.status !== "idle" && voice.status !== "error") return;
+        navigate("/live-ai");
+        void voice.startVoiceCall({});
+      }}
       onTranscript={(text) => {
         navigate(`/chat?voice=${encodeURIComponent(text)}`);
       }}
