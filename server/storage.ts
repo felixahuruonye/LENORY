@@ -6,7 +6,7 @@ import {
   chatMessages, chatSessions, memoryEntries, purchases, analyticsEvents,
   fileUploads, studyPlans, userProgress,
   codeSnippets, examResults, generatedWebsites, learningHistory,
-  generatedImages, topicExplanations, notifications, voiceConversations,
+  generatedImages, topicExplanations, notifications,
   documentUploads, liveAiFeatures, cbtExams, cbtQuestions, cbtSessions,
   cbtAnswers, cbtExamHistory, cbtAnalytics, cbtQuestionLicensing,
   generatedLessons,
