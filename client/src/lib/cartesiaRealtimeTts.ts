@@ -18,7 +18,7 @@ export function takeSpeechReadyChunks(input: string, final = false): { chunks: s
     const trimmed = text.trimStart();
     const punctuation = [...trimmed.matchAll(/[.!?;:\n](?=\s|$)/g)];
     const boundary = punctuation.length ? punctuation[punctuation.length - 1].index! + 1 : -1;
-    if (boundary >= 28 && (final || boundary >= 42)) {
+    if (boundary >= 28) {
       chunks.push(trimmed.slice(0, boundary).trim());
       text = trimmed.slice(boundary);
       continue;
