@@ -20,7 +20,7 @@ export function buildDeepgramFluxUrl(
   const safeTimeout = Number.isSafeInteger(eotTimeoutMs)
     ? Math.max(500, Math.min(60000, eotTimeoutMs))
     : 1800;
-  const safeModel = /^flux-general-(en|multi)(-v1\\.[05])?$/.test(model) ? model : "flux-general-en";
+  const safeModel = /^flux-general-(en|multi)(-v1\.[05])?$/.test(model) ? model : "flux-general-en";
   const url = new URL("wss://api.deepgram.com/v2/listen");
   url.searchParams.set("model", safeModel);
   for (const term of keyterms.slice(0, 30)) {
