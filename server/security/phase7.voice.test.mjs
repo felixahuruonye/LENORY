@@ -58,7 +58,7 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(migration.includes("REVOKE ALL PRIVILEGES ON TABLE public.live_ai_turns FROM PUBLIC, anon, authenticated"));
     assert.ok(routes.includes('from("live_ai_turns")'));
     assert.ok(routes.includes("voiceTurnProcessed"));
-    assert.ok(routes.includes('select("lane, task_level, used_tool, answer_chars")'));
+    assert.ok(routes.includes('select("lane, task_level, used_tool, answer_chars, answer_hash")'));
     assert.ok(routes.includes("turn.used_tool"));
     assert.ok(routes.includes("getFeatureCost"));
     assert.doesNotMatch(context, /usedTool/);
