@@ -12,10 +12,23 @@ describe("Phase 7 Live AI provider boundaries", () => {
     assert.equal(url.origin, "wss://api.deepgram.com");
     assert.equal(url.pathname, "/v2/listen");
     assert.equal(url.searchParams.get("model"), "flux-general-en");
+    assert.deepEqual(url.searchParams.getAll("keyterm"), ["LENORY"]);
     assert.equal(url.searchParams.get("encoding"), "linear16");
     assert.equal(url.searchParams.get("sample_rate"), "16000");
     assert.equal(url.searchParams.get("eot_threshold"), "0.7");
     assert.equal(url.searchParams.get("eot_timeout_ms"), "1800");
+  });
+
+  it("supports a pinned Flux v1.5 model and repeated keyterms", () => {
+    const url = new URL(buildDeepgramFluxUrl(1800, "flux-general-en-v1.5", ["LENORY", "Alvan", "JAMB"]));
+    assert.equal(url.searchParams.get("model"), "flux-general-en-v1.5");
+    assert.deepEqual(url.searchParams.getAll("keyterm"), ["LENORY", "Alvan", "JAMB"]);
+  });
+
+  it("rejects unsupported model identifiers and empty keyterms", () => {
+    const url = new URL(buildDeepgramFluxUrl(1800, "flux-general-en-v9", ["", "   "]));
+    assert.equal(url.searchParams.get("model"), "flux-general-en");
+    assert.deepEqual(url.searchParams.getAll("keyterm"), []);
   });
 
   it("clamps invalid end-of-turn timeouts", () => {
