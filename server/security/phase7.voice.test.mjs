@@ -149,10 +149,10 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     const speakStart = routes.indexOf("app.post('/api/live-ai/speak'");
     const speakEnd = routes.indexOf("app.post('/api/live-ai/document-upload'", speakStart);
     const speakRoute = routes.slice(speakStart, speakEnd);
-    assert.ok(speakRoute.includes("const releaseUnusedTrial = async () =>"));
+    assert.ok(speakRoute.includes("releaseUnusedTrial = async () =>"));
     assert.ok(speakRoute.includes('.is("ended_at", null)'));
     assert.ok(speakRoute.includes('await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at)'));
-    assert.ok(speakRoute.includes("await releaseUnusedTrial()"));
+    assert.ok(speakRoute.includes("await releaseUnusedTrial?.()"));
     assert.ok(speakRoute.includes("let speechAudioStarted = false"));
     assert.ok(speakRoute.includes("if (!speechAudioStarted && releaseUnusedTrial)"));
   });

@@ -30,7 +30,7 @@ export default function VoiceGallery() {
     setLoadingId(voiceId);
     try {
       // This uses the same authenticated YarnGPT route as Chat Read Aloud.
-      // There is intentionally no browser-speech or Vapi fallback.
+      // There is intentionally no local or browser-speech fallback.
       await speak(sample, voiceId);
       setPlayingId(voiceId);
     } catch (error: any) {
@@ -76,7 +76,7 @@ export default function VoiceGallery() {
             </div>
             <div>
               <h2 className="font-bold text-lg">Nigerian voices</h2>
-              <p className="text-sm text-muted-foreground">All test samples are sent to YarnGPT. No Vapi, OpenAI, or browser speech fallback.</p>
+              <p className="text-sm text-muted-foreground">All test samples are sent to YarnGPT. No local or browser speech fallback.</p>
             </div>
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
