@@ -44,7 +44,7 @@ describe("Phase 7 Live AI provider boundaries", () => {
     assert.ok(address && typeof address !== "string");
 
     try {
-      for (const [path, expected] of Object.entries(endpoints)) {
+      for (const path of Object.keys(endpoints)) {
         const client = new ClientWebSocket(`ws://127.0.0.1:${address.port}${path}?ticket=test`);
         const messagePromise = new Promise<string>((resolve, reject) => {
           client.once("message", (data) => resolve(data.toString()));
