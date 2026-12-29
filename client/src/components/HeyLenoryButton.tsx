@@ -118,6 +118,7 @@ export default function HeyLenoryButton({ onTranscript, onWakeWord, wakeSuspende
     }
     recorderRef.current = null;
     if (silenceTimer) clearTimeout(silenceTimer);
+    if (wakeRestartTimerRef.current !== null) window.clearTimeout(wakeRestartTimerRef.current);
     if (wakeEnabledRef.current && !wakeSuspendedRef.current && document.visibilityState === "visible") {
       wakeRestartTimerRef.current = window.setTimeout(() => {
         wakeRestartTimerRef.current = null;
@@ -292,11 +293,12 @@ export default function HeyLenoryButton({ onTranscript, onWakeWord, wakeSuspende
     };
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("focus", handleVisibility);
-    window.addEventListener("blur", () => stopWakeListening(true));
+    const handleBlur = () => stopWakeListening(true);
+    window.addEventListener("blur", handleBlur);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("focus", handleVisibility);
-      window.removeEventListener("blur", () => stopWakeListening(true));
+      window.removeEventListener("blur", handleBlur);
       stopWakeListening(true);
     };
   }, [stopWakeListening]);
@@ -383,20 +385,23 @@ export default function HeyLenoryButton({ onTranscript, onWakeWord, wakeSuspende
     }
   }, [useAssemblyAI, startListeningAssemblyAI, startListeningWebSpeech, stopWakeListening]);
 
+  const stopListeningRef = useRef(stopListening);
+  useEffect(() => { stopListeningRef.current = stopListening; }, [stopListening]);
+
   useEffect(() => {
     return () => {
-      stopListening();
+      stopListeningRef.current();
       stopWakeListening(true);
-      if (silenceTimer) clearTimeout(silenceTimer);
+      if (wakeRestartTimerRef.current !== null) window.clearTimeout(wakeRestartTimerRef.current);
     };
-  }, [stopListening, stopWakeListening, silenceTimer]);
+  }, [stopWakeListening]);
 
   useEffect(() => {
     if (!isOpen) {
       stopListening();
       setTranscript("");
     }
-  }, [isOpen]);
+  }, [isOpen, stopListening]);
 
   if (position.x < 0) return null;
 
