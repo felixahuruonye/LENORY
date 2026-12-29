@@ -16,6 +16,10 @@ interface VoiceCallContextValue {
   callDurationSeconds: number;
   error: string | null;
   activeSessionId: string | null;
+  outputDevices: Array<{ deviceId: string; label: string }>;
+  selectedOutputDeviceId: string;
+  refreshOutputDevices: () => Promise<void>;
+  setOutputDevice: (deviceId: string) => Promise<void>;
   startVoiceCall: (opts: {
     sessionId?: string | null;
     userId?: string;
@@ -80,6 +84,11 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const [callDurationSeconds, setCallDurationSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [outputDevices, setOutputDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const [selectedOutputDeviceId, setSelectedOutputDeviceId] = useState(() => {
+    try { return localStorage.getItem("lenory_live_ai_output") || "default"; }
+    catch { return "default"; }
+  });
 
   const statusRef = useRef<VoiceStatus>("idle");
   const wsRef = useRef<WebSocket | null>(null);
@@ -91,6 +100,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const mutedGainRef = useRef<GainNode | null>(null);
   const playbackAudioRef = useRef<HTMLAudioElement | null>(null);
+  const selectedOutputDeviceRef = useRef(selectedOutputDeviceId);
   const playbackUrlRef = useRef<string | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
   const turnSequenceRef = useRef(0);
@@ -182,6 +192,43 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     startPromiseRef.current = false;
   }, [finishBillingSession, setVoiceStatus, stopMicrophone, stopPlayback]);
 
+  const refreshOutputDevices = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices
+        .filter((device) => device.kind === "audiooutput")
+        .map((device, index) => ({
+          deviceId: device.deviceId || (index === 0 ? "default" : ""),
+          label: device.label || (device.deviceId === "default" ? "System default" : `Audio output ${index + 1}`),
+        }))
+        .filter((device, index, all) => !!device.deviceId && all.findIndex((other) => other.deviceId === device.deviceId) === index);
+      setOutputDevices(outputs);
+      if (outputs.length && !outputs.some((device) => device.deviceId === selectedOutputDeviceRef.current)) {
+        selectedOutputDeviceRef.current = outputs[0].deviceId;
+        setSelectedOutputDeviceId(outputs[0].deviceId);
+      }
+    } catch (deviceError) {
+      console.warn("[live-ai] Could not enumerate audio outputs:", String((deviceError as any)?.message || deviceError).slice(0, 120));
+    }
+  }, []);
+
+  const setOutputDevice = useCallback(async (deviceId: string) => {
+    const selected = deviceId || "default";
+    selectedOutputDeviceRef.current = selected;
+    setSelectedOutputDeviceId(selected);
+    try { localStorage.setItem("lenory_live_ai_output", selected); } catch {}
+    const audio = playbackAudioRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (audio?.setSinkId) {
+      await audio.setSinkId(selected);
+    } else if (selected !== "default") {
+      toast({
+        title: "System audio output",
+        description: "This browser cannot switch output devices directly. Select your Bluetooth device in your system or browser audio settings.",
+      });
+    }
+  }, [toast]);
+
   const playSpeechResponse = useCallback(async (response: Response, signal: AbortSignal) => {
     if (!response.body) throw new Error("The speech provider returned an empty audio stream.");
     const mediaType = response.headers.get("content-type")?.split(";")[0] || "audio/mpeg";
@@ -194,6 +241,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       playbackUrlRef.current = url;
       const audio = new Audio(url);
       playbackAudioRef.current = audio;
+      const outputId = selectedOutputDeviceRef.current;
+      if ((audio as any).setSinkId) {
+        try { await (audio as any).setSinkId(outputId); } catch {}
+      }
       audio.onended = () => {
         if (playbackAudioRef.current === audio) playbackAudioRef.current = null;
         if (playbackUrlRef.current === url) playbackUrlRef.current = null;
@@ -201,13 +252,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         setIsSpeaking(false);
       };
       audio.onerror = () => setIsSpeaking(false);
-      setIsSpeaking(true);
-      await audio.play();
-      await new Promise<void>((resolve) => {
+      const finished = new Promise<void>((resolve) => {
         audio.addEventListener("ended", () => resolve(), { once: true });
         audio.addEventListener("error", () => resolve(), { once: true });
         signal.addEventListener("abort", () => resolve(), { once: true });
       });
+      setIsSpeaking(true);
+      await audio.play();
+      await finished;
       return;
     }
 
@@ -216,6 +268,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     playbackUrlRef.current = objectUrl;
     const audio = new Audio(objectUrl);
     playbackAudioRef.current = audio;
+    const outputId = selectedOutputDeviceRef.current;
+    if ((audio as any).setSinkId) {
+      try { await (audio as any).setSinkId(outputId); } catch {}
+    }
     audio.onended = () => {
       if (playbackAudioRef.current === audio) playbackAudioRef.current = null;
       setIsSpeaking(false);
@@ -225,7 +281,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       mediaSource.addEventListener("sourceopen", () => resolve(), { once: true });
       mediaSource.addEventListener("error", () => reject(new Error("Audio playback could not be opened.")), { once: true });
     });
-    if (signal.aborted) return;
+    if (signal.aborted) {
+      if (playbackAudioRef.current === audio) playbackAudioRef.current = null;
+      if (playbackUrlRef.current === objectUrl) playbackUrlRef.current = null;
+      URL.revokeObjectURL(objectUrl);
+      return;
+    }
     const sourceBuffer = mediaSource.addSourceBuffer(mediaType);
     const append = (bytes: ArrayBuffer) => new Promise<void>((resolve, reject) => {
       const done = () => resolve();
@@ -236,6 +297,11 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     });
     const reader = response.body.getReader();
     let received = false;
+    const playbackFinished = new Promise<void>((resolve) => {
+      audio.addEventListener("ended", () => resolve(), { once: true });
+      audio.addEventListener("error", () => resolve(), { once: true });
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
     try {
       setIsSpeaking(true);
       while (!signal.aborted) {
@@ -254,13 +320,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (!signal.aborted && audio.paused) {
         try { await audio.play(); } catch {}
       }
-      if (!signal.aborted) {
-        await new Promise<void>((resolve) => {
-          audio.addEventListener("ended", () => resolve(), { once: true });
-          audio.addEventListener("error", () => resolve(), { once: true });
-          signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-      }
+      if (!signal.aborted) await playbackFinished;
     } finally {
       try { reader.releaseLock(); } catch {}
       if (signal.aborted) {
@@ -470,6 +530,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       mediaStreamRef.current = stream;
+      await refreshOutputDevices();
 
       let chatSessionId = opts.sessionId || null;
       if (!chatSessionId) {
@@ -544,9 +605,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             }
           }
           if (message?.type === "provider_closed" && statusRef.current === "active") {
-            setError("The speech-recognition connection ended. Please reconnect.");
+            const detail = "The speech-recognition connection ended. Please reconnect.";
+            endVoiceCall();
+            setError(detail);
             setVoiceStatus("error");
-            void stopMicrophone();
           }
         };
         ws!.onerror = () => {
@@ -558,9 +620,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             window.clearTimeout(timeout);
             reject(new Error("The live speech connection closed before it was ready."));
           } else if (statusRef.current === "active") {
-            setError("The live speech connection was closed.");
+            const detail = "The live speech connection was closed. Please reconnect.";
+            endVoiceCall();
+            setError(detail);
             setVoiceStatus("error");
-            void stopMicrophone();
           }
         };
       });
@@ -575,13 +638,15 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       voiceSessionIdRef.current = null;
       chatSessionIdRef.current = null;
       wsRef.current = null;
+      setActiveSessionId(null);
+      setCallDurationSeconds(0);
       await stopMicrophone();
       if (opts.onCreditError) opts.onCreditError(message);
       else toast({ title: "Could not start Live AI", description: message, variant: "destructive" });
     } finally {
       startPromiseRef.current = false;
     }
-  }, [endVoiceCall, finishBillingSession, processVoiceTurn, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
+  }, [endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
 
   const sendMidCallContext = useCallback((text: string) => {
     const cleaned = String(text || "").trim().slice(0, 12_000);
@@ -608,7 +673,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   return (
     <VoiceCallContext.Provider value={{
       status, isSpeaking, hasGreeted, transcript, callDurationSeconds, error,
-      activeSessionId, startVoiceCall, endVoiceCall, sendMidCallContext,
+      activeSessionId, outputDevices, selectedOutputDeviceId, refreshOutputDevices, setOutputDevice,
+      startVoiceCall, endVoiceCall, sendMidCallContext,
     }}>
       {children}
     </VoiceCallContext.Provider>
