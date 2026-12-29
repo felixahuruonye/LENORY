@@ -59,6 +59,7 @@ import { nanoid as generateId } from "nanoid";
 import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
 import { attachLiveAiFluxProxy } from "./liveAiFlux";
+import { attachWebSocketUpgradeRouter } from "./webSocketUpgradeRouter";
 import { getYarnGptApiKey } from "./yarnGptApiKey";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 
@@ -3012,9 +3013,13 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   const httpServer = createServer(app);
 
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
-  const geminiLiveWss = new WebSocketServer({ server: httpServer, path: '/ws/gemini-live' });
-  attachLiveAiFluxProxy(httpServer, {
+  // All WebSocket endpoints use noServer and share one path-aware upgrade
+  // dispatcher. Multiple path-bound WebSocketServer({ server, path }) instances
+  // each register their own upgrade listener; a non-matching listener can reject
+  // another endpoint's upgrade before its intended handler sees it.
+  const wss = new WebSocketServer({ noServer: true });
+  const geminiLiveWss = new WebSocketServer({ noServer: true });
+  const liveAiFluxWss = attachLiveAiFluxProxy({
     verifyTicket: verifyWebSocketTicket,
     authorizeSession: async (userId, sessionId) => {
       if (!supabaseAdmin) return false;
@@ -3027,6 +3032,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         .maybeSingle();
       return !error && !!data;
     },
+  });
+  attachWebSocketUpgradeRouter(httpServer, {
+    "/ws": wss,
+    "/ws/gemini-live": geminiLiveWss,
+    "/ws/live-ai-flux": liveAiFluxWss,
   });
 
   geminiLiveWss.on('connection', (ws: WebSocket, req) => {
