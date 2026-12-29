@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS public.live_ai_turns (
   task_level text NOT NULL CHECK (task_level IN ('simple', 'medium', 'heavy')),
   used_tool boolean NOT NULL DEFAULT false,
   answer_chars integer NOT NULL CHECK (answer_chars > 0 AND answer_chars <= 50000),
+  answer_hash text NOT NULL CHECK (length(answer_hash) = 64),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (session_id, turn_id)
 );
