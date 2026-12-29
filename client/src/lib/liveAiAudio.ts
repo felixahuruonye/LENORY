@@ -6,7 +6,7 @@
 export function getLiveAiSilenceTailBlocks(
   sampleRate: number,
   blockSamples: number,
-  tailMs = 4500,
+  tailMs = 2600,
 ): number {
   if (!Number.isFinite(sampleRate) || sampleRate <= 0) return 1;
   if (!Number.isFinite(blockSamples) || blockSamples <= 0) return 1;

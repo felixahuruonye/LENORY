@@ -7,6 +7,7 @@ import { apiRequest, getAuthHeaders, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { getLiveAiSilenceTailBlocks } from "@/lib/liveAiAudio";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
+import { getLiveAiVoiceCommand } from "@/lib/liveAiCommands";
 
 type VoiceStatus = "idle" | "connecting" | "active" | "error";
 
@@ -603,6 +604,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           if (message?.type === "TurnInfo") {
             const eventName = String(message.event || "");
             if (eventName === "StartOfTurn") {
+              // Interrupt the current spoken reply immediately when the caller
+              // starts a new turn, just like a natural phone conversation.
               stopPlayback();
               setTranscript(String(message.transcript || ""));
             } else if (eventName === "Update") {
@@ -611,6 +614,16 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
               const finalTranscript = String(message.transcript || "").trim();
               if (finalTranscript) {
                 setTranscript(finalTranscript);
+                const command = getLiveAiVoiceCommand(finalTranscript);
+                if (command === "end_call") {
+                  endVoiceCall();
+                  toast({ title: "Live AI", description: "Call ended by voice command." });
+                  return;
+                }
+                if (command === "stop_speaking") {
+                  stopPlayback();
+                  return;
+                }
                 void processVoiceTurn(finalTranscript);
               }
             }

@@ -119,7 +119,7 @@ export default function LiveAI() {
             </div>
 
             <p className="mt-5 max-w-md text-xs leading-5 text-muted-foreground">
-              Speak naturally and pause when you have finished a thought. LENORY uses the same Free/Paid model routing as Chat. Credits are settled per completed reply; idle silence is not billed as a LENORY turn.
+              Speak naturally and pause when you have finished a thought. LENORY now waits for a shorter pause before starting its reply. Speak again to interrupt playback, or say “end the call” to hang up. Credits are settled per completed reply; idle silence is not billed as a LENORY turn.
             </p>
           </div>
         </Card>

@@ -12,18 +12,18 @@ export interface LiveAiFluxProxyOptions {
 const MAX_CLIENT_PAYLOAD_BYTES = 32 * 1024;
 const MAX_SESSION_MS = 30 * 60 * 1000;
 /** Flux requires raw signed 16-bit PCM and the v2 WebSocket endpoint. */
-export function buildDeepgramFluxUrl(eotTimeoutMs = 3500): string {
+export function buildDeepgramFluxUrl(eotTimeoutMs = 1800): string {
   const safeTimeout = Number.isSafeInteger(eotTimeoutMs)
     ? Math.max(500, Math.min(60000, eotTimeoutMs))
-    : 3500;
+    : 1800;
   const url = new URL("wss://api.deepgram.com/v2/listen");
   url.searchParams.set("model", "flux-general-en");
   url.searchParams.set("encoding", "linear16");
   url.searchParams.set("sample_rate", "16000");
   url.searchParams.set("eot_threshold", "0.7");
   url.searchParams.set("eot_timeout_ms", String(safeTimeout));
-  // EagerEndOfTurn stays disabled in V1 so an unfinished thought does not
-  // start and charge a second model generation that may need to be cancelled.
+  // A shorter end-of-turn window reduces conversational dead air while
+  // retaining a small pause for people who speak in complete thoughts.
   return url.toString();
 }
 
