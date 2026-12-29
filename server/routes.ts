@@ -3218,6 +3218,12 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/live-ai/ws-ticket', supabaseAuth, async (req: any, res: Response) => {
     try {
       if (!supabaseAdmin) return res.status(503).json({ message: "Live AI authentication is unavailable." });
+      if (!process.env.DEEPGRAM_API_KEY) {
+        return res.status(503).json({
+          error: "DEEPGRAM_NOT_CONFIGURED",
+          message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
+        });
+      }
       const sessionId = String(req.body?.sessionId || "").trim();
       if (!sessionId) return res.status(400).json({ error: "SESSION_ID_REQUIRED" });
       const { data: session, error } = await supabaseAdmin
