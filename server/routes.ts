@@ -3447,6 +3447,8 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   app.post('/api/live-ai/speak', supabaseAuth, async (req: any, res: Response) => {
     const controller = new AbortController();
     let clientClosed = false;
+    let speechAudioStarted = false;
+    let releaseUnusedTrial: (() => Promise<void>) | null = null;
     res.on("close", () => {
       if (!res.writableEnded) {
         clientClosed = true;
@@ -3475,7 +3477,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
       // End and release a failed Free trial in one guarded operation. The
       // ended_at IS NULL filter makes this release idempotent across retries.
-      const releaseUnusedTrial = async () => {
+      releaseUnusedTrial = async () => {
         if (!session.is_trial || !session.trial_resets_at) return;
         const { data: endedSession, error: endingError } = await supabaseAdmin
           .from("live_ai_session_billing")
@@ -3552,7 +3554,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
       const apiKey = getYarnGptApiKey();
       if (!apiKey) {
-        await releaseUnusedTrial();
+        await releaseUnusedTrial?.();
         return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
       }
 
@@ -3584,7 +3586,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           providerMessage = String(parsed?.error?.user_message || "");
         } catch {}
         console.warn(`[live-ai-speak] YarnGPT refused speech request (${status}, ${providerCode || "no_code"})`);
-        await releaseUnusedTrial();
+        await releaseUnusedTrial?.();
         if (status === 401 || providerCode === "INVALID_API_KEY") {
           return res.status(503).json({
             error: "YARNGPT_INVALID_API_KEY",
@@ -3606,7 +3608,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const reader = providerResponse.body.getReader();
       const first = await reader.read();
       if (first.done || !first.value?.byteLength) {
-        await releaseUnusedTrial();
+        await releaseUnusedTrial?.();
         return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "The speech provider returned no audio. No Live AI voice-turn credits were charged." });
       }
       // Commit the wallet debit only after the first real audio bytes arrive.
@@ -3633,6 +3635,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       res.setHeader("X-Accel-Buffering", "no");
       res.setHeader("Content-Disposition", "inline; filename=live-ai-reply.mp3");
+      speechAudioStarted = true;
       res.write(Buffer.from(first.value));
       while (!clientClosed) {
         const next = await reader.read();
@@ -3642,6 +3645,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!clientClosed) res.end();
       logApiUsage("yarngpt-live-ai", req.userId, "/api/live-ai/speak");
     } catch (error: any) {
+      if (!speechAudioStarted && releaseUnusedTrial) {
+        await releaseUnusedTrial().catch((releaseError) => {
+          console.error("[live-ai-speak] Could not restore unused trial after speech failure:", releaseError);
+        });
+      }
       if (error?.name === "AbortError" || clientClosed) return;
       logAdminError("live-ai-speak", error);
       if (!res.headersSent) return res.status(502).json({ error: "SPEECH_PROVIDER_FAILED", message: "LENORY could not prepare spoken audio. Please try again." });

@@ -153,6 +153,8 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(speakRoute.includes('.is("ended_at", null)'));
     assert.ok(speakRoute.includes('await releaseFeatureTrial(req.userId, "live_ai", session.trial_resets_at)'));
     assert.ok(speakRoute.includes("await releaseUnusedTrial()"));
+    assert.ok(speakRoute.includes("let speechAudioStarted = false"));
+    assert.ok(speakRoute.includes("if (!speechAudioStarted && releaseUnusedTrial)"));
   });
 
   it("charges a Live AI turn only after YarnGPT has returned audio bytes", () => {
