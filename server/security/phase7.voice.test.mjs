@@ -105,7 +105,8 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     const start = storage.indexOf("async createVoiceConversation(");
     const end = storage.indexOf("async createDocumentUpload(", start);
     const voiceStorage = storage.slice(start, end);
-    assert.ok(voiceStorage.includes('supabaseDb.from("voice_conversations")'));
+    assert.ok(voiceStorage.includes("await supabaseDb"));
+    assert.ok(voiceStorage.includes('.from("voice_conversations")'));
     assert.ok(voiceStorage.includes('.insert({'));
     assert.ok(voiceStorage.includes('.select("*")'));
     assert.doesNotMatch(voiceStorage, /db\.insert\(voiceConversations\)/);

@@ -851,10 +851,6 @@ export default function Chat() {
   }, [currentSessionId]);
 
   useEffect(() => {
-    if (!isPlaying) setPlayingMessageId(null);
-  }, [isPlaying]);
-
-  useEffect(() => {
     if (user) {
       if (urlSessionId && sessions.some(s => s.id === urlSessionId)) {
         setCurrentSessionId(urlSessionId);
