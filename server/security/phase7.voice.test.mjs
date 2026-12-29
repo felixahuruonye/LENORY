@@ -83,11 +83,15 @@ describe("Phase 7 Live AI security and billing contracts", () => {
     assert.ok(start >= 0 && end > start, "YarnGPT TTS route must exist");
     const yarnRoute = routes.slice(start, end);
     const emptyAudioGuard = yarnRoute.indexOf("if (arrayBuffer.byteLength === 0)");
-    const creditDeduction = yarnRoute.indexOf("deductCredits(userId, 1)");
+    const walletLedgerLookup = yarnRoute.indexOf('from("wallet_ledger")');
+    const creditGate = yarnRoute.indexOf("checkCreditGate(userId");
+    const creditDeduction = yarnRoute.indexOf("deductCredits(userId, 1, walletReference");
     assert.ok(yarnRoute.includes('req.get("Idempotency-Key")'));
     assert.ok(yarnRoute.includes('"Idempotency-Key": idempotencyKey'));
     assert.ok(emptyAudioGuard >= 0, "empty provider audio must be rejected");
     assert.ok(creditDeduction > emptyAudioGuard, "empty audio must be rejected before credits are deducted");
+    assert.ok(walletLedgerLookup >= 0 && walletLedgerLookup < creditGate, "wallet replay lookup must happen before the credit gate");
+    assert.ok(yarnRoute.includes('eq("reference", walletReference)'), "wallet reference must identify one synthesis attempt");
     assert.ok(readAloud.includes('"Idempotency-Key": idempotencyKey'));
     assert.ok(readAloud.includes("resp = await fetch(\"/api/tts/yarngpt\", ttsRequest)"));
     assert.ok(gallery.includes('"Idempotency-Key": crypto.randomUUID()'));
