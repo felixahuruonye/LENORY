@@ -2,6 +2,7 @@ import { supabaseDb } from "./db";
 // server/routes.ts
 import type { Express, Request, Response, NextFunction } from "express";
 import { createServer, type Server } from "http";
+import { createHash } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import fs from "fs";
 import os from "os";
@@ -57,6 +58,7 @@ import { nanoid as generateId } from "nanoid";
 
 import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
+import { attachLiveAiFluxProxy, normalizeYarnGptVoice } from "./liveAiFlux";
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
 import axios from 'axios';
@@ -849,6 +851,8 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       let { content, sessionId, context: extraContext, overrideResponse, isLongPaste } = req.body;
+      const liveAiSessionId = String(req.body?.liveAiSessionId || "").trim();
+      let liveAiVoiceMode = false;
       if (!content?.trim()) {
         return res.status(400).json({ message: "Message content is required" });
       }
@@ -862,6 +866,22 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
         storage.getUser(userId),
         sessionId ? storage.getChatSession(sessionId) : Promise.resolve(null),
       ]);
+      if (sessionId && existingSession && String((existingSession as any).userId || "") !== String(userId)) {
+        return res.status(403).json({ error: "CHAT_SESSION_FORBIDDEN", message: "This chat session does not belong to your account." });
+      }
+      if (liveAiSessionId) {
+        if (!supabaseAdmin) return res.status(503).json({ error: "LIVE_AI_BILLING_UNAVAILABLE" });
+        const { data: voiceSession, error: voiceSessionError } = await supabaseAdmin
+          .from("live_ai_session_billing")
+          .select("session_id")
+          .eq("session_id", liveAiSessionId)
+          .eq("user_id", userId)
+          .is("ended_at", null)
+          .maybeSingle();
+        if (voiceSessionError) throw voiceSessionError;
+        if (!voiceSession) return res.status(403).json({ error: "VOICE_SESSION_FORBIDDEN", message: "This voice session is not active for your account." });
+        liveAiVoiceMode = true;
+      }
       perf.authDone = Date.now();
       const userName = user?.firstName || "Friend";
       // Credit check moved below (see "Tier-aware credit check" further down) —
@@ -942,6 +962,12 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
 
 When a structured UI would help (comparisons, stats, study plans, checklists, multi-step cards), you MAY append a fenced block named lenory (triple backtick fence with language tag lenory) containing JSON: {"version":1,"blocks":[...]} where blocks may be markdown, chart (bar|line|pie), checklist, cards, callout, table, code, sources, images, progress, form (fields: text|email|number|textarea|select|radio|checkbox|date|slider|segmented), mermaid, timeline, calculator (safe formula). Rules: never put scripts/HTML; always include readable markdown; prefer normal markdown when enough; charts only with real numbers; do not invent citations.
 `;
+      if (liveAiVoiceMode) {
+        systemMessage += `
+
+## LIVE VOICE RESPONSE MODE
+This reply will be spoken aloud. Use natural conversational language, usually 1–4 short sentences. Do not use markdown tables, code fences, emoji lists, or visual layout blocks. Keep essential teaching steps and equations understandable when spoken. Do not announce that you are a voice assistant. If the student is still speaking, the voice client may interrupt you; keep each reply focused so the conversation can continue naturally.`;
+      }
       if (isAdminUser && adminName) {
         systemMessage += `\n\n🔐 **ADMIN MODE ACTIVE** — You are speaking with your creator and admin, ${adminName} (authenticated admin account).`;
         // This import existed but was never actually called anywhere in
@@ -1094,7 +1120,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       // One charge per paid-mode task. KB/paste context is included in the task
       // classification, so the user is never hit with surprise stacked surcharges.
       const totalCost = laneId === "vision" ? await getFeatureCost(`chat_vision_${taskLevel}`) : 0;
-      if (user?.email !== REAL_ADMIN_EMAIL && totalCost > 0) {
+      if (!liveAiVoiceMode && user?.email !== REAL_ADMIN_EMAIL && totalCost > 0) {
         const credits = await getOrCreateCredits(userId, realUserTier);
         if (credits.balance < totalCost) {
           return res.status(402).json({ success: false, message: "Insufficient credits", error: "INSUFFICIENT_CREDITS", balance: credits.balance, cost: totalCost, taskLevel });
@@ -2950,6 +2976,20 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
   const geminiLiveWss = new WebSocketServer({ server: httpServer, path: '/ws/gemini-live' });
+  attachLiveAiFluxProxy(httpServer, {
+    verifyTicket: verifyWebSocketTicket,
+    authorizeSession: async (userId, sessionId) => {
+      if (!supabaseAdmin) return false;
+      const { data, error } = await supabaseAdmin
+        .from("live_ai_session_billing")
+        .select("session_id")
+        .eq("session_id", sessionId)
+        .eq("user_id", userId)
+        .is("ended_at", null)
+        .maybeSingle();
+      return !error && !!data;
+    },
+  });
 
   geminiLiveWss.on('connection', (ws: WebSocket, req) => {
     const url = new URL(req.url || '', `http://${req.headers.host}`);
@@ -3141,6 +3181,18 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   // A short-lived, signed ticket authenticates the browser WebSocket without trusting a userId query parameter.
   app.post('/api/live-ai/ws-ticket', supabaseAuth, async (req: any, res: Response) => {
     try {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI authentication is unavailable." });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      if (!sessionId) return res.status(400).json({ error: "SESSION_ID_REQUIRED" });
+      const { data: session, error } = await supabaseAdmin
+        .from("live_ai_session_billing")
+        .select("session_id")
+        .eq("session_id", sessionId)
+        .eq("user_id", req.userId)
+        .is("ended_at", null)
+        .maybeSingle();
+      if (error) throw error;
+      if (!session) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
       return res.json({ ticket: createWebSocketTicket(req.userId), expiresInSeconds: 60 });
     } catch (error) {
       logAdminError("live-ai-ws-ticket", error);
@@ -3222,7 +3274,16 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (error) throw error;
       if (!session) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
       if (session.ended_at) return res.status(409).json({ error: "SESSION_ENDED" });
-      if (session.is_trial) return res.json({ charged: 0, trial: true, balance: (await getOrCreateCredits(req.userId, "free")).balance });
+      const turnUser = await storage.getUser(req.userId);
+      const isAdminUser = turnUser?.email === REAL_ADMIN_EMAIL;
+      if (session.is_trial || isAdminUser) {
+        return res.json({
+          charged: 0,
+          trial: !!session.is_trial,
+          admin: isAdminUser,
+          balance: isAdminUser ? null : (await getOrCreateCredits(req.userId, "free")).balance,
+        });
+      }
 
       const amount = usedTool ? 5 : 1;
       const reference = `live-ai-turn:${sessionId}:${turnId}`;
@@ -3249,7 +3310,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!sessionId) return res.status(400).json({ error: "SESSION_ID_REQUIRED" });
       const { error } = await supabaseAdmin.from("live_ai_session_billing")
         .update({ ended_at: new Date().toISOString() })
-        .eq("session_id", sessionId).eq("user_id", req.userId);
+        .eq("session_id", sessionId).eq("user_id", req.userId).is("ended_at", null);
       if (error) throw error;
       return res.json({ success: true });
     } catch (error) {
@@ -3257,6 +3318,104 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       return res.status(500).json({ message: "Could not end Live AI session." });
     }
   });
+
+  app.post('/api/live-ai/speak', supabaseAuth, async (req: any, res: Response) => {
+    const controller = new AbortController();
+    let clientClosed = false;
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        controller.abort();
+      }
+    });
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ error: "LIVE_AI_BILLING_UNAVAILABLE" });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      const turnId = String(req.body?.turnId || "").trim();
+      const text = String(req.body?.text || "").trim();
+      const voice = normalizeYarnGptVoice(req.body?.voice);
+      if (!sessionId || !turnId || turnId.length > 128) {
+        return res.status(400).json({ error: "INVALID_TURN" });
+      }
+      if (!text) return res.status(400).json({ error: "SPEECH_TEXT_REQUIRED" });
+      if (text.length > 5000) return res.status(400).json({ error: "SPEECH_TEXT_TOO_LONG" });
+
+      const { data: session, error: sessionError } = await supabaseAdmin
+        .from("live_ai_session_billing")
+        .select("is_trial, ended_at")
+        .eq("session_id", sessionId)
+        .eq("user_id", req.userId)
+        .maybeSingle();
+      if (sessionError) throw sessionError;
+      if (!session || session.ended_at) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
+
+      const user = await storage.getUser(req.userId);
+      const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
+      if (!session.is_trial && !isAdminUser) {
+        const reference = `live-ai-turn:${sessionId}:${turnId}`;
+        const { data: chargedTurn, error: ledgerError } = await supabaseAdmin
+          .from("wallet_ledger")
+          .select("id")
+          .eq("user_id", req.userId)
+          .eq("reference", reference)
+          .eq("event_type", "usage_debit")
+          .maybeSingle();
+        if (ledgerError) throw ledgerError;
+        if (!chargedTurn) {
+          return res.status(409).json({ error: "TURN_NOT_SETTLED", message: "The processed voice turn must be settled before speech is generated." });
+        }
+      }
+
+      const apiKey = process.env.YARNGPT_API_KEY;
+      if (!apiKey) return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
+
+      const idempotencyKey = createHash("sha256")
+        .update(`lenory-live-ai:${sessionId}:${turnId}`)
+        .digest("hex");
+      const providerResponse = await fetch("https://api.yarngpt.ai/api/v1/streaming/conversation", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({ text, voice, output_format: "mp3" }),
+        signal: controller.signal,
+      });
+      if (!providerResponse.ok || !providerResponse.body) {
+        const status = providerResponse.status;
+        await providerResponse.text().catch(() => "");
+        console.warn(`[live-ai-speak] YarnGPT refused speech request (${status})`);
+        return res.status(502).json({ error: "SPEECH_PROVIDER_FAILED", message: "LENORY could not prepare the spoken reply. Your voice turn remains saved." });
+      }
+
+      const reader = providerResponse.body.getReader();
+      const first = await reader.read();
+      if (first.done || !first.value?.byteLength) {
+        return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "The speech provider returned no audio. Please try again." });
+      }
+      res.status(200);
+      res.setHeader("Content-Type", providerResponse.headers.get("content-type") || "audio/mpeg");
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.setHeader("Content-Disposition", "inline; filename=live-ai-reply.mp3");
+      res.write(Buffer.from(first.value));
+      while (!clientClosed) {
+        const next = await reader.read();
+        if (next.done) break;
+        if (next.value?.byteLength) res.write(Buffer.from(next.value));
+      }
+      if (!clientClosed) res.end();
+      logApiUsage("yarngpt-live-ai", req.userId, "/api/live-ai/speak");
+    } catch (error: any) {
+      if (error?.name === "AbortError" || clientClosed) return;
+      logAdminError("live-ai-speak", error);
+      if (!res.headersSent) return res.status(502).json({ error: "SPEECH_PROVIDER_FAILED", message: "LENORY could not prepare spoken audio. Please try again." });
+      if (!res.writableEnded) res.end();
+    }
+  });
+
+
 
   app.post('/api/live-ai/document-upload', supabaseAuth, uploadMulter.single('file'), async (req: any, res: Response) => {
     try {
