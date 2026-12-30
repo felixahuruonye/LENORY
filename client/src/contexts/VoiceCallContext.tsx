@@ -245,6 +245,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     selectedOutputDeviceRef.current = selected;
     setSelectedOutputDeviceId(selected);
     try { localStorage.setItem("lenory_live_ai_output", selected); } catch {}
+    const ttsContext = ttsAudioContextRef.current as (AudioContext & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (ttsContext?.setSinkId) {
+      try { await ttsContext.setSinkId(selected); } catch {}
+    }
     const audio = playbackAudioRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
     if (audio?.setSinkId) {
       await audio.setSinkId(selected);
@@ -799,6 +803,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Microphone access is unavailable. Open LENORY in a secure browser tab and allow microphone access.");
       }
+      // Create/resume output audio inside the start gesture so mobile browsers do not block the first frame.
+      const TtsAudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!TtsAudioContextCtor) throw new Error("This browser cannot play live voice audio.");
+      if (!ttsAudioContextRef.current || ttsAudioContextRef.current.state === "closed") {
+        ttsAudioContextRef.current = new TtsAudioContextCtor({ sampleRate: 24000 });
+      }
+      if (ttsAudioContextRef.current.state === "suspended") await ttsAudioContextRef.current.resume();
+
       // Ask for microphone permission before consuming a voice-session trial.
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
