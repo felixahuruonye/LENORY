@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { getLiveAiSilenceTailBlocks } from "@/lib/liveAiAudio";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 import { getLiveAiVoiceCommand } from "@/lib/liveAiCommands";
+import { normalizeLiveAiText, parseLiveAiSseChunk, parseLiveAiSseFinal, takeLiveAiSentences } from "@/lib/liveAiSse";
 
 type VoiceStatus = "idle" | "connecting" | "active" | "error";
 
@@ -119,6 +120,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const playbackUrlRef = useRef<string | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
   const turnSequenceRef = useRef(0);
+  const lastVoiceTurnRef = useRef<{ sessionId: string; transcript: string; startedAt: number } | null>(null);
   const pendingContextRef = useRef("");
   const pendingPcmRef = useRef<number[]>([]);
   const silenceTailRef = useRef(0);
@@ -460,35 +462,29 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       const decoder = new TextDecoder();
       let buffer = "";
       let finalAnswer = "";
+      const handleEvent = (event: any) => {
+        if (event.type === "token") {
+          const token = String(event.token || "");
+          draftAnswerRef.current += token;
+          draftTailRef.current += token;
+          const split = takeLiveAiSentences(draftTailRef.current);
+          draftTailRef.current = split.remainder;
+          for (const sentence of split.sentences) sendFluxTtsText(sentence);
+        } else if (event.type === "done") {
+          finalAnswer = String(event.answer || draftAnswerRef.current).trim();
+        } else if (event.type === "error") {
+          throw new Error(String(event.message || "Early voice generation failed."));
+        }
+      };
       try {
         while (!controller.signal.aborted) {
           const part = await reader.read();
           if (part.done) break;
-          buffer += decoder.decode(part.value, { stream: true });
-          const frames = buffer.split(/\\r?\\n\\r?\\n/);
-          buffer = frames.pop() || "";
-          for (const frame of frames) {
-            const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
-            if (!data) continue;
-            let event: any;
-            try { event = JSON.parse(data); } catch { continue; }
-            if (event.type === "token") {
-              const token = String(event.token || "");
-              draftAnswerRef.current += token;
-              draftTailRef.current += token;
-              let match: RegExpMatchArray | null;
-              while ((match = draftTailRef.current.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
-                const sentence = String(match[1] || "").trim();
-                draftTailRef.current = draftTailRef.current.slice(match[0].length);
-                if (sentence) sendFluxTtsText(sentence);
-              }
-            } else if (event.type === "done") {
-              finalAnswer = String(event.answer || draftAnswerRef.current).trim();
-            } else if (event.type === "error") {
-              throw new Error(String(event.message || "Early voice generation failed."));
-            }
-          }
+          const parsed = parseLiveAiSseChunk(buffer, decoder.decode(part.value, { stream: true }));
+          buffer = parsed.buffer;
+          for (const event of parsed.events) handleEvent(event);
         }
+        for (const event of parseLiveAiSseFinal(buffer)) handleEvent(event);
       } finally {
         try { reader.releaseLock(); } catch {}
       }
@@ -496,8 +492,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       finalAnswer = finalAnswer || draftAnswerRef.current.trim();
       if (!finalAnswer) throw new Error("The early voice response was empty.");
       if (!draftAnswerRef.current.trim()) draftTailRef.current = finalAnswer;
-      const streamedFinal = draftAnswerRef.current.trim().replace(/\\s+/g, " ");
-      if (streamedFinal && finalAnswer.replace(/\\s+/g, " ") !== streamedFinal) {
+      const streamedFinal = normalizeLiveAiText(draftAnswerRef.current);
+      if (streamedFinal && normalizeLiveAiText(finalAnswer) !== streamedFinal) {
         throw new Error("The speculative response changed after streaming began.");
       }
       return finalAnswer;
@@ -511,6 +507,15 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     const voiceSessionId = voiceSessionIdRef.current;
     const chatSessionId = chatSessionIdRef.current;
     if (!content || !voiceSessionId || !chatSessionId) return;
+    const previousTurn = lastVoiceTurnRef.current;
+    const now = Date.now();
+    if (
+      previousTurn &&
+      previousTurn.sessionId === voiceSessionId &&
+      previousTurn.transcript === content &&
+      now - previousTurn.startedAt < 1800
+    ) return;
+    lastVoiceTurnRef.current = { sessionId: voiceSessionId, transcript: content, startedAt: now };
 
     if (!preparedAnswer) {
       stopPlayback();
@@ -584,36 +589,34 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         let finalPayload: any = null;
         let streamError: string | null = null;
         const queueCompleteSentences = (incoming: string) => {
-          sentenceBuffer += incoming;
-          let match: RegExpMatchArray | null;
-          while ((match = sentenceBuffer.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
-            const sentence = String(match[1] || "").trim();
-            sentenceBuffer = sentenceBuffer.slice(match[0].length);
-            if (sentence) sendFluxTtsText(sentence);
+          const split = takeLiveAiSentences(sentenceBuffer + incoming);
+          sentenceBuffer = split.remainder;
+          for (const sentence of split.sentences) sendFluxTtsText(sentence);
+        };
+        const handleEvent = (event: any) => {
+          if (event.type === "token") {
+            const token = String(event.token || "");
+            streamedText += token;
+            queueCompleteSentences(token);
+          } else if (event.type === "done") {
+            finalPayload = event;
+          } else if (event.type === "error") {
+            streamError = String(event.message || "LENORY could not finish the response.");
           }
         };
 
-        while (!controller.signal.aborted) {
-          const part = await reader.read();
-          if (part.done) break;
-          buffer += decoder.decode(part.value, { stream: true });
-          const frames = buffer.split(/\\r?\\n\\r?\\n/);
-          buffer = frames.pop() || "";
-          for (const frame of frames) {
-            const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
-            if (!data) continue;
-            let event: any;
-            try { event = JSON.parse(data); } catch { continue; }
-            if (event.type === "token") {
-              const token = String(event.token || "");
-              streamedText += token;
-              queueCompleteSentences(token);
-            }
-            if (event.type === "done") finalPayload = event;
-            if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
+        try {
+          while (!controller.signal.aborted) {
+            const part = await reader.read();
+            if (part.done) break;
+            const parsed = parseLiveAiSseChunk(buffer, decoder.decode(part.value, { stream: true }));
+            buffer = parsed.buffer;
+            for (const event of parsed.events) handleEvent(event);
           }
+          for (const event of parseLiveAiSseFinal(buffer)) handleEvent(event);
+        } finally {
+          try { reader.releaseLock(); } catch {}
         }
-        try { reader.releaseLock(); } catch {}
         if (controller.signal.aborted || sequence !== turnSequenceRef.current) return;
         if (streamError) throw new Error(streamError);
         answer = String(finalPayload?.message || streamedText).trim();
@@ -748,6 +751,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     setHasGreeted(false);
     setCallDurationSeconds(0);
     setTranscript("");
+    lastVoiceTurnRef.current = null;
 
     let voiceSessionId: string | null = null;
     let ws: WebSocket | null = null;
@@ -768,7 +772,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       mediaStreamRef.current = stream;
-      await refreshOutputDevices();
+      void refreshOutputDevices();
 
       let chatSessionId = opts.sessionId || null;
       if (!chatSessionId) {
@@ -806,8 +810,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       ttsPlaybackStartedAtRef.current = null;
       ttsLastInterruptOffsetRef.current = -1;
       ttsNextPlayTimeRef.current = 0;
+      // Establish TTS and STT upstream sockets concurrently. Previously the
+      // microphone waited for the entire TTS handshake before STT even began.
       ttsReadyRef.current = connectFluxTts(String(ttsTicketData.ticket), voiceSessionId, voiceId);
-      await ttsReadyRef.current;
 
       const wsUrl = new URL("/ws/live-ai-flux", window.location.href);
       wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -816,28 +821,23 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       ws = new WebSocket(wsUrl.toString());
       wsRef.current = ws;
 
-      await new Promise<void>((resolve, reject) => {
+      let sttReady = false;
+      let sttStartupComplete = false;
+      const sttReadyPromise = new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => reject(new Error("Live speech connection timed out. Please try again.")), 15_000);
-        let ready = false;
         ws!.onmessage = (event) => {
           let message: any;
           try { message = JSON.parse(String(event.data)); } catch { return; }
-          if (message?.type === "ready" && !ready) {
-            ready = true;
+          if (message?.type === "ready" && !sttReady) {
+            sttReady = true;
             window.clearTimeout(timeout);
-            try {
-              startMicrophonePipeline(stream, ws!);
-              setVoiceStatus("active");
-              resolve();
-            } catch (err) {
-              reject(err);
-            }
+            resolve();
             return;
           }
           if (message?.type === "error") {
             const detail = String(message.message || "Live speech could not connect.");
             setError(detail);
-            if (!ready) {
+            if (!sttReady || !sttStartupComplete) {
               window.clearTimeout(timeout);
               reject(new Error(detail));
             } else {
@@ -850,7 +850,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             const eventName = String(message.event || "");
             const eventTranscript = String(message.transcript || "").trim();
             if (eventName === "StartOfTurn") {
-              // Flux's own turn boundary is the barge-in signal.
               cancelSpeculativeDraft();
               setTranscript(eventTranscript);
             } else if (eventName === "Update") {
@@ -863,7 +862,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
                 });
               }
             } else if (eventName === "TurnResumed") {
-              // The user continued speaking; discard the speculative answer and audio.
               cancelSpeculativeDraft();
             } else if (eventName === "EndOfTurn") {
               const finalTranscript = eventTranscript;
@@ -908,10 +906,16 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         };
         ws!.onerror = () => {
           window.clearTimeout(timeout);
-          reject(new Error("The live speech connection failed. Please try again."));
+          if (!sttReady) reject(new Error("The live speech connection failed. Please try again."));
+          else if (statusRef.current === "active") {
+            const detail = "The live speech connection failed. Please reconnect.";
+            endVoiceCall();
+            setError(detail);
+            setVoiceStatus("error");
+          }
         };
         ws!.onclose = () => {
-          if (!ready && statusRef.current === "connecting") {
+          if (!sttReady || !sttStartupComplete) {
             window.clearTimeout(timeout);
             reject(new Error("The live speech connection closed before it was ready."));
           } else if (statusRef.current === "active") {
@@ -922,6 +926,11 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           }
         };
       });
+
+      await Promise.all([ttsReadyRef.current, sttReadyPromise]);
+      sttStartupComplete = true;
+      startMicrophonePipeline(stream, ws);
+      setVoiceStatus("active");
     } catch (startError: any) {
       const message = explainApiError(startError, "Could not start Live AI.");
       setError(message);
