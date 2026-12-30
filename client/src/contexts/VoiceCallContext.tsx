@@ -933,7 +933,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       });
 
       await Promise.all([ttsReadyRef.current, sttReadyPromise]);
-      if (sttStartupError || ws.readyState !== WebSocket.OPEN) {
+      if (sttStartupError || ws!.readyState !== WebSocket.OPEN) {
         throw new Error(sttStartupError || "The speech-recognition connection closed before listening started.");
       }
       if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
