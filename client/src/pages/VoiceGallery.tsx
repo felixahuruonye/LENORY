@@ -46,7 +46,7 @@ export default function VoiceGallery() {
 
   const setAsDefault = (voiceId: string, name: string) => {
     setSelectedVoice(voiceId);
-    toast({ title: "Default voice saved", description: `${name} will be used for Read Aloud and Live AI.` });
+    toast({ title: "Default voice saved", description: `${name} will be used for Microsoft Read Aloud.` });
   };
 
   return (
