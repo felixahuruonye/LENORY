@@ -88,7 +88,7 @@ export default function LiveAI() {
             <div className="mt-7 flex w-full max-w-sm flex-col gap-3">
               <div className="rounded-lg border border-input bg-muted/30 px-3 py-3 text-left text-sm">
                 <div className="font-medium">Live speech engine</div>
-                <div className="mt-1 text-xs text-muted-foreground">Deepgram Aura streaming voice</div>
+                <div className="mt-1 text-xs text-muted-foreground">Deepgram Flux TTS voice</div>
               </div>
 
               <label className="mt-2 text-left text-sm font-medium" htmlFor="live-ai-output">Audio output</label>
