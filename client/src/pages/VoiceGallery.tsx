@@ -29,14 +29,14 @@ export default function VoiceGallery() {
     stop();
     setLoadingId(voiceId);
     try {
-      // This uses the same authenticated YarnGPT route as Chat Read Aloud.
+      // This uses the same authenticated Microsoft Speech route as Chat Read Aloud.
       // There is intentionally no local or browser-speech fallback.
       await speak(sample, voiceId);
       setPlayingId(voiceId);
     } catch (error: any) {
       toast({
         title: "Nigerian voice unavailable",
-        description: error?.message || "YarnGPT could not generate this voice sample.",
+        description: error?.message || "Microsoft Speech could not generate this voice sample.",
         variant: "destructive",
       });
     } finally {
@@ -76,7 +76,7 @@ export default function VoiceGallery() {
             </div>
             <div>
               <h2 className="font-bold text-lg">Nigerian voices</h2>
-              <p className="text-sm text-muted-foreground">All test samples are sent to YarnGPT. No local or browser speech fallback.</p>
+              <p className="text-sm text-muted-foreground">Voice previews use Microsoft Azure Speech with Nigerian English voices.</p>
             </div>
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
