@@ -812,7 +812,17 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       ttsNextPlayTimeRef.current = 0;
       // Establish TTS and STT upstream sockets concurrently. Previously the
       // microphone waited for the entire TTS handshake before STT even began.
-      ttsReadyRef.current = connectFluxTts(String(ttsTicketData.ticket), voiceSessionId, voiceId);
+      const ttsConnectionPromise = connectFluxTts(String(ttsTicketData.ticket), voiceSessionId, voiceId);
+      ttsReadyRef.current = ttsConnectionPromise;
+      // TTS warms up in parallel, but must not hold the microphone hostage.
+      // processVoiceTurn awaits this same promise before sending speech.
+      void ttsConnectionPromise.catch((ttsError: any) => {
+        const detail = String(ttsError?.message || "Streamed voice output could not connect.").slice(0, 200);
+        setError(detail);
+        if (statusRef.current === "active") {
+          toast({ title: "Live AI speech output", description: detail, variant: "destructive" });
+        }
+      });
 
       const wsUrl = new URL("/ws/live-ai-flux", window.location.href);
       wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -932,12 +942,11 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         };
       });
 
-      await Promise.all([ttsReadyRef.current, sttReadyPromise]);
+      // The user can start speaking as soon as STT is ready. Do not make
+      // initial call startup wait for the separate TTS upstream handshake.
+      await sttReadyPromise;
       if (sttStartupError || ws!.readyState !== WebSocket.OPEN) {
         throw new Error(sttStartupError || "The speech-recognition connection closed before listening started.");
-      }
-      if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
-        throw new Error("The streamed voice output connection closed before listening started.");
       }
       sttStartupComplete = true;
       startMicrophonePipeline(stream, ws!);
