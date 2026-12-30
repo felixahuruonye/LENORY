@@ -191,6 +191,7 @@ function getGitHubAuthUrl(userId: string): string {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  const liveAiDrafts = new Map<string, { sessionId: string; chatSessionId: string; transcript: string; answer: string; expiresAt: number }>();
   const requireProEntitlement = async (req: any, res: Response, next: NextFunction) => {
     try {
       const user: any = await storage.getUser(req.userId);
@@ -3376,7 +3377,9 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         isCancelled: () => clientGone || controller.signal.aborted,
         abortSignal: controller.signal,
       });
-      if (!clientGone && !controller.signal.aborted) {
+      if (!clientGone && !controller.signal.aborted && result.answer?.trim()) {
+        const draftKey = String(req.userId) + ":" + sessionId + ":" + chatSessionId;
+        liveAiDrafts.set(draftKey, { sessionId, chatSessionId, transcript, answer: result.answer.trim(), expiresAt: Date.now() + 45000 });
         send({ type: "done", answer: result.answer, cancelled: !!result.cancelled });
         res.end();
       }
@@ -3408,6 +3411,11 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!voiceSession) return res.status(403).json({ error: "VOICE_SESSION_FORBIDDEN" });
       const chatSession: any = await storage.getChatSession(chatSessionId);
       if (!chatSession || String(chatSession.userId || "") !== String(req.userId)) return res.status(403).json({ error: "CHAT_SESSION_FORBIDDEN" });
+      const draftKey = String(req.userId) + ":" + sessionId + ":" + chatSessionId;
+      const preparedDraft = liveAiDrafts.get(draftKey);
+      if (!preparedDraft || preparedDraft.expiresAt < Date.now() || preparedDraft.transcript !== transcript || preparedDraft.answer !== answer) {
+        return res.status(409).json({ error: "DRAFT_NOT_FOUND", message: "The prepared voice response expired or no longer matches this turn." });
+      }
       const { data: existing, error: existingError } = await supabaseAdmin.from("live_ai_turns")
         .select("turn_id").eq("session_id", sessionId).eq("user_id", req.userId).eq("turn_id", turnId).maybeSingle();
       if (existingError) throw existingError;
@@ -3421,6 +3429,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         answer_hash: createHash("sha256").update(answer).digest("hex"),
       });
       if (insertError) throw insertError;
+      liveAiDrafts.delete(draftKey);
       return res.json({ success: true, voiceTurnProcessed: true });
     } catch (error) {
       logAdminError("live-ai-draft-commit", error);
