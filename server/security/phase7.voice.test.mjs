@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings, appSource, heySource, liveAiSse, liveAiAudio] = await Promise.all([
+const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings, appSource, heySource, liveAiSse, liveAiAudio, aiRouter] = await Promise.all([
   readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
@@ -19,6 +19,7 @@ const [proxy, routes, context, livePage, migration, readAloud, gallery, queryCli
   readFile(new URL("client/src/components/HeyLenoryButton.tsx", root), "utf8"),
   readFile(new URL("client/src/lib/liveAiSse.ts", root), "utf8"),
   readFile(new URL("client/src/lib/liveAiAudio.ts", root), "utf8"),
+  readFile(new URL("server/aiRouter.ts", root), "utf8"),
 ]);
 
 describe("Phase 7 Live AI provider, security and billing contracts", () => {
@@ -122,6 +123,11 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
 
   it("keeps the silence tail short enough for responsive turn detection", () => {
     assert.ok(liveAiAudio.includes("LIVE_AI_SILENCE_TAIL_MS = 1800"));
+  });
+
+  it("routes ordinary Live AI voice turns away from the rate-limited OSS20 model first", () => {
+    assert.ok(aiRouter.includes("? (heavy ? [OSS120, QWEN, OSS20] : [QWEN, OSS20, OSS120])"));
+    assert.ok(aiRouter.includes("preferGroq ? (heavy ? 1400 : 512) : undefined"));
   });
 
   it("treats duplicate completed voice-turn records as idempotent", () => {
