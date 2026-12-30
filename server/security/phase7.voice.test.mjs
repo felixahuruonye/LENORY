@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
-const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings, appSource, heySource] = await Promise.all([
+const [proxy, routes, context, livePage, migration, readAloud, gallery, queryClient, storage, voiceCatalog, settings, appSource, heySource, liveAiSse, liveAiAudio] = await Promise.all([
   readFile(new URL("server/liveAiFlux.ts", root), "utf8"),
   readFile(new URL("server/routes.ts", root), "utf8"),
   readFile(new URL("client/src/contexts/VoiceCallContext.tsx", root), "utf8"),
@@ -17,6 +17,8 @@ const [proxy, routes, context, livePage, migration, readAloud, gallery, queryCli
   readFile(new URL("client/src/pages/SettingsPanel.tsx", root), "utf8"),
   readFile(new URL("client/src/App.tsx", root), "utf8"),
   readFile(new URL("client/src/components/HeyLenoryButton.tsx", root), "utf8"),
+  readFile(new URL("client/src/lib/liveAiSse.ts", root), "utf8"),
+  readFile(new URL("client/src/lib/liveAiAudio.ts", root), "utf8"),
 ]);
 
 describe("Phase 7 Live AI provider, security and billing contracts", () => {
@@ -102,6 +104,30 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.ok(heySource.includes("hey\\s+lenor"));
     assert.ok(livePage.toLowerCase().includes("end the call"));
     assert.ok(appSource.includes("HeyLenoryButton"));
+  });
+
+  it("reads Live AI SSE tokens and starts TTS from complete streamed sentences", () => {
+    assert.ok(context.includes("parseLiveAiSseChunk"));
+    assert.ok(context.includes("parseLiveAiSseFinal"));
+    assert.ok(context.includes("takeLiveAiSentences"));
+    assert.ok(liveAiSse.includes("split(/\\\\r?\\\\n\\\\r?\\\\n/)"));
+    assert.ok(liveAiSse.includes("JSON.parse(data)"));
+  });
+
+  it("starts TTS and STT connections concurrently and avoids blocking on audio-device enumeration", () => {
+    assert.ok(context.includes("await Promise.all([ttsReadyRef.current, sttReadyPromise])"));
+    assert.ok(context.includes("void refreshOutputDevices()"));
+    assert.doesNotMatch(context, /await ttsReadyRef\.current;[\s\S]{0,180}new WebSocket/);
+  });
+
+  it("keeps the silence tail short enough for responsive turn detection", () => {
+    assert.ok(liveAiAudio.includes("LIVE_AI_SILENCE_TAIL_MS = 1800"));
+  });
+
+  it("treats duplicate completed voice-turn records as idempotent", () => {
+    assert.ok(routes.includes('code || "") === "23505"'));
+    assert.ok(routes.includes('select("answer_hash, answer_chars")'));
+    assert.ok(routes.includes("existingTurn.answer_hash !== answerHash"));
   });
 
   it("does not expose the retired YarnGPT route in active Read Aloud or Live AI clients", () => {
