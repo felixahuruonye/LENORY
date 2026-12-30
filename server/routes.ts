@@ -72,6 +72,7 @@ import { registerClassroomRoutes } from "./classroom/routes";
 
 // ── Multer setup ONCE at the top ────────────────────────────────────────────
 const uploadMulter = multer({ storage: multer.memoryStorage() });
+const liveAiWhisperUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
 
 // ── EXAM BOOKLET MODE ────────────────────────────────────────────────────────
 // Added on top of the existing RESPONSE RULES / MATH FORMATTING sections
@@ -3295,7 +3296,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   });
 
   // Transcribe one completed utterance with Groq Whisper. Audio never leaves the server except to Groq.
-  app.post('/api/live-ai/transcribe', supabaseAuth, uploadMulter.single("audio"), async (req: any, res: Response) => {
+  app.post('/api/live-ai/transcribe', supabaseAuth, liveAiWhisperUpload.single("audio"), async (req: any, res: Response) => {
     try {
       if (!supabaseAdmin) return res.status(503).json({ message: "Live AI authentication is unavailable." });
       if (!process.env.GROQ_API_KEY) return res.status(503).json({ message: "Groq speech recognition is not configured yet." });
