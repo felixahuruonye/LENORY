@@ -1349,6 +1349,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
         }
         const normalizedVoiceAnswer = aiResponse.trim();
         const answerHash = createHash("sha256").update(normalizedVoiceAnswer).digest("hex");
+        let duplicateVoiceTurnRecord = false;
         const { error: voiceTurnRecordError } = await supabaseAdmin.from("live_ai_turns").insert({
           session_id: liveAiSessionId,
           user_id: userId,
@@ -1378,6 +1379,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
               throw new Error("The voice reply could not be recorded safely. Please retry the turn.");
             }
             liveAiVoiceTurnProcessed = true;
+            duplicateVoiceTurnRecord = true;
           } else {
             logAdminError("live-ai-turn-record", voiceTurnRecordError);
             throw new Error("The voice reply could not be recorded safely. Please retry the turn.");
@@ -1388,7 +1390,7 @@ Please try again. Your selected mode is still available unless Admin → Provide
       }
 
       let assistantAlreadyPersisted = false;
-      if (liveAiVoiceMode && sessionId && liveAiVoiceTurnProcessed) {
+      if (duplicateVoiceTurnRecord && liveAiVoiceMode && sessionId && liveAiVoiceTurnProcessed) {
         try {
           const recentMessages = await storage.getChatMessagesBySession(sessionId, 12);
           for (let i = 0; i < recentMessages.length - 1; i++) {
