@@ -5,7 +5,7 @@ import {
 } from "react";
 import { apiRequest, getAuthHeaders, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { getLiveAiSilenceTailBlocks } from "@/lib/liveAiAudio";
+import { getLiveAiSilenceTailBlocks, LIVE_AI_SILENCE_TAIL_MS } from "@/lib/liveAiAudio";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 import { getLiveAiVoiceCommand } from "@/lib/liveAiCommands";
 import { normalizeLiveAiText, parseLiveAiSseChunk, parseLiveAiSseFinal, takeLiveAiSentences } from "@/lib/liveAiSse";
@@ -40,7 +40,7 @@ const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const SAMPLE_RATE = 16000;
 const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
 const VOICE_RMS_THRESHOLD = 0.008;
-const SILENCE_TAIL_MS = 4500;
+const SILENCE_TAIL_MS = LIVE_AI_SILENCE_TAIL_MS;
 
 function explainApiError(error: unknown, fallback: string): string {
   const raw = String((error as any)?.message || error || "");
