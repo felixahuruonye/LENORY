@@ -479,6 +479,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (controller.signal.aborted) throw new DOMException("Draft cancelled", "AbortError");
       finalAnswer = finalAnswer || draftAnswerRef.current.trim();
       if (!finalAnswer) throw new Error("The early voice response was empty.");
+      if (!draftAnswerRef.current.trim()) draftTailRef.current = finalAnswer;
       const streamedFinal = draftAnswerRef.current.trim().replace(/\\s+/g, " ");
       if (streamedFinal && finalAnswer.replace(/\\s+/g, " ") !== streamedFinal) {
         throw new Error("The speculative response changed after streaming began.");
