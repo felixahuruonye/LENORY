@@ -18,6 +18,7 @@ describe("Microsoft Azure Nigerian speech", () => {
 
   it("caps synthesis input length", () => {
     const ssml = buildAzureSpeechSsml("x".repeat(13000), "en-NG-AbeoNeural");
-    assert.equal((ssml.match(/x/g) || []).length, 12000);
+    assert.ok(ssml.includes(`>${"x".repeat(12000)}</voice>`));
+    assert.ok(!ssml.includes(`>${"x".repeat(12001)}</voice>`));
   });
 });
