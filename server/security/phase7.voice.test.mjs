@@ -41,37 +41,34 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.ok(proxy.includes("activeByUser"));
   });
 
-  it("uses Deepgram Aura as Live AI TTS and Azure as Nigerian fallback", () => {
+  it("uses Deepgram Flux TTS for Live AI and Read Aloud with no Azure or Aura fallback", () => {
     const start = routes.indexOf("app.post('/api/live-ai/speak'");
     const end = routes.indexOf("app.post('/api/live-ai/document-upload'", start);
     const speak = routes.slice(start, end);
-    assert.ok(speak.includes("api.deepgram.com/v1/speak"));
-    assert.ok(speak.includes("aura-2-thalia-en"));
-    assert.ok(speak.includes("AZURE_SPEECH_KEY"));
-    assert.ok(speak.includes("AZURE_SPEECH_REGION"));
-    assert.ok(speak.includes("buildAzureSpeechSsml"));
-    assert.doesNotMatch(speak, /yarngpt/i);
-  });
+    assert.ok(speak.includes("buildDeepgramFluxTtsUrl(req.body?.voice)"));
+    assert.ok(speak.includes("process.env.DEEPGRAM_API_KEY"));
+    assert.doesNotMatch(speak, /azure|aura|yarngpt/i);
 
-  it("uses Microsoft Azure for Read Aloud with idempotent billing and non-empty audio checks", () => {
-    const start = routes.indexOf("app.post('/api/tts/azure'");
-    const end = routes.indexOf("// ─── ELEVENLABS TTS", start);
-    const azure = routes.slice(start, end);
-    assert.ok(start >= 0 && end > start);
-    assert.ok(azure.includes("AZURE_SPEECH_KEY"));
-    assert.ok(azure.includes("AZURE_SPEECH_REGION"));
-    assert.ok(azure.includes('req.get("Idempotency-Key")'));
-    assert.ok(azure.includes('eq("reference", walletReference)'));
-    assert.ok(azure.includes("audio.byteLength"));
-    assert.ok(readAloud.includes('"/api/tts/azure"'));
+    const readStart = routes.indexOf("app.post('/api/tts/deepgram'");
+    const readEnd = routes.indexOf("// ─── ELEVENLABS TTS", readStart);
+    const readRoute = routes.slice(readStart, readEnd);
+    assert.ok(readStart >= 0 && readEnd > readStart);
+    assert.ok(readRoute.includes("buildDeepgramFluxTtsUrl(voice)"));
+    assert.ok(readRoute.includes('req.get("Idempotency-Key")'));
+    assert.ok(readRoute.includes('eq("reference", walletReference)'));
+    assert.ok(readRoute.includes("audio.byteLength"));
+    assert.ok(readAloud.includes('"/api/tts/deepgram"'));
     assert.ok(gallery.includes("await speak(sample, voiceId)"));
+    assert.doesNotMatch(readRoute, /azure|aura/i);
   });
 
-  it("keeps Nigerian Azure voice choices allow-listed", () => {
-    assert.ok(voiceCatalog.includes("en-NG-EzinneNeural"));
-    assert.ok(voiceCatalog.includes("en-NG-AbeoNeural"));
+  it("keeps only valid Deepgram Flux TTS Yoruba and Hausa English voice IDs", () => {
+    assert.ok(voiceCatalog.includes("flux-bukola-en"));
+    assert.ok(voiceCatalog.includes("flux-tobi-en"));
+    assert.ok(voiceCatalog.includes("flux-aisha-en"));
+    assert.ok(voiceCatalog.includes("flux-omar-en"));
     assert.ok(voiceCatalog.includes("resolveNigerianVoiceId"));
-    assert.doesNotMatch(voiceCatalog, /YarnGPT/i);
+    assert.doesNotMatch(voiceCatalog, /azure|aura|YarnGPT/i);
   });
 
   it("preserves processed-turn ownership and charges only after first audio bytes", () => {
@@ -103,6 +100,6 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.doesNotMatch(context, /yarngpt/i);
     assert.doesNotMatch(gallery, /yarngpt/i);
     assert.ok(queryClient.includes("extraHeaders: Record<string, string> = {}"));
-    assert.ok(settings.includes("Microsoft Speech"));
+    assert.ok(settings.includes("Deepgram Flux TTS"));
   });
 });
