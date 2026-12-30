@@ -1,8 +1,10 @@
-export const DEFAULT_NIGERIAN_VOICE_ID = "en-NG-EzinneNeural";
+export const DEFAULT_NIGERIAN_VOICE_ID = "flux-bukola-en";
 
 export const NIGERIAN_VOICES = [
-  { id: "en-NG-EzinneNeural", name: "Ezinne", description: "Clear, warm Nigerian English", accent: "Nigerian English", language: "en-NG", gender: "female", sample: "Hello, I am Ezinne, your LENORY reading voice. I am ready to help you learn." },
-  { id: "en-NG-AbeoNeural", name: "Abeo", description: "Natural Nigerian English voice", accent: "Nigerian English", language: "en-NG", gender: "male", sample: "Welcome back. I will read this clearly and guide you through the lesson one step at a time." },
+  { id: "flux-bukola-en", name: "Bukola", description: "Clear English with a Yoruba accent", accent: "Yoruba-accented English", language: "en", gender: "female", sample: "Hello, I am Bukola, your LENORY reading voice. I am ready to help you learn." },
+  { id: "flux-tobi-en", name: "Tobi", description: "Natural English with a Yoruba accent", accent: "Yoruba-accented English", language: "en", gender: "male", sample: "Welcome back. I will read this clearly and guide you through the lesson one step at a time." },
+  { id: "flux-aisha-en", name: "Aisha", description: "Clear English with a Hausa accent", accent: "Hausa-accented English", language: "en", gender: "female", sample: "Hello, I am Aisha, your LENORY reading voice. Let us work through this lesson together." },
+  { id: "flux-omar-en", name: "Omar", description: "Natural English with a Hausa accent", accent: "Hausa-accented English", language: "en", gender: "male", sample: "Welcome back. I will explain each step clearly and help you understand the topic." },
 ] as const;
 
 export type NigerianVoiceId = (typeof NIGERIAN_VOICES)[number]["id"];
