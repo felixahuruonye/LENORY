@@ -357,6 +357,127 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+
+  const connectFluxTts = useCallback((ticket: string, sessionId: string, voice: string) => new Promise<void>((resolve, reject) => {
+    const url = new URL("/ws/live-ai-flux", window.location.href);
+    url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("ticket", ticket);
+    url.searchParams.set("sessionId", sessionId);
+    url.searchParams.set("mode", "tts");
+    url.searchParams.set("voice", voice);
+    const socket = new WebSocket(url.toString());
+    socket.binaryType = "arraybuffer";
+    ttsWsRef.current = socket;
+    let ready = false;
+    const timeout = window.setTimeout(() => {
+      if (!ready) {
+        try { socket.close(); } catch {}
+        reject(new Error("Live speech output timed out while connecting."));
+      }
+    }, 12000);
+
+    const playPcm = async (raw: ArrayBuffer) => {
+      if (!raw.byteLength || raw.byteLength < 2) return;
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextCtor) throw new Error("This browser cannot play streamed voice audio.");
+      let context = ttsAudioContextRef.current;
+      if (!context || context.state === "closed") {
+        context = new AudioContextCtor({ sampleRate: 24000 });
+        ttsAudioContextRef.current = context;
+        const sinkContext = context as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+        if (sinkContext.setSinkId && selectedOutputDeviceRef.current !== "default") {
+          try { await sinkContext.setSinkId(selectedOutputDeviceRef.current); } catch {}
+        }
+      }
+      if (context.state === "suspended") await context.resume();
+      const samples = new Int16Array(raw, 0, Math.floor(raw.byteLength / 2));
+      const audioBuffer = context.createBuffer(1, samples.length, 24000);
+      const channel = audioBuffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / (samples[i] < 0 ? 32768 : 32767);
+      const source = context.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(context.destination);
+      const startAt = Math.max(context.currentTime + 0.025, ttsNextPlayTimeRef.current);
+      ttsNextPlayTimeRef.current = startAt + audioBuffer.duration;
+      ttsSourcesRef.current.add(source);
+      source.onended = () => {
+        ttsSourcesRef.current.delete(source);
+        if (ttsSourcesRef.current.size === 0 && context.currentTime >= ttsNextPlayTimeRef.current - 0.08) setIsSpeaking(false);
+      };
+      ttsHasAudioRef.current = true;
+      if (ttsFirstAudioResolveRef.current) {
+        ttsFirstAudioResolveRef.current(true);
+        ttsFirstAudioResolveRef.current = null;
+      }
+      setIsSpeaking(true);
+      source.start(startAt);
+    };
+
+    socket.onmessage = (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        void playPcm(event.data).catch((e) => setError(String(e?.message || "Could not play streamed voice audio.")));
+        return;
+      }
+      if (event.data instanceof Blob) {
+        void event.data.arrayBuffer().then(playPcm).catch(() => {});
+        return;
+      }
+      let message: any;
+      try { message = JSON.parse(String(event.data)); } catch { return; }
+      if (message?.type === "ready" && !ready) {
+        ready = true;
+        window.clearTimeout(timeout);
+        resolve();
+      } else if (message?.type === "error") {
+        const detail = String(message.message || "Flux speech output failed.");
+        if (!ready) {
+          window.clearTimeout(timeout);
+          reject(new Error(detail));
+        } else {
+          setError(detail);
+        }
+      }
+    };
+    socket.onerror = () => {
+      window.clearTimeout(timeout);
+      if (!ready) reject(new Error("Could not connect to streamed voice output."));
+    };
+    socket.onclose = () => {
+      if (!ready) {
+        window.clearTimeout(timeout);
+        reject(new Error("Streamed voice output closed before it was ready."));
+      }
+    };
+  }), []);
+
+  const sendFluxTtsText = useCallback((text: string) => {
+    const cleaned = String(text || "").trim();
+    const socket = ttsWsRef.current;
+    if (!cleaned || !socket || socket.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ type: "Speak", text: cleaned }));
+    return true;
+  }, []);
+
+  const flushFluxTts = useCallback(() => {
+    const socket = ttsWsRef.current;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "Flush" }));
+  }, []);
+
+  const waitForFluxAudio = useCallback((signal: AbortSignal, timeoutMs = 10000) => {
+    if (ttsHasAudioRef.current) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => {
+      if (signal.aborted) return resolve(false);
+      const done = (value: boolean) => {
+        window.clearTimeout(timer);
+        if (ttsFirstAudioResolveRef.current === done) ttsFirstAudioResolveRef.current = null;
+        resolve(value);
+      };
+      const timer = window.setTimeout(() => done(false), timeoutMs);
+      ttsFirstAudioResolveRef.current = done;
+      signal.addEventListener("abort", () => done(false), { once: true });
+    });
+  }, []);
+
   const processVoiceTurn = useCallback(async (spokenText: string) => {
     const content = spokenText.trim();
     const voiceSessionId = voiceSessionIdRef.current;
