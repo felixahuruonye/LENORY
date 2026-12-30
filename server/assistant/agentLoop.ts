@@ -49,6 +49,8 @@ export interface AgentInput {
   deferStreaming?: boolean;
   /** Prefer Groq-first streaming for the Live AI voice pipeline. */
   voiceMode?: boolean;
+  /** Force native streaming for a cancellable speculative voice draft. */
+  speculative?: boolean;
 }
 export interface AgentResult {
   answer: string;
@@ -306,13 +308,14 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
       // Ordinary text questions should stream even when auto-mode retains passive tools
       // (web_search / memory_search / kb_search). Only genuine tool intents use the
       // non-streaming tool-calling path so browser/file/image/search still work.
-      const toolIntentLikely =
+      const toolIntentLikely = !input.speculative && (
         forceDiagram ||
         forceImage ||
         BROWSER_INTENT.test(lastUser) ||
         HEAVY_INTENT.test(lastUser) ||
         TOOLISH.test(lastUser) ||
-        defs.some((d) => d.intent && d.intent.test(lastUser));
+        defs.some((d) => d.intent && d.intent.test(lastUser))
+      );
       // After tools have already run this turn, stay on the tool path so multi-step
       // agent loops can continue calling tools with a complete tool_calls payload.
       const preferNativeStream =
