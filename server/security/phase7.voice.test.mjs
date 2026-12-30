@@ -49,7 +49,7 @@ describe("Live AI Groq Whisper STT provider contracts", () => {
   });
 
   it("captures low-volume microphone speech and sends WAV audio to Whisper", () => {
-    assert.ok(context.includes("VOICE_RMS_THRESHOLD = 0.0025"));
+    assert.ok(context.includes("VOICE_RMS_THRESHOLD = 0.0018"));
     assert.ok(context.includes("encodePcm16Wav(samples, SAMPLE_RATE)"));
     assert.ok(context.includes('apiRequest("POST", "/api/live-ai/transcribe", form)'));
     assert.ok(audio.includes('write(0, "RIFF")'));
