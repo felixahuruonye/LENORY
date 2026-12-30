@@ -17,7 +17,7 @@
     "test:privacy": "tsx --test server/security/sensitiveGateway.test.ts",
     "test:svg": "tsx --test server/assistant/tools/svgDiagram.test.ts",
     "test:payments": "tsx --test server/paystack.test.ts",
-    "test:live-ai": "tsx --test server/liveAiFlux.test.ts server/deepgramTts.test.ts server/security/phase7.voice.test.mjs client/src/lib/liveAiAudio.test.ts client/src/lib/liveAiCommands.test.ts"
+    "test:live-ai": "tsx --test server/liveAiFlux.test.ts server/deepgramTts.test.ts server/security/phase7.voice.test.mjs client/src/lib/liveAiAudio.test.ts client/src/lib/liveAiSse.test.ts client/src/lib/liveAiCommands.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.0.0",

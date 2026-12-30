@@ -57,6 +57,7 @@ export function attachLiveAiFluxProxy(
     const sessionId = (url.searchParams.get("sessionId") || "").trim();
     const mode = url.searchParams.get("mode") === "tts" ? "tts" : "stt";
     const voice = resolveNigerianVoiceId(url.searchParams.get("voice"));
+    const connectionStartedAt = Date.now();
     const identity = options.verifyTicket(ticket);
     const connectionKey = identity?.userId ? String(identity.userId) + ":" + mode : "";
 
@@ -111,6 +112,7 @@ export function attachLiveAiFluxProxy(
         });
 
         upstream.once("open", () => {
+          console.info(`[live-ai-flux] upstream ready mode=${mode} connect_ms=${Date.now() - connectionStartedAt}`);
           if (client.readyState !== WebSocket.OPEN) {
             closeSocket(upstream);
             return;
@@ -136,7 +138,7 @@ export function attachLiveAiFluxProxy(
         });
 
         upstream.once("error", (error) => {
-          console.warn("[live-ai-flux] Deepgram connection error:", String(error?.message || error).slice(0, 160));
+          console.warn(`[live-ai-flux] Deepgram error mode=${mode} after_ms=${Date.now() - connectionStartedAt}:`, String(error?.message || error).slice(0, 160));
           if (client.readyState === WebSocket.OPEN) {
             try { client.send(JSON.stringify({ type: "error", code: "DEEPGRAM_CONNECTION_FAILED", message: "Could not connect to live speech recognition. Please try again." })); } catch {}
           }
@@ -144,7 +146,8 @@ export function attachLiveAiFluxProxy(
           cleanup();
         });
 
-        upstream.once("close", (code) => {
+        upstream.once("close", (code, reason) => {
+          console.info(`[live-ai-flux] upstream closed mode=${mode} code=${code} reason=${String(reason || "").slice(0, 80)}`);
           if (client.readyState === WebSocket.OPEN) {
             try { client.send(JSON.stringify({ type: "provider_closed", code })); } catch {}
             closeSocket(client, 1011, "Speech recognition disconnected");

@@ -5,9 +5,10 @@ import {
 } from "react";
 import { apiRequest, getAuthHeaders, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { getLiveAiSilenceTailBlocks } from "@/lib/liveAiAudio";
+import { getLiveAiSilenceTailBlocks, LIVE_AI_SILENCE_TAIL_MS } from "@/lib/liveAiAudio";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 import { getLiveAiVoiceCommand } from "@/lib/liveAiCommands";
+import { normalizeLiveAiText, parseLiveAiSseChunk, parseLiveAiSseFinal, takeLiveAiSentences } from "@/lib/liveAiSse";
 
 type VoiceStatus = "idle" | "connecting" | "active" | "error";
 
@@ -39,7 +40,7 @@ const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const SAMPLE_RATE = 16000;
 const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
 const VOICE_RMS_THRESHOLD = 0.008;
-const SILENCE_TAIL_MS = 4500;
+const SILENCE_TAIL_MS = LIVE_AI_SILENCE_TAIL_MS;
 
 function explainApiError(error: unknown, fallback: string): string {
   const raw = String((error as any)?.message || error || "");
@@ -101,6 +102,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const ttsReadyRef = useRef<Promise<void> | null>(null);
   const ttsPlaybackEnabledRef = useRef(true);
   const ttsBufferedPcmRef = useRef<ArrayBuffer[]>([]);
+  const ttsPendingTextRef = useRef<string[]>([]);
+  const ttsFlushRequestedRef = useRef(false);
   const flushTtsBufferRef = useRef<(() => void) | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
   const draftTranscriptRef = useRef("");
@@ -119,6 +122,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const playbackUrlRef = useRef<string | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
   const turnSequenceRef = useRef(0);
+  const lastVoiceTurnRef = useRef<{ sessionId: string; transcript: string; startedAt: number } | null>(null);
   const pendingContextRef = useRef("");
   const pendingPcmRef = useRef<number[]>([]);
   const silenceTailRef = useRef(0);
@@ -363,6 +367,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (message?.type === "ready" && !ready) {
         ready = true;
         window.clearTimeout(timeout);
+        // Send any first sentences that arrived while TTS was still opening.
+        for (const pendingText of ttsPendingTextRef.current.splice(0)) {
+          socket.send(JSON.stringify({ type: "Speak", text: pendingText + " " }));
+        }
+        if (ttsFlushRequestedRef.current) {
+          socket.send(JSON.stringify({ type: "Flush" }));
+          ttsFlushRequestedRef.current = false;
+        }
         resolve();
       } else if (message?.type === "SpeechInterrupted") {
         const spoken = String(message.text_spoken || "").trim();
@@ -392,7 +404,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const sendFluxTtsText = useCallback((text: string) => {
     const cleaned = String(text || "").trim();
     const socket = ttsWsRef.current;
-    if (!cleaned || !socket || socket.readyState !== WebSocket.OPEN) return false;
+    if (!cleaned) return false;
+    if (!socket || socket.readyState === WebSocket.CONNECTING) {
+      ttsPendingTextRef.current.push(cleaned);
+      return true;
+    }
+    if (socket.readyState !== WebSocket.OPEN) return false;
     // Flux concatenates Speak messages verbatim; preserve sentence spacing across chunks.
     socket.send(JSON.stringify({ type: "Speak", text: cleaned + " " }));
     return true;
@@ -400,7 +417,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
   const flushFluxTts = useCallback(() => {
     const socket = ttsWsRef.current;
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "Flush" }));
+    if (socket?.readyState === WebSocket.OPEN) {
+      for (const pendingText of ttsPendingTextRef.current.splice(0)) {
+        socket.send(JSON.stringify({ type: "Speak", text: pendingText + " " }));
+      }
+      socket.send(JSON.stringify({ type: "Flush" }));
+    } else if (socket?.readyState === WebSocket.CONNECTING) {
+      ttsFlushRequestedRef.current = true;
+    }
   }, []);
 
   const waitForFluxAudio = useCallback((signal: AbortSignal, timeoutMs = 10000) => {
@@ -429,6 +453,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     stopPlayback();
     ttsPlaybackEnabledRef.current = true;
     ttsBufferedPcmRef.current = [];
+    ttsPendingTextRef.current = [];
+    ttsFlushRequestedRef.current = false;
   }, [stopPlayback]);
 
   const startSpeculativeDraft = useCallback((transcript: string) => {
@@ -447,7 +473,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     draftAbortRef.current = controller;
     const promise = (async () => {
-      if (ttsReadyRef.current) await ttsReadyRef.current;
+      // Begin model generation immediately; the TTS queue will hold sentence
+      // chunks until the parallel speech-output connection becomes ready.
       const response = await fetch("/api/live-ai/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
@@ -460,35 +487,29 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       const decoder = new TextDecoder();
       let buffer = "";
       let finalAnswer = "";
+      const handleEvent = (event: any) => {
+        if (event.type === "token") {
+          const token = String(event.token || "");
+          draftAnswerRef.current += token;
+          draftTailRef.current += token;
+          const split = takeLiveAiSentences(draftTailRef.current);
+          draftTailRef.current = split.remainder;
+          for (const sentence of split.sentences) sendFluxTtsText(sentence);
+        } else if (event.type === "done") {
+          finalAnswer = String(event.answer || draftAnswerRef.current).trim();
+        } else if (event.type === "error") {
+          throw new Error(String(event.message || "Early voice generation failed."));
+        }
+      };
       try {
         while (!controller.signal.aborted) {
           const part = await reader.read();
           if (part.done) break;
-          buffer += decoder.decode(part.value, { stream: true });
-          const frames = buffer.split(/\\r?\\n\\r?\\n/);
-          buffer = frames.pop() || "";
-          for (const frame of frames) {
-            const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
-            if (!data) continue;
-            let event: any;
-            try { event = JSON.parse(data); } catch { continue; }
-            if (event.type === "token") {
-              const token = String(event.token || "");
-              draftAnswerRef.current += token;
-              draftTailRef.current += token;
-              let match: RegExpMatchArray | null;
-              while ((match = draftTailRef.current.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
-                const sentence = String(match[1] || "").trim();
-                draftTailRef.current = draftTailRef.current.slice(match[0].length);
-                if (sentence) sendFluxTtsText(sentence);
-              }
-            } else if (event.type === "done") {
-              finalAnswer = String(event.answer || draftAnswerRef.current).trim();
-            } else if (event.type === "error") {
-              throw new Error(String(event.message || "Early voice generation failed."));
-            }
-          }
+          const parsed = parseLiveAiSseChunk(buffer, decoder.decode(part.value, { stream: true }));
+          buffer = parsed.buffer;
+          for (const event of parsed.events) handleEvent(event);
         }
+        for (const event of parseLiveAiSseFinal(buffer)) handleEvent(event);
       } finally {
         try { reader.releaseLock(); } catch {}
       }
@@ -496,8 +517,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       finalAnswer = finalAnswer || draftAnswerRef.current.trim();
       if (!finalAnswer) throw new Error("The early voice response was empty.");
       if (!draftAnswerRef.current.trim()) draftTailRef.current = finalAnswer;
-      const streamedFinal = draftAnswerRef.current.trim().replace(/\\s+/g, " ");
-      if (streamedFinal && finalAnswer.replace(/\\s+/g, " ") !== streamedFinal) {
+      const streamedFinal = normalizeLiveAiText(draftAnswerRef.current);
+      if (streamedFinal && normalizeLiveAiText(finalAnswer) !== streamedFinal) {
         throw new Error("The speculative response changed after streaming began.");
       }
       return finalAnswer;
@@ -511,6 +532,15 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     const voiceSessionId = voiceSessionIdRef.current;
     const chatSessionId = chatSessionIdRef.current;
     if (!content || !voiceSessionId || !chatSessionId) return;
+    const previousTurn = lastVoiceTurnRef.current;
+    const now = Date.now();
+    if (
+      previousTurn &&
+      previousTurn.sessionId === voiceSessionId &&
+      previousTurn.transcript === content &&
+      now - previousTurn.startedAt < 1800
+    ) return;
+    lastVoiceTurnRef.current = { sessionId: voiceSessionId, transcript: content, startedAt: now };
 
     if (!preparedAnswer) {
       stopPlayback();
@@ -526,13 +556,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     pendingContextRef.current = "";
 
     try {
-      if (ttsReadyRef.current) await ttsReadyRef.current;
-      if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
-        throw new Error("Live speech output is disconnected. Please reconnect.");
-      }
-
       let answer = "";
       if (preparedAnswer) {
+        // Prepared replies already streamed first sentences into a queue. Wait
+        // for TTS only when committing the completed answer and releasing audio.
+        if (ttsReadyRef.current) await ttsReadyRef.current;
+        if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
+          throw new Error("Live speech output is disconnected. Please reconnect.");
+        }
         answer = preparedAnswer.trim();
         const commitDraft = await fetch("/api/live-ai/commit-draft", {
           method: "POST",
@@ -584,42 +615,44 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         let finalPayload: any = null;
         let streamError: string | null = null;
         const queueCompleteSentences = (incoming: string) => {
-          sentenceBuffer += incoming;
-          let match: RegExpMatchArray | null;
-          while ((match = sentenceBuffer.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
-            const sentence = String(match[1] || "").trim();
-            sentenceBuffer = sentenceBuffer.slice(match[0].length);
-            if (sentence) sendFluxTtsText(sentence);
+          const split = takeLiveAiSentences(sentenceBuffer + incoming);
+          sentenceBuffer = split.remainder;
+          for (const sentence of split.sentences) sendFluxTtsText(sentence);
+        };
+        const handleEvent = (event: any) => {
+          if (event.type === "token") {
+            const token = String(event.token || "");
+            streamedText += token;
+            queueCompleteSentences(token);
+          } else if (event.type === "done") {
+            finalPayload = event;
+          } else if (event.type === "error") {
+            streamError = String(event.message || "LENORY could not finish the response.");
           }
         };
 
-        while (!controller.signal.aborted) {
-          const part = await reader.read();
-          if (part.done) break;
-          buffer += decoder.decode(part.value, { stream: true });
-          const frames = buffer.split(/\\r?\\n\\r?\\n/);
-          buffer = frames.pop() || "";
-          for (const frame of frames) {
-            const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
-            if (!data) continue;
-            let event: any;
-            try { event = JSON.parse(data); } catch { continue; }
-            if (event.type === "token") {
-              const token = String(event.token || "");
-              streamedText += token;
-              queueCompleteSentences(token);
-            }
-            if (event.type === "done") finalPayload = event;
-            if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
+        try {
+          while (!controller.signal.aborted) {
+            const part = await reader.read();
+            if (part.done) break;
+            const parsed = parseLiveAiSseChunk(buffer, decoder.decode(part.value, { stream: true }));
+            buffer = parsed.buffer;
+            for (const event of parsed.events) handleEvent(event);
           }
+          for (const event of parseLiveAiSseFinal(buffer)) handleEvent(event);
+        } finally {
+          try { reader.releaseLock(); } catch {}
         }
-        try { reader.releaseLock(); } catch {}
         if (controller.signal.aborted || sequence !== turnSequenceRef.current) return;
         if (streamError) throw new Error(streamError);
         answer = String(finalPayload?.message || streamedText).trim();
         if (!finalPayload || !answer) throw new Error("LENORY did not return a complete voice response.");
         if (finalPayload.voiceTurnProcessed !== true) {
           throw new Error("LENORY could not complete and record this voice turn. No voice-turn credit was charged.");
+        }
+        if (ttsReadyRef.current) await ttsReadyRef.current;
+        if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
+          throw new Error("Live speech output is disconnected. Please reconnect.");
         }
         if (!streamedText) sentenceBuffer = answer;
         if (sentenceBuffer.trim()) sendFluxTtsText(sentenceBuffer.trim());
@@ -748,6 +781,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     setHasGreeted(false);
     setCallDurationSeconds(0);
     setTranscript("");
+    lastVoiceTurnRef.current = null;
 
     let voiceSessionId: string | null = null;
     let ws: WebSocket | null = null;
@@ -768,7 +802,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       mediaStreamRef.current = stream;
-      await refreshOutputDevices();
+      void refreshOutputDevices();
 
       let chatSessionId = opts.sessionId || null;
       if (!chatSessionId) {
@@ -806,8 +840,19 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       ttsPlaybackStartedAtRef.current = null;
       ttsLastInterruptOffsetRef.current = -1;
       ttsNextPlayTimeRef.current = 0;
-      ttsReadyRef.current = connectFluxTts(String(ttsTicketData.ticket), voiceSessionId, voiceId);
-      await ttsReadyRef.current;
+      // Establish TTS and STT upstream sockets concurrently. Previously the
+      // microphone waited for the entire TTS handshake before STT even began.
+      const ttsConnectionPromise = connectFluxTts(String(ttsTicketData.ticket), voiceSessionId, voiceId);
+      ttsReadyRef.current = ttsConnectionPromise;
+      // TTS warms up in parallel, but must not hold the microphone hostage.
+      // processVoiceTurn awaits this same promise before sending speech.
+      void ttsConnectionPromise.catch((ttsError: any) => {
+        const detail = String(ttsError?.message || "Streamed voice output could not connect.").slice(0, 200);
+        setError(detail);
+        if (statusRef.current === "active") {
+          toast({ title: "Live AI speech output", description: detail, variant: "destructive" });
+        }
+      });
 
       const wsUrl = new URL("/ws/live-ai-flux", window.location.href);
       wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -816,28 +861,25 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       ws = new WebSocket(wsUrl.toString());
       wsRef.current = ws;
 
-      await new Promise<void>((resolve, reject) => {
+      let sttReady = false;
+      let sttStartupComplete = false;
+      let sttStartupError: string | null = null;
+      const sttReadyPromise = new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => reject(new Error("Live speech connection timed out. Please try again.")), 15_000);
-        let ready = false;
         ws!.onmessage = (event) => {
           let message: any;
           try { message = JSON.parse(String(event.data)); } catch { return; }
-          if (message?.type === "ready" && !ready) {
-            ready = true;
+          if (message?.type === "ready" && !sttReady) {
+            sttReady = true;
             window.clearTimeout(timeout);
-            try {
-              startMicrophonePipeline(stream, ws!);
-              setVoiceStatus("active");
-              resolve();
-            } catch (err) {
-              reject(err);
-            }
+            resolve();
             return;
           }
           if (message?.type === "error") {
             const detail = String(message.message || "Live speech could not connect.");
             setError(detail);
-            if (!ready) {
+            if (!sttReady || !sttStartupComplete) {
+              sttStartupError = detail;
               window.clearTimeout(timeout);
               reject(new Error(detail));
             } else {
@@ -850,7 +892,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             const eventName = String(message.event || "");
             const eventTranscript = String(message.transcript || "").trim();
             if (eventName === "StartOfTurn") {
-              // Flux's own turn boundary is the barge-in signal.
               cancelSpeculativeDraft();
               setTranscript(eventTranscript);
             } else if (eventName === "Update") {
@@ -863,7 +904,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
                 });
               }
             } else if (eventName === "TurnResumed") {
-              // The user continued speaking; discard the speculative answer and audio.
               cancelSpeculativeDraft();
             } else if (eventName === "EndOfTurn") {
               const finalTranscript = eventTranscript;
@@ -908,12 +948,21 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         };
         ws!.onerror = () => {
           window.clearTimeout(timeout);
-          reject(new Error("The live speech connection failed. Please try again."));
+          if (!sttReady || !sttStartupComplete) {
+            sttStartupError = "The live speech connection failed. Please try again.";
+            reject(new Error(sttStartupError));
+          } else if (statusRef.current === "active") {
+            const detail = "The live speech connection failed. Please reconnect.";
+            endVoiceCall();
+            setError(detail);
+            setVoiceStatus("error");
+          }
         };
         ws!.onclose = () => {
-          if (!ready && statusRef.current === "connecting") {
+          if (!sttReady || !sttStartupComplete) {
+            sttStartupError = "The live speech connection closed before it was ready.";
             window.clearTimeout(timeout);
-            reject(new Error("The live speech connection closed before it was ready."));
+            reject(new Error(sttStartupError));
           } else if (statusRef.current === "active") {
             const detail = "The live speech connection was closed. Please reconnect.";
             endVoiceCall();
@@ -922,6 +971,16 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           }
         };
       });
+
+      // The user can start speaking as soon as STT is ready. Do not make
+      // initial call startup wait for the separate TTS upstream handshake.
+      await sttReadyPromise;
+      if (sttStartupError || ws!.readyState !== WebSocket.OPEN) {
+        throw new Error(sttStartupError || "The speech-recognition connection closed before listening started.");
+      }
+      sttStartupComplete = true;
+      startMicrophonePipeline(stream, ws!);
+      setVoiceStatus("active");
     } catch (startError: any) {
       const message = explainApiError(startError, "Could not start Live AI.");
       setError(message);

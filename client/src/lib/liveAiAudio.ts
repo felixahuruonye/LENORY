@@ -1,12 +1,13 @@
 /**
- * Calculate how many microphone processing blocks to keep forwarding after
- * speech stops. Deepgram Flux's end-of-turn timeout advances on received audio,
- * so a short fixed block count can strand a completed utterance.
+ * Keep a short, bounded silence tail so Flux can detect the end of a turn
+ * without making every reply wait several unnecessary seconds.
  */
+export const LIVE_AI_SILENCE_TAIL_MS = 1800;
+
 export function getLiveAiSilenceTailBlocks(
   sampleRate: number,
   blockSamples: number,
-  tailMs = 2600,
+  tailMs = LIVE_AI_SILENCE_TAIL_MS,
 ): number {
   if (!Number.isFinite(sampleRate) || sampleRate <= 0) return 1;
   if (!Number.isFinite(blockSamples) || blockSamples <= 0) return 1;
