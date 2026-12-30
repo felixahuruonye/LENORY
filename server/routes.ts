@@ -1107,13 +1107,15 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
         extraContext: extraContext || "",
       });
 
-      if (laneId === "fast" && taskLevel !== "simple" && !liveAiVoiceMode) {
-        return res.status(402).json({
-          success: false,
-          code: "PAID_MODE_REQUIRED",
-          taskLevel,
-          message: "This is a " + taskLevel + " task. LENORY Free Mode is for ordinary chat; switch to LENORY Paid Mode and use credits for heavier work.",
-        });
+      if (laneId === "fast" && taskLevel !== "simple") {
+        if (!liveAiVoiceMode) {
+          return res.status(402).json({
+            success: false,
+            code: "PAID_MODE_REQUIRED",
+            taskLevel,
+            message: "This is a " + taskLevel + " task. LENORY Free Mode is for ordinary chat; switch to LENORY Paid Mode and use credits for heavier work.",
+          });
+        }
       }
 
       const laneInfo = getLaneStatuses().find((l) => l.lane === laneId)!;
