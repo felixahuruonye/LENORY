@@ -1182,7 +1182,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           try {
           perf.providerStarted = Date.now();
           startHeartbeat();
-          const needsVerification = isAnswerSensitiveQuestion(content);
+          const needsVerification = !liveAiVoiceMode && isAnswerSensitiveQuestion(content);
           // Abort provider streams when the client disconnects mid-generation.
           const providerAbort = new AbortController();
           const onClientClose = () => { try { providerAbort.abort(); } catch {} };
