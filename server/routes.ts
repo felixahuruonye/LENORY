@@ -1347,6 +1347,8 @@ Please try again. Your selected mode is still available unless Admin → Provide
         if (!supabaseAdmin || !liveAiTurnId) {
           return res.status(503).json({ error: "LIVE_AI_TURN_RECORD_UNAVAILABLE", message: "The voice reply could not be safely recorded for billing." });
         }
+        const normalizedVoiceAnswer = aiResponse.trim();
+        const answerHash = createHash("sha256").update(normalizedVoiceAnswer).digest("hex");
         const { error: voiceTurnRecordError } = await supabaseAdmin.from("live_ai_turns").insert({
           session_id: liveAiSessionId,
           user_id: userId,
@@ -1354,17 +1356,55 @@ Please try again. Your selected mode is still available unless Admin → Provide
           lane: laneId,
           task_level: taskLevel,
           used_tool: agentTools.length > 0,
-          answer_chars: aiResponse.trim().length,
-          answer_hash: createHash("sha256").update(aiResponse.trim()).digest("hex"),
+          answer_chars: normalizedVoiceAnswer.length,
+          answer_hash: answerHash,
         });
         if (voiceTurnRecordError) {
-          logAdminError("live-ai-turn-record", voiceTurnRecordError);
-          throw new Error("The voice reply could not be recorded safely. Please retry the turn.");
+          // A retried EndOfTurn can replay the same turn id. Treat a matching
+          // existing record as idempotent success; never turn a duplicate key
+          // into a silent voice failure or accept a different answer hash.
+          if (String((voiceTurnRecordError as any).code || "") === "23505") {
+            const { data: existingTurn, error: existingTurnError } = await supabaseAdmin
+              .from("live_ai_turns")
+              .select("answer_hash, answer_chars")
+              .eq("session_id", liveAiSessionId)
+              .eq("user_id", userId)
+              .eq("turn_id", liveAiTurnId)
+              .maybeSingle();
+            if (existingTurnError || !existingTurn ||
+                existingTurn.answer_hash !== answerHash ||
+                Number(existingTurn.answer_chars) !== normalizedVoiceAnswer.length) {
+              logAdminError("live-ai-turn-record", existingTurnError || voiceTurnRecordError);
+              throw new Error("The voice reply could not be recorded safely. Please retry the turn.");
+            }
+            liveAiVoiceTurnProcessed = true;
+          } else {
+            logAdminError("live-ai-turn-record", voiceTurnRecordError);
+            throw new Error("The voice reply could not be recorded safely. Please retry the turn.");
+          }
+        } else {
+          liveAiVoiceTurnProcessed = true;
         }
-        liveAiVoiceTurnProcessed = true;
       }
 
-      await storage.createChatMessage({ userId, sessionId: sessionId || null, role: "assistant", content: aiResponse, attachments });
+      let assistantAlreadyPersisted = false;
+      if (liveAiVoiceMode && sessionId && liveAiVoiceTurnProcessed) {
+        try {
+          const recentMessages = await storage.getChatMessagesBySession(sessionId, 12);
+          for (let i = 0; i < recentMessages.length - 1; i++) {
+            const current = recentMessages[i] as any;
+            const next = recentMessages[i + 1] as any;
+            if (current.role === "user" && String(current.content || "") === String(content || "") &&
+                next.role === "assistant" && String(next.content || "").trim() === String(aiResponse || "").trim()) {
+              assistantAlreadyPersisted = true;
+              break;
+            }
+          }
+        } catch {}
+      }
+      if (!assistantAlreadyPersisted) {
+        await storage.createChatMessage({ userId, sessionId: sessionId || null, role: "assistant", content: aiResponse, attachments });
+      }
       perf.persistenceDone = Date.now();
 
       // Title update is non-critical for the reply — do not block the done event on another full history fetch + LLM title call.
@@ -3345,12 +3385,14 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const chatSession: any = await storage.getChatSession(chatSessionId);
       if (!chatSession || String(chatSession.userId || "") !== String(req.userId)) return res.status(403).json({ error: "CHAT_SESSION_FORBIDDEN" });
       const user: any = await storage.getUser(req.userId);
-      const previous = await storage.getChatMessagesBySession(chatSessionId, 24);
-      const history = (previous || []).slice(-20).map((m: any) => ({
+      // Voice turns are short; keep only the recent conversational window so
+      // the speculative first-token request stays small and avoids Groq TPM spikes.
+      const previous = await storage.getChatMessagesBySession(chatSessionId, 12);
+      const history = (previous || []).slice(-8).map((m: any) => ({
         role: m.role === "assistant" ? "assistant" as const : "user" as const,
-        content: String(m.content || ""),
+        content: String(m.content || "").slice(-1200),
       }));
-      history.push({ role: "user", content: transcript });
+      history.push({ role: "user", content: transcript.slice(-4000) });
       res.setHeader("Content-Type", "text/event-stream");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
