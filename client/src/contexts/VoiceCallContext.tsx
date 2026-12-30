@@ -102,6 +102,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const ttsReadyRef = useRef<Promise<void> | null>(null);
   const ttsPlaybackEnabledRef = useRef(true);
   const ttsBufferedPcmRef = useRef<ArrayBuffer[]>([]);
+  const ttsPendingTextRef = useRef<string[]>([]);
+  const ttsFlushRequestedRef = useRef(false);
   const flushTtsBufferRef = useRef<(() => void) | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
   const draftTranscriptRef = useRef("");
@@ -365,6 +367,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (message?.type === "ready" && !ready) {
         ready = true;
         window.clearTimeout(timeout);
+        // Send any first sentences that arrived while TTS was still opening.
+        for (const pendingText of ttsPendingTextRef.current.splice(0)) {
+          socket.send(JSON.stringify({ type: "Speak", text: pendingText + " " }));
+        }
+        if (ttsFlushRequestedRef.current) {
+          socket.send(JSON.stringify({ type: "Flush" }));
+          ttsFlushRequestedRef.current = false;
+        }
         resolve();
       } else if (message?.type === "SpeechInterrupted") {
         const spoken = String(message.text_spoken || "").trim();
@@ -394,7 +404,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const sendFluxTtsText = useCallback((text: string) => {
     const cleaned = String(text || "").trim();
     const socket = ttsWsRef.current;
-    if (!cleaned || !socket || socket.readyState !== WebSocket.OPEN) return false;
+    if (!cleaned) return false;
+    if (!socket || socket.readyState === WebSocket.CONNECTING) {
+      ttsPendingTextRef.current.push(cleaned);
+      return true;
+    }
+    if (socket.readyState !== WebSocket.OPEN) return false;
     // Flux concatenates Speak messages verbatim; preserve sentence spacing across chunks.
     socket.send(JSON.stringify({ type: "Speak", text: cleaned + " " }));
     return true;
@@ -402,7 +417,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
   const flushFluxTts = useCallback(() => {
     const socket = ttsWsRef.current;
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "Flush" }));
+    if (socket?.readyState === WebSocket.OPEN) {
+      for (const pendingText of ttsPendingTextRef.current.splice(0)) {
+        socket.send(JSON.stringify({ type: "Speak", text: pendingText + " " }));
+      }
+      socket.send(JSON.stringify({ type: "Flush" }));
+    } else if (socket?.readyState === WebSocket.CONNECTING) {
+      ttsFlushRequestedRef.current = true;
+    }
   }, []);
 
   const waitForFluxAudio = useCallback((signal: AbortSignal, timeoutMs = 10000) => {
@@ -431,6 +453,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     stopPlayback();
     ttsPlaybackEnabledRef.current = true;
     ttsBufferedPcmRef.current = [];
+    ttsPendingTextRef.current = [];
+    ttsFlushRequestedRef.current = false;
   }, [stopPlayback]);
 
   const startSpeculativeDraft = useCallback((transcript: string) => {
@@ -449,7 +473,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     draftAbortRef.current = controller;
     const promise = (async () => {
-      if (ttsReadyRef.current) await ttsReadyRef.current;
+      // Begin model generation immediately; the TTS queue will hold sentence
+      // chunks until the parallel speech-output connection becomes ready.
       const response = await fetch("/api/live-ai/draft", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
@@ -531,13 +556,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     pendingContextRef.current = "";
 
     try {
-      if (ttsReadyRef.current) await ttsReadyRef.current;
-      if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
-        throw new Error("Live speech output is disconnected. Please reconnect.");
-      }
-
       let answer = "";
       if (preparedAnswer) {
+        // Prepared replies already streamed first sentences into a queue. Wait
+        // for TTS only when committing the completed answer and releasing audio.
+        if (ttsReadyRef.current) await ttsReadyRef.current;
+        if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
+          throw new Error("Live speech output is disconnected. Please reconnect.");
+        }
         answer = preparedAnswer.trim();
         const commitDraft = await fetch("/api/live-ai/commit-draft", {
           method: "POST",
@@ -623,6 +649,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         if (!finalPayload || !answer) throw new Error("LENORY did not return a complete voice response.");
         if (finalPayload.voiceTurnProcessed !== true) {
           throw new Error("LENORY could not complete and record this voice turn. No voice-turn credit was charged.");
+        }
+        if (ttsReadyRef.current) await ttsReadyRef.current;
+        if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
+          throw new Error("Live speech output is disconnected. Please reconnect.");
         }
         if (!streamedText) sentenceBuffer = answer;
         if (sentenceBuffer.trim()) sendFluxTtsText(sentenceBuffer.trim());
