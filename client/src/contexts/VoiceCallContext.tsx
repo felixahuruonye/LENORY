@@ -90,6 +90,13 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
   const statusRef = useRef<VoiceStatus>("idle");
   const wsRef = useRef<WebSocket | null>(null);
+  const ttsWsRef = useRef<WebSocket | null>(null);
+  const ttsAudioContextRef = useRef<AudioContext | null>(null);
+  const ttsNextPlayTimeRef = useRef(0);
+  const ttsSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const ttsHasAudioRef = useRef(false);
+  const ttsFirstAudioResolveRef = useRef<((value: boolean) => void) | null>(null);
+  const ttsReadyRef = useRef<Promise<void> | null>(null);
   const voiceSessionIdRef = useRef<string | null>(null);
   const chatSessionIdRef = useRef<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -117,6 +124,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     turnSequenceRef.current += 1;
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
+    try { if (ttsWsRef.current?.readyState === WebSocket.OPEN) ttsWsRef.current.send(JSON.stringify({ type: "Interrupt" })); } catch {}
+    for (const source of ttsSourcesRef.current) { try { source.stop(); } catch {} }
+    ttsSourcesRef.current.clear();
+    if (ttsAudioContextRef.current) ttsNextPlayTimeRef.current = ttsAudioContextRef.current.currentTime + 0.025;
     const audio = playbackAudioRef.current;
     if (audio) {
       audio.onended = null;
@@ -174,6 +185,19 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     wsRef.current = null;
     if (socket && socket.readyState < WebSocket.CLOSING) {
       try { socket.close(1000, "User ended voice session"); } catch {}
+    }
+    const ttsSocket = ttsWsRef.current;
+    ttsWsRef.current = null;
+    if (ttsSocket && ttsSocket.readyState < WebSocket.CLOSING) {
+      try { ttsSocket.send(JSON.stringify({ type: "Close" })); ttsSocket.close(1000, "Voice session ended"); } catch {}
+    }
+    ttsReadyRef.current = null;
+    for (const source of ttsSourcesRef.current) { try { source.stop(); } catch {} }
+    ttsSourcesRef.current.clear();
+    if (ttsAudioContextRef.current) {
+      const ttsContext = ttsAudioContextRef.current;
+      ttsAudioContextRef.current = null;
+      void ttsContext.close().catch(() => {});
     }
     stopPlayback();
     void stopMicrophone();
