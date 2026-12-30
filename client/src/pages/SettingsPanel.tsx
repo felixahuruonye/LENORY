@@ -463,7 +463,7 @@ export default function SettingsPanel() {
                       data-testid="select-voice-dropdown"
                     >
                       {AVAILABLE_VOICES.map((voice: any) => (
-                        <option key={voice.id} value={voice.id}>{voice.name} (Nigerian)</option>
+                        <option key={voice.id} value={voice.id}>{voice.name} ({voice.accent})</option>
                       ))}
                     </select>
                   </div>
