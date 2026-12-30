@@ -294,7 +294,9 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
     // Heavy = long, tool-driven or multi-step work -> the lane tries its strongest model first.
     // Simple chat -> its cheapest first. (Only the ORDER changes; the lane's provider never does.)
     const lane: ChatLane = input.lane || input.tier || "fast";
-    const heavy = step > 0 || toolsUsed.length > 0 || lastUser.length > 600 || /\b(report|essay|assignment|thesis|dissertation|presentation|slides|research|in detail|step by step|prove|derive|spreadsheet|excel|pdf|word document)\b/i.test(lastUser);
+    const heavy = step > 0 || toolsUsed.length > 0 || lastUser.length > 600 ||
+      (input.voiceMode === true && /\b(solve|calculate|derive|prove|integral|differentiate|equation|algorithm|debug|analyze|compare|in detail|step by step|physics|chemistry|statistics|accounting|programming)\b/i.test(lastUser)) ||
+      /\b(report|essay|assignment|thesis|dissertation|presentation|slides|research|in detail|step by step|prove|derive|spreadsheet|excel|pdf|word document)\b/i.test(lastUser);
     let out: Awaited<ReturnType<typeof chatWithLane>>;
     try {
       // A clear request for a picture MUST go through the image tool: small models otherwise just say "here it is".
