@@ -58,7 +58,8 @@ import { nanoid as generateId } from "nanoid";
 
 import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
-import { attachLiveAiFluxProxy } from "./liveAiFlux";
+import { attachLiveAiTtsProxy } from "./liveAiFlux";
+import { transcribeWithGroqWhisper } from "./groqWhisper";
 import { attachWebSocketUpgradeRouter } from "./webSocketUpgradeRouter";
 import { buildDeepgramFluxTtsUrl, resolveDeepgramFluxTtsVoice } from "./deepgramTts";
 
@@ -3065,7 +3066,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   // another endpoint's upgrade before its intended handler sees it.
   const wss = new WebSocketServer({ noServer: true });
   const geminiLiveWss = new WebSocketServer({ noServer: true });
-  const liveAiFluxWss = attachLiveAiFluxProxy({
+  const liveAiTtsWss = attachLiveAiTtsProxy({
     verifyTicket: verifyWebSocketTicket,
     authorizeSession: async (userId, sessionId) => {
       if (!supabaseAdmin) return false;
@@ -3082,7 +3083,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   attachWebSocketUpgradeRouter(httpServer, {
     "/ws": wss,
     "/ws/gemini-live": geminiLiveWss,
-    "/ws/live-ai-flux": liveAiFluxWss,
+    "/ws/live-ai-tts": liveAiTtsWss,
   });
 
   geminiLiveWss.on('connection', (ws: WebSocket, req) => {
@@ -3272,31 +3273,56 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
 
   // ─── LIVE AI ROUTES ─────────────────────────────────────────────────────────
 
-  // A short-lived, signed ticket authenticates the browser WebSocket without trusting a userId query parameter.
-  app.post('/api/live-ai/ws-ticket', supabaseAuth, async (req: any, res: Response) => {
+  // Short-lived ticket for Deepgram TTS only. Live AI speech recognition uses Groq Whisper over authenticated HTTP.
+  app.post('/api/live-ai/tts-ticket', supabaseAuth, async (req: any, res: Response) => {
     try {
       if (!supabaseAdmin) return res.status(503).json({ message: "Live AI authentication is unavailable." });
       if (!process.env.DEEPGRAM_API_KEY) {
-        return res.status(503).json({
-          error: "DEEPGRAM_NOT_CONFIGURED",
-          message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
-        });
+        return res.status(503).json({ error: "DEEPGRAM_TTS_NOT_CONFIGURED", message: "Live AI speech output is not configured yet." });
       }
       const sessionId = String(req.body?.sessionId || "").trim();
       if (!sessionId) return res.status(400).json({ error: "SESSION_ID_REQUIRED" });
-      const { data: session, error } = await supabaseAdmin
-        .from("live_ai_session_billing")
-        .select("session_id")
-        .eq("session_id", sessionId)
-        .eq("user_id", req.userId)
-        .is("ended_at", null)
-        .maybeSingle();
+      const { data: session, error } = await supabaseAdmin.from("live_ai_session_billing")
+        .select("session_id").eq("session_id", sessionId).eq("user_id", req.userId)
+        .is("ended_at", null).maybeSingle();
       if (error) throw error;
       if (!session) return res.status(404).json({ error: "SESSION_NOT_FOUND" });
       return res.json({ ticket: createWebSocketTicket(req.userId), expiresInSeconds: 60 });
     } catch (error) {
-      logAdminError("live-ai-ws-ticket", error);
-      return res.status(503).json({ message: "Live AI connection authentication is unavailable." });
+      logAdminError("live-ai-tts-ticket", error);
+      return res.status(503).json({ message: "Live AI speech output authentication is unavailable." });
+    }
+  });
+
+  // Transcribe one completed utterance with Groq Whisper. Audio never leaves the server except to Groq.
+  app.post('/api/live-ai/transcribe', supabaseAuth, uploadMulter.single("audio"), async (req: any, res: Response) => {
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI authentication is unavailable." });
+      if (!process.env.GROQ_API_KEY) return res.status(503).json({ message: "Groq speech recognition is not configured yet." });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      if (!sessionId) return res.status(400).json({ message: "Voice session is required." });
+      const file = req.file;
+      if (!file?.buffer?.length) return res.status(400).json({ message: "No microphone audio was received." });
+      if (file.size > 8 * 1024 * 1024) return res.status(413).json({ message: "That speech segment is too long. Please speak in shorter turns." });
+      if (!["audio/wav", "audio/x-wav", "audio/wave"].includes(String(file.mimetype || "").toLowerCase())) {
+        return res.status(415).json({ message: "Live AI expects a WAV audio recording." });
+      }
+      const { data: session, error } = await supabaseAdmin.from("live_ai_session_billing")
+        .select("session_id").eq("session_id", sessionId).eq("user_id", req.userId)
+        .is("ended_at", null).maybeSingle();
+      if (error) throw error;
+      if (!session) return res.status(404).json({ message: "The Live AI session has ended. Start a new call." });
+      const startedAt = Date.now();
+      const result = await transcribeWithGroqWhisper(file.buffer, process.env.GROQ_API_KEY);
+      console.info(`[live-ai-whisper] transcribed bytes=${file.size} elapsed_ms=${Date.now() - startedAt} model=${result.model}`);
+      return res.json({ transcript: result.text, model: result.model });
+    } catch (error: any) {
+      const message = String(error?.message || "Groq could not transcribe that speech.");
+      if (/couldn't hear|too long|busy right now|couldn't make out|not configured|not supported/i.test(message)) {
+        return res.status(/not configured/i.test(message) ? 503 : 422).json({ message });
+      }
+      logAdminError("live-ai-whisper-transcribe", error);
+      return res.status(502).json({ message: "Groq speech recognition failed. Please try again." });
     }
   });
 
@@ -3306,14 +3332,12 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     let trialResetsAt: string | null = null;
     try {
       if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
-      // Check every paid speech provider before reserving a free session trial
-      // or creating a billing row. A missing key must never consume a user's
-      // trial attempt when the call cannot possibly become usable.
+      // Both providers are needed: Groq Whisper for recognition and Deepgram for speech output.
+      if (!process.env.GROQ_API_KEY) {
+        return res.status(503).json({ error: "GROQ_STT_NOT_CONFIGURED", message: "Groq speech recognition is not configured yet." });
+      }
       if (!process.env.DEEPGRAM_API_KEY) {
-        return res.status(503).json({
-          error: "DEEPGRAM_NOT_CONFIGURED",
-          message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
-        });
+        return res.status(503).json({ error: "DEEPGRAM_TTS_NOT_CONFIGURED", message: "Live AI speech output is not configured yet." });
       }
       const user: any = await storage.getUser(userId);
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
