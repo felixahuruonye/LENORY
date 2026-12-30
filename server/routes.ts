@@ -1095,7 +1095,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       if (requestedPaid && !laneProfile.allowed.includes("vision")) {
         return res.status(403).json({ success: false, code: "PAID_MODE_REQUIRED", message: "LENORY Paid Mode requires an active Pro subscription or a positive credit balance. Free Mode is still available." });
       }
-      const laneId: "fast" | "vision" = requestedPaid ? "vision" : requestedFree ? "fast" : (laneProfile.lane === "vision" && laneProfile.allowed.includes("vision") ? "vision" : "fast");
+      const laneId: "fast" | "vision" = liveAiVoiceMode ? "fast" : requestedPaid ? "vision" : requestedFree ? "fast" : (laneProfile.lane === "vision" && laneProfile.allowed.includes("vision") ? "vision" : "fast");
       const hasMedia = !!(req.body?.attachments?.length);
       const hasKbContext = !!kbFolderContext;
       const taskLevel = classifyChatTask({
@@ -1106,7 +1106,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
         extraContext: extraContext || "",
       });
 
-      if (laneId === "fast" && taskLevel !== "simple") {
+      if (laneId === "fast" && taskLevel !== "simple" && !liveAiVoiceMode) {
         return res.status(402).json({
           success: false,
           code: "PAID_MODE_REQUIRED",
@@ -1214,6 +1214,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             },
             isCancelled: () => clientGone,
             abortSignal: providerAbort.signal,
+            voiceMode: liveAiVoiceMode,
           });
           try { res.off?.("close", onClientClose); } catch {}
           perf.generationDone = Date.now();
