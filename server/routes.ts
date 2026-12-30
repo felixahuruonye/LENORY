@@ -3389,7 +3389,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         });
       }
       // Do not debit yet. /api/live-ai/speak commits this idempotent wallet
-      // transaction only after YarnGPT has actually returned the first audio bytes.
+      // transaction only after the speech provider returns the first audio bytes.
       return res.json({ charged: 0, pendingCharge: amount, trial: false, balance: gate.balance });
     } catch (error) {
       logAdminError("live-ai-turn-billing", error);
