@@ -393,7 +393,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     const cleaned = String(text || "").trim();
     const socket = ttsWsRef.current;
     if (!cleaned || !socket || socket.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ type: "Speak", text: cleaned }));
+    // Flux concatenates Speak messages verbatim; preserve sentence spacing across chunks.
+    socket.send(JSON.stringify({ type: "Speak", text: cleaned + " " }));
     return true;
   }, []);
 
