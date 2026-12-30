@@ -3366,6 +3366,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         lane: "fast",
         strictLane: true,
         voiceMode: true,
+        speculative: true,
         capabilities: {
           webSearch: false, fileCreation: false, artifacts: false, memory: false,
           knowledgeBase: false, toolAccess: "on_demand", kbWrite: false,
