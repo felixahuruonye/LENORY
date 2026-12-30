@@ -823,6 +823,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
       let sttReady = false;
       let sttStartupComplete = false;
+      let sttStartupError: string | null = null;
       const sttReadyPromise = new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => reject(new Error("Live speech connection timed out. Please try again.")), 15_000);
         ws!.onmessage = (event) => {
@@ -838,6 +839,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             const detail = String(message.message || "Live speech could not connect.");
             setError(detail);
             if (!sttReady || !sttStartupComplete) {
+              sttStartupError = detail;
               window.clearTimeout(timeout);
               reject(new Error(detail));
             } else {
@@ -906,8 +908,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         };
         ws!.onerror = () => {
           window.clearTimeout(timeout);
-          if (!sttReady) reject(new Error("The live speech connection failed. Please try again."));
-          else if (statusRef.current === "active") {
+          if (!sttReady || !sttStartupComplete) {
+            sttStartupError = "The live speech connection failed. Please try again.";
+            reject(new Error(sttStartupError));
+          } else if (statusRef.current === "active") {
             const detail = "The live speech connection failed. Please reconnect.";
             endVoiceCall();
             setError(detail);
@@ -916,8 +920,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         };
         ws!.onclose = () => {
           if (!sttReady || !sttStartupComplete) {
+            sttStartupError = "The live speech connection closed before it was ready.";
             window.clearTimeout(timeout);
-            reject(new Error("The live speech connection closed before it was ready."));
+            reject(new Error(sttStartupError));
           } else if (statusRef.current === "active") {
             const detail = "The live speech connection was closed. Please reconnect.";
             endVoiceCall();
@@ -928,8 +933,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       });
 
       await Promise.all([ttsReadyRef.current, sttReadyPromise]);
+      if (sttStartupError || ws.readyState !== WebSocket.OPEN) {
+        throw new Error(sttStartupError || "The speech-recognition connection closed before listening started.");
+      }
+      if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
+        throw new Error("The streamed voice output connection closed before listening started.");
+      }
       sttStartupComplete = true;
-      startMicrophonePipeline(stream, ws);
+      startMicrophonePipeline(stream, ws!);
       setVoiceStatus("active");
     } catch (startError: any) {
       const message = explainApiError(startError, "Could not start Live AI.");
