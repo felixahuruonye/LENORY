@@ -3335,6 +3335,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const sessionId = String(req.body?.sessionId || "").trim();
       const chatSessionId = String(req.body?.chatSessionId || "").trim();
       const transcript = String(req.body?.transcript || "").trim().slice(0, 12000);
+      const interruptedContext = String(req.body?.context || "").trim().slice(0, 5000);
       if (!sessionId || !chatSessionId || !transcript) return res.status(400).json({ error: "DRAFT_FIELDS_REQUIRED" });
       if (!supabaseAdmin) return res.status(503).json({ error: "LIVE_AI_BILLING_UNAVAILABLE" });
       const { data: voiceSession, error: voiceError } = await supabaseAdmin.from("live_ai_session_billing")
@@ -3362,7 +3363,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       };
       const result = await runToolAgent({
         userId: req.userId,
-        systemMessage: `You are LENORY speaking in a live voice conversation with ${user?.firstName || "the student"}. Reply naturally in one to four short spoken sentences. Do not use markdown, tables, code fences, lists or emoji. Give a direct helpful answer. This is a speculative draft: do not claim to have performed actions, saved anything, or used tools.`,
+        systemMessage: `You are LENORY speaking in a live voice conversation with ${user?.firstName || "the student"}. Reply naturally in one to four short spoken sentences. Do not use markdown, tables, code fences, lists or emoji. Give a direct helpful answer. This is a speculative draft: do not claim to have performed actions, saved anything, or used tools.${interruptedContext ? "\n\nContext from the interrupted previous reply (use only if relevant): " + interruptedContext : ""}`,
         history,
         tier: "fast",
         lane: "fast",
