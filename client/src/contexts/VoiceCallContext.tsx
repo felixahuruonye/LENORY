@@ -947,6 +947,17 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (ws && ws.readyState < WebSocket.CLOSING) {
         try { ws.close(1000, "Startup failed"); } catch {}
       }
+      const failedTtsSocket = ttsWsRef.current;
+      ttsWsRef.current = null;
+      ttsReadyRef.current = null;
+      if (failedTtsSocket && failedTtsSocket.readyState < WebSocket.CLOSING) {
+        try { failedTtsSocket.close(1000, "Voice startup failed"); } catch {}
+      }
+      if (ttsAudioContextRef.current) {
+        const failedContext = ttsAudioContextRef.current;
+        ttsAudioContextRef.current = null;
+        void failedContext.close().catch(() => {});
+      }
       if (voiceSessionId) finishBillingSession(voiceSessionId);
       voiceSessionIdRef.current = null;
       chatSessionIdRef.current = null;
@@ -978,6 +989,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     if (socket && socket.readyState < WebSocket.CLOSING) {
       try { socket.close(1000, "Voice provider unmounted"); } catch {}
     }
+    const ttsSocket = ttsWsRef.current;
+    if (ttsSocket && ttsSocket.readyState < WebSocket.CLOSING) {
+      try { ttsSocket.close(1000, "Voice provider unmounted"); } catch {}
+    }
+    draftAbortRef.current?.abort();
+    for (const source of ttsSourcesRef.current) { try { source.stop(); } catch {} }
+    ttsSourcesRef.current.clear();
+    if (ttsAudioContextRef.current) void ttsAudioContextRef.current.close().catch(() => {});
     stopPlayback();
     void stopMicrophone();
     finishBillingSession(voiceSessionIdRef.current);
