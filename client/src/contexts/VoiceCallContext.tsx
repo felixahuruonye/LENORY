@@ -721,6 +721,11 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       const ticketData = await ticketResponse.json();
       if (!ticketData?.ticket) throw new Error("The voice connection could not be authenticated.");
 
+      const voiceId = resolveNigerianVoiceId(typeof window !== "undefined" ? localStorage.getItem("lenory_default_voice") || localStorage.getItem("selectedVoice") || DEFAULT_NIGERIAN_VOICE_ID : DEFAULT_NIGERIAN_VOICE_ID);
+      ttsHasAudioRef.current = false;
+      ttsReadyRef.current = connectFluxTts(String(ticketData.ticket), voiceSessionId, voiceId);
+      await ttsReadyRef.current;
+
       const wsUrl = new URL("/ws/live-ai-flux", window.location.href);
       wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       wsUrl.searchParams.set("ticket", ticketData.ticket);
@@ -827,7 +832,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     } finally {
       startPromiseRef.current = false;
     }
-  }, [endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
+  }, [connectFluxTts, endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
 
   const sendMidCallContext = useCallback((text: string) => {
     const cleaned = String(text || "").trim().slice(0, 12_000);
