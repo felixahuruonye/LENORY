@@ -58,6 +58,7 @@ export function attachLiveAiFluxProxy(
     const mode = url.searchParams.get("mode") === "tts" ? "tts" : "stt";
     const voice = resolveNigerianVoiceId(url.searchParams.get("voice"));
     const identity = options.verifyTicket(ticket);
+    const connectionKey = identity?.userId ? String(identity.userId) + ":" + mode : "";
 
     if (!identity?.userId || !sessionId) {
       closeSocket(client, 4401, "Unauthorized");
@@ -71,7 +72,7 @@ export function attachLiveAiFluxProxy(
       const cleanup = () => {
         if (heartbeat) clearInterval(heartbeat);
         if (sessionLimit) clearTimeout(sessionLimit);
-        if (activeByUser.get(identity.userId) === client) activeByUser.delete(identity.userId);
+        if (activeByUser.get(connectionKey) === client) activeByUser.delete(connectionKey);
         closeSocket(upstream);
       };
 
@@ -99,7 +100,7 @@ export function attachLiveAiFluxProxy(
           try { existing.send(JSON.stringify({ type: "error", code: "VOICE_SESSION_REPLACED", message: "A newer voice connection replaced this one." })); } catch {}
           closeSocket(existing, 4009, "Voice connection replaced");
         }
-        activeByUser.set(identity.userId, client);
+        activeByUser.set(connectionKey, client);
 
         const upstreamUrl = mode === "tts" ? (() => { const target = new URL("wss://api.deepgram.com/v2/speak"); target.searchParams.set("model", voice); target.searchParams.set("encoding", "linear16"); target.searchParams.set("sample_rate", "24000"); target.searchParams.set("normalize_volume", "true"); return target.toString(); })() : buildDeepgramFluxUrl();
         upstream = new WebSocket(upstreamUrl, {
