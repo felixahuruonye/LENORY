@@ -97,6 +97,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const ttsHasAudioRef = useRef(false);
   const ttsFirstAudioResolveRef = useRef<((value: boolean) => void) | null>(null);
   const ttsReadyRef = useRef<Promise<void> | null>(null);
+  const ttsPlaybackEnabledRef = useRef(true);
+  const ttsBufferedPcmRef = useRef<ArrayBuffer[]>([]);
+  const flushTtsBufferRef = useRef<(() => void) | null>(null);
   const draftAbortRef = useRef<AbortController | null>(null);
   const draftTranscriptRef = useRef("");
   const draftPromiseRef = useRef<Promise<string> | null>(null);
@@ -132,6 +135,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     try { if (ttsWsRef.current?.readyState === WebSocket.OPEN) ttsWsRef.current.send(JSON.stringify({ type: "Interrupt" })); } catch {}
     for (const source of ttsSourcesRef.current) { try { source.stop(); } catch {} }
     ttsSourcesRef.current.clear();
+    ttsBufferedPcmRef.current = [];
     if (ttsAudioContextRef.current) ttsNextPlayTimeRef.current = ttsAudioContextRef.current.currentTime + 0.025;
     const audio = playbackAudioRef.current;
     if (audio) {
@@ -199,6 +203,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     ttsReadyRef.current = null;
     for (const source of ttsSourcesRef.current) { try { source.stop(); } catch {} }
     ttsSourcesRef.current.clear();
+    ttsBufferedPcmRef.current = [];
     if (ttsAudioContextRef.current) {
       const ttsContext = ttsAudioContextRef.current;
       ttsAudioContextRef.current = null;
@@ -387,6 +392,15 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
     const playPcm = async (raw: ArrayBuffer) => {
       if (!raw.byteLength || raw.byteLength < 2) return;
+      if (!ttsPlaybackEnabledRef.current) {
+        ttsBufferedPcmRef.current.push(raw.slice(0));
+        ttsHasAudioRef.current = true;
+        if (ttsFirstAudioResolveRef.current) {
+          ttsFirstAudioResolveRef.current(true);
+          ttsFirstAudioResolveRef.current = null;
+        }
+        return;
+      }
       const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioContextCtor) throw new Error("This browser cannot play streamed voice audio.");
       let context = ttsAudioContextRef.current;
@@ -420,6 +434,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       }
       setIsSpeaking(true);
       source.start(startAt);
+    };
+
+    flushTtsBufferRef.current = () => {
+      ttsPlaybackEnabledRef.current = true;
+      const buffered = ttsBufferedPcmRef.current.splice(0);
+      for (const frame of buffered) {
+        void playPcm(frame).catch((e) => setError(String(e?.message || "Could not play buffered voice audio.")));
+      }
     };
 
     socket.onmessage = (event) => {
@@ -496,6 +518,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     draftAnswerRef.current = "";
     draftTailRef.current = "";
     stopPlayback();
+    ttsPlaybackEnabledRef.current = true;
+    ttsBufferedPcmRef.current = [];
   }, [stopPlayback]);
 
   const startSpeculativeDraft = useCallback((transcript: string) => {
@@ -509,6 +533,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     draftTailRef.current = "";
     draftTranscriptRef.current = text;
     ttsHasAudioRef.current = false;
+    ttsPlaybackEnabledRef.current = false;
+    ttsBufferedPcmRef.current = [];
     const controller = new AbortController();
     draftAbortRef.current = controller;
     const promise = (async () => {
@@ -575,6 +601,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     if (!preparedAnswer) {
       stopPlayback();
       ttsHasAudioRef.current = false;
+      ttsPlaybackEnabledRef.current = true;
+      ttsBufferedPcmRef.current = [];
     }
     const sequence = ++turnSequenceRef.current;
     const controller = new AbortController();
@@ -606,6 +634,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         if (draftTailRef.current.trim()) sendFluxTtsText(draftTailRef.current.trim());
         draftTailRef.current = "";
         flushFluxTts();
+        flushTtsBufferRef.current?.();
         draftAbortRef.current = null;
         draftPromiseRef.current = null;
         draftTranscriptRef.current = "";
