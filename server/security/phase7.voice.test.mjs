@@ -11,7 +11,7 @@ const [proxy, routes, context, livePage, migration, readAloud, gallery, queryCli
   readFile(new URL("migrations/20261229_live_ai_turn_records.sql", root), "utf8"),
   readFile(new URL("client/src/lib/useVoice.ts", root), "utf8"),
   readFile(new URL("client/src/pages/VoiceGallery.tsx", root), "utf8"),
-  readFile(new URL("client/src/lib/queryClient.ts", root), "utf8'),
+  readFile(new URL("client/src/lib/queryClient.ts", root), "utf8"),
   readFile(new URL("server/storage.ts", root), "utf8"),
   readFile(new URL("shared/voiceCatalog.ts", root), "utf8"),
   readFile(new URL("client/src/pages/SettingsPanel.tsx", root), "utf8"),
