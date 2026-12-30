@@ -617,12 +617,13 @@ async function streamOpenAICompatible(
   messages: AgentMsg[],
   extraHeaders: Record<string, string> | undefined,
   handlers?: StreamHandlers,
+  maxTokens?: number,
 ): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any }> {
   const body: any = {
     model: spec.model,
     messages,
     temperature: 0.4,
-    max_tokens: spec.provider === "groq" ? 2800 : 5000,
+    max_tokens: maxTokens || (spec.provider === "groq" ? 2800 : 5000),
     stream: true,
   };
   const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -806,10 +807,11 @@ export async function chatWithLaneStream(
   preferGroq = false,
 ): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any; modelUsed: string; streamed: true }> {
   const trail: string[] = [];
-  // Live AI keeps ordinary turns on Groq's small fast model and escalates
-  // complex turns to the larger Groq model. Other chat lanes are unchanged.
+  // Live AI prefers Qwen for ordinary turns: OSS20 has hit recurring TPM
+  // limits in production. Keep the larger models available as pre-token fallback.
+  // Other chat lanes retain their existing order.
   const voiceChain = lane === "fast" && preferGroq
-    ? (heavy ? [OSS120, QWEN, OSS20] : [OSS20, QWEN, OSS120])
+    ? (heavy ? [OSS120, QWEN, OSS20] : [QWEN, OSS20, OSS120])
     : laneChain(lane, heavy);
   for (const spec of voiceChain) {
     if (!laneKeyOk(spec)) { trail.push(`${spec.label} (no key)`); continue; }
@@ -836,7 +838,8 @@ export async function chatWithLaneStream(
         const key = spec.provider === "openrouter" ? process.env.OPENROUTER_API_KEY! : process.env.GROQ_API_KEY!;
         const base = spec.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.groq.com/openai/v1";
         const extra = spec.provider === "openrouter" ? { "HTTP-Referer": "https://lenory.app", "X-Title": "LENORY AI" } : undefined;
-        out = await streamOpenAICompatible(base, key, spec, messages, extra, attemptHandlers);
+        const voiceOutputBudget = preferGroq ? (heavy ? 1400 : 512) : undefined;
+        out = await streamOpenAICompatible(base, key, spec, messages, extra, attemptHandlers, voiceOutputBudget);
       }
       return { ...out, modelUsed: spec.label, streamed: true };
     } catch (e: any) {
