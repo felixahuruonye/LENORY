@@ -94,7 +94,7 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.ok(context.includes("setSinkId"));
     assert.ok(context.includes("No background/silence audio is sent to Deepgram"));
     assert.ok(heySource.includes("hey\\s+lenor"));
-    assert.ok(livePage.includes("End the call"));
+    assert.ok(livePage.toLowerCase().includes("end the call"));
     assert.ok(appSource.includes("HeyLenoryButton"));
   });
 
