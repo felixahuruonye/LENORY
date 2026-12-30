@@ -483,6 +483,85 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+
+  const cancelSpeculativeDraft = useCallback(() => {
+    draftAbortRef.current?.abort();
+    draftAbortRef.current = null;
+    draftPromiseRef.current = null;
+    draftTranscriptRef.current = "";
+    draftAnswerRef.current = "";
+    draftTailRef.current = "";
+    stopPlayback();
+  }, [stopPlayback]);
+
+  const startSpeculativeDraft = useCallback((transcript: string) => {
+    const text = String(transcript || "").trim();
+    const voiceSessionId = voiceSessionIdRef.current;
+    const chatSessionId = chatSessionIdRef.current;
+    if (!text || !voiceSessionId || !chatSessionId) return null;
+    if (draftTranscriptRef.current === text && draftPromiseRef.current) return draftPromiseRef.current;
+    draftAbortRef.current?.abort();
+    draftAnswerRef.current = "";
+    draftTailRef.current = "";
+    draftTranscriptRef.current = text;
+    ttsHasAudioRef.current = false;
+    const controller = new AbortController();
+    draftAbortRef.current = controller;
+    const promise = (async () => {
+      if (ttsReadyRef.current) await ttsReadyRef.current;
+      const response = await fetch("/api/live-ai/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
+        credentials: "include",
+        signal: controller.signal,
+        body: JSON.stringify({ sessionId: voiceSessionId, chatSessionId, transcript: text }),
+      });
+      if (!response.ok || !response.body) throw new Error("Could not prepare the early voice response.");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalAnswer = "";
+      try {
+        while (!controller.signal.aborted) {
+          const part = await reader.read();
+          if (part.done) break;
+          buffer += decoder.decode(part.value, { stream: true });
+          const frames = buffer.split(/\\r?\\n\\r?\\n/);
+          buffer = frames.pop() || "";
+          for (const frame of frames) {
+            const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
+            if (!data) continue;
+            let event: any;
+            try { event = JSON.parse(data); } catch { continue; }
+            if (event.type === "token") {
+              const token = String(event.token || "");
+              draftAnswerRef.current += token;
+              draftTailRef.current += token;
+              let match: RegExpMatchArray | null;
+              while ((match = draftTailRef.current.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
+                const sentence = String(match[1] || "").trim();
+                draftTailRef.current = draftTailRef.current.slice(match[0].length);
+                if (sentence) sendFluxTtsText(sentence);
+              }
+            } else if (event.type === "done") {
+              finalAnswer = String(event.answer || draftAnswerRef.current).trim();
+            } else if (event.type === "error") {
+              throw new Error(String(event.message || "Early voice generation failed."));
+            }
+          }
+        }
+      } finally {
+        try { reader.releaseLock(); } catch {}
+      }
+      if (controller.signal.aborted) throw new DOMException("Draft cancelled", "AbortError");
+      finalAnswer = finalAnswer || draftAnswerRef.current.trim();
+      if (!finalAnswer) throw new Error("The early voice response was empty.");
+      return finalAnswer;
+    })();
+    draftPromiseRef.current = promise;
+    return promise;
+  }, [sendFluxTtsText]);
+
   const processVoiceTurn = useCallback(async (spokenText: string) => {
     const content = spokenText.trim();
     const voiceSessionId = voiceSessionIdRef.current;
