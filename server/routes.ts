@@ -60,7 +60,7 @@ import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
 import { attachLiveAiFluxProxy } from "./liveAiFlux";
 import { attachWebSocketUpgradeRouter } from "./webSocketUpgradeRouter";
-import { getYarnGptApiKey } from "./yarnGptApiKey";
+import { buildAzureSpeechSsml, resolveAzureSpeechVoice } from "./azureSpeech";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
@@ -3269,47 +3269,6 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
           message: "Live speech recognition is not configured on LENORY yet. Please try again later.",
         });
       }
-      const yarnGptKey = getYarnGptApiKey();
-      if (!yarnGptKey) {
-        return res.status(503).json({
-          error: "YARNGPT_NOT_CONFIGURED",
-          message: "Live speech output is not configured on LENORY yet. Please try again later.",
-        });
-      }
-
-      // Authenticate the provider before consuming a free-session trial. The
-      // voices catalogue is a metadata endpoint; no speech is generated here.
-      let yarnVoicesCheck: Awaited<ReturnType<typeof fetch>>;
-      try {
-        yarnVoicesCheck = await fetch("https://api.yarngpt.ai/api/v1/voices", {
-          method: "GET",
-          headers: { Authorization: `Bearer ${yarnGptKey}` },
-          signal: AbortSignal.timeout(10000),
-        });
-      } catch {
-        return res.status(503).json({
-          error: "YARNGPT_UNAVAILABLE",
-          message: "LENORY could not reach the Nigerian speech provider. No Live AI trial was used; please try again.",
-        });
-      }
-      if (!yarnVoicesCheck.ok) {
-        const status = yarnVoicesCheck.status;
-        const body = await yarnVoicesCheck.text().catch(() => "");
-        let providerCode = "";
-        try { providerCode = String(JSON.parse(body)?.error?.code || ""); } catch {}
-        if (status === 401 || providerCode === "INVALID_API_KEY") {
-          console.warn("[live-ai-start] YarnGPT rejected configured API key");
-          return res.status(503).json({
-            error: "YARNGPT_INVALID_API_KEY",
-            message: "YarnGPT rejected LENORY's API key. Create a new key in your existing YarnGPT account and replace YARNGPT_API_KEY in Render. No Live AI trial was used.",
-          });
-        }
-        console.warn(`[live-ai-start] YarnGPT voices check failed (${status})`);
-        return res.status(503).json({
-          error: "YARNGPT_UNAVAILABLE",
-          message: "LENORY could not verify Nigerian speech voices. No Live AI trial was used; please try again.",
-        });
-      }
       const user: any = await storage.getUser(userId);
       const isAdminUser = user?.email === REAL_ADMIN_EMAIL;
       const storedTier = user?.subscriptionTier === "premium" ? "pro" : String(user?.subscriptionTier || "free");
@@ -3562,56 +3521,44 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         }
       }
 
-      const apiKey = getYarnGptApiKey();
-      if (!apiKey) {
+      const deepgramKey = process.env.DEEPGRAM_API_KEY;
+      if (!deepgramKey) {
         await releaseUnusedTrial?.();
-        return res.status(503).json({ error: "YARNGPT_NOT_CONFIGURED", message: "Live speech output is not configured yet." });
+        return res.status(503).json({ error: "DEEPGRAM_NOT_CONFIGURED", message: "Live AI speech is not configured." });
       }
-
-      const idempotencyKey = createHash("sha256")
-        .update(`lenory-live-ai:${sessionId}:${turnId}`)
-        .digest("hex");
-      const providerResponse = await fetch("https://api.yarngpt.ai/api/v1/streaming/conversation", {
+      // Deepgram Aura is the primary Live AI speech engine. Microsoft Azure
+      // Nigerian voices are the fallback when Aura is unavailable before audio starts.
+      let providerResponse = await fetch("https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=mp3", {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey,
-        },
-        body: JSON.stringify({
-          text,
-          voice: resolveNigerianVoiceId(req.body?.voice),
-          output_format: "mp3",
-        }),
+        headers: { Authorization: `Token ${deepgramKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
         signal: controller.signal,
       });
       if (!providerResponse.ok || !providerResponse.body) {
-        const status = providerResponse.status;
-        const providerBody = await providerResponse.text().catch(() => "");
-        let providerCode = "";
-        let providerMessage = "";
-        try {
-          const parsed = JSON.parse(providerBody);
-          providerCode = String(parsed?.error?.code || "");
-          providerMessage = String(parsed?.error?.user_message || "");
-        } catch {}
-        console.warn(`[live-ai-speak] YarnGPT refused speech request (${status}, ${providerCode || "no_code"})`);
+        const azureKey = process.env.AZURE_SPEECH_KEY;
+        const azureRegion = process.env.AZURE_SPEECH_REGION;
+        if (azureKey && azureRegion) {
+          const azureVoice = resolveAzureSpeechVoice(req.body?.voice);
+          providerResponse = await fetch(`https://${azureRegion}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+            method: "POST",
+            headers: {
+              "Ocp-Apim-Subscription-Key": azureKey,
+              "Content-Type": "application/ssml+xml",
+              "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+              "User-Agent": "LENORY-AI",
+            },
+            body: buildAzureSpeechSsml(text, azureVoice),
+            signal: controller.signal,
+          });
+        }
+      }
+      if (!providerResponse.ok || !providerResponse.body) {
+        const providerMessage = await providerResponse.text().catch(() => "");
+        console.warn(`[live-ai-speak] Speech provider failed (${providerResponse.status})`);
         await releaseUnusedTrial?.();
-        if (status === 401 || providerCode === "INVALID_API_KEY") {
-          return res.status(503).json({
-            error: "YARNGPT_INVALID_API_KEY",
-            message: "YarnGPT rejected LENORY's configured API key. Replace YARNGPT_API_KEY in Render with a newly created active key.",
-          });
-        }
-        if (status === 404 || providerCode === "VOICE_NOT_FOUND") {
-          return res.status(422).json({
-            error: "YARNGPT_VOICE_NOT_FOUND",
-            message: "YarnGPT no longer recognises the selected voice. Choose another Nigerian voice from the gallery.",
-          });
-        }
         return res.status(502).json({
           error: "SPEECH_PROVIDER_FAILED",
-          message: providerMessage || "LENORY could not prepare the spoken reply. Your voice turn was not charged.",
+          message: providerMessage.slice(0, 240) || "LENORY could not prepare the spoken reply. No voice-turn credits were charged.",
         });
       }
 
@@ -3653,7 +3600,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         if (next.value?.byteLength) res.write(Buffer.from(next.value));
       }
       if (!clientClosed) res.end();
-      logApiUsage("yarngpt-live-ai", req.userId, "/api/live-ai/speak");
+      logApiUsage("deepgram-tts-live-ai", req.userId, "/api/live-ai/speak");
     } catch (error: any) {
       if (!speechAudioStarted && releaseUnusedTrial) {
         await releaseUnusedTrial().catch((releaseError) => {
@@ -5419,113 +5366,60 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     }
   });
 
-  app.post('/api/tts/yarngpt', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/tts/azure', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
-      const { text } = req.body;
-      const speaker = resolveNigerianVoiceId(req.body?.speaker || DEFAULT_NIGERIAN_VOICE_ID);
+      const text = String(req.body?.text || "").trim();
       if (!text) return res.status(400).json({ error: "text is required" });
-      const apiKey = getYarnGptApiKey();
-      if (!apiKey) return res.status(500).json({ error: "YarnGPT is not configured (missing YARNGPT_API_KEY)" });
-
+      if (text.length > 12000) return res.status(400).json({ error: "text is too long" });
+      const apiKey = process.env.AZURE_SPEECH_KEY;
+      const region = process.env.AZURE_SPEECH_REGION;
+      if (!apiKey || !region) {
+        return res.status(503).json({ error: "AZURE_SPEECH_NOT_CONFIGURED", message: "Microsoft Read Aloud is not configured yet." });
+      }
       const ttsUser = await storage.getUser(userId);
       const isAdmin = ttsUser?.email === REAL_ADMIN_EMAIL;
-      const ttsTier = (ttsUser as any)?.subscriptionTier || 'free';
-
-      // The browser creates one key per synthesis and reuses it if the same
-      // request must be retried. Never mint a fresh key for a retry on the server.
-      const suppliedIdempotencyKey = req.get("Idempotency-Key") || req.body?.idempotencyKey;
-      const normalizedIdempotencyKey =
-        typeof suppliedIdempotencyKey === "string" ? suppliedIdempotencyKey.trim() : "";
-      const idempotencyKey = /^[A-Za-z0-9._:-]{1,128}$/.test(normalizedIdempotencyKey)
-        ? normalizedIdempotencyKey
-        : nanoid();
-      const walletReference = `usage:yarngpt-tts:${userId}:${idempotencyKey}`;
-
-      // The wallet ledger is durable and references are unique. Check it before
-      // the credit gate so a retry can replay audio even if the first attempt
-      // already spent the user's last LENORY credit.
+      const ttsTier = String((ttsUser as any)?.subscriptionTier || "free");
+      const supplied = req.get("Idempotency-Key") || req.body?.idempotencyKey;
+      const normalized = typeof supplied === "string" ? supplied.trim() : "";
+      const idempotencyKey = /^[A-Za-z0-9._:-]{1,128}$/.test(normalized) ? normalized : nanoid();
+      const walletReference = `usage:azure-tts:${userId}:${idempotencyKey}`;
       let alreadyCharged = false;
       if (!isAdmin) {
-        if (!supabaseAdmin) {
-          return res.status(503).json({ error: "Read aloud billing is temporarily unavailable. Retry with the same request key." });
-        }
-        const { data: priorDebit, error: priorDebitError } = await supabaseAdmin
-          .from("wallet_ledger")
-          .select("id")
-          .eq("user_id", userId)
-          .eq("reference", walletReference)
-          .maybeSingle();
-        if (priorDebitError) {
-          console.error("YarnGPT idempotency ledger lookup failed:", priorDebitError.message);
-          return res.status(503).json({ error: "Could not verify this read-aloud request. Retry with the same request key." });
-        }
+        if (!supabaseAdmin) return res.status(503).json({ error: "READ_ALOUD_BILLING_UNAVAILABLE" });
+        const { data: priorDebit, error } = await supabaseAdmin.from("wallet_ledger")
+          .select("id").eq("user_id", userId).eq("reference", walletReference).maybeSingle();
+        if (error) throw error;
         alreadyCharged = !!priorDebit;
       }
-
       if (!alreadyCharged) {
         const gate = await checkCreditGate(userId, ttsUser?.email, ttsTier, 1, "Read aloud");
         if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
       }
-
-      const ytResponse = await fetch("https://api.yarngpt.ai/api/v1/streaming/conversation", {
+      const voice = resolveAzureSpeechVoice(req.body?.speaker || req.body?.voice);
+      const response = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey,
+          "Ocp-Apim-Subscription-Key": apiKey,
+          "Content-Type": "application/ssml+xml",
+          "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+          "User-Agent": "LENORY-AI",
         },
-        body: JSON.stringify({
-          text: text.slice(0, 2000),
-          voice: speaker,
-          output_format: "mp3",
-        }),
-        signal: AbortSignal.timeout(30000),
+        body: buildAzureSpeechSsml(text, voice),
+        signal: AbortSignal.timeout(45000),
       });
-
-      if (!ytResponse.ok || !ytResponse.body) {
-        const errText = await ytResponse.text().catch(() => "");
-        let providerCode = "";
-        let providerMessage = "";
-        try {
-          const parsed = JSON.parse(errText);
-          providerCode = String(parsed?.error?.code || "");
-          providerMessage = String(parsed?.error?.user_message || "");
-        } catch {}
-        console.warn(`YarnGPT refused Read Aloud (${ytResponse.status}, ${providerCode || "no_code"})`);
-        if (ytResponse.status === 401 || providerCode === "INVALID_API_KEY") {
-          return res.status(503).json({
-            error: "YARNGPT_INVALID_API_KEY",
-            message: "YarnGPT rejected LENORY's configured API key. Replace YARNGPT_API_KEY in Render with a newly created active key.",
-          });
-        }
-        if (ytResponse.status === 404 || providerCode === "VOICE_NOT_FOUND") {
-          return res.status(422).json({
-            error: "YARNGPT_VOICE_NOT_FOUND",
-            message: "YarnGPT no longer recognises that voice. Select another Nigerian voice.",
-          });
-        }
-        return res.status(502).json({
-          error: "YARNGPT_TTS_FAILED",
-          message: providerMessage || "YarnGPT could not create the audio. Your LENORY credits were not charged.",
-        });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        console.warn(`[azure-tts] Microsoft Speech returned ${response.status}: ${detail.slice(0,160)}`);
+        return res.status(502).json({ error: "AZURE_TTS_FAILED", message: "Microsoft could not generate speech. Your credits were not charged." });
       }
-
-      const arrayBuffer = await ytResponse.arrayBuffer();
-      if (arrayBuffer.byteLength === 0) {
-        console.warn("YarnGPT returned an empty audio response");
-        return res.status(502).json({ error: "YarnGPT returned empty audio. Please retry." });
-      }
-      const audioBase64 = Buffer.from(arrayBuffer).toString("base64");
-      logApiUsage("yarngpt", userId, "/api/tts/yarngpt");
-      if (!isAdmin) {
-        // apply_wallet_transaction uses the unique wallet reference as its
-        // idempotency guard, so provider replays cannot debit LENORY twice.
-        await deductCredits(userId, 1, walletReference, "yarngpt_read_aloud");
-      }
-      res.json({ audioBase64, mimeType: "audio/mpeg" });
+      const audio = await response.arrayBuffer();
+      if (!audio.byteLength) return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "Microsoft returned empty audio. Your credits were not charged." });
+      if (!isAdmin && !alreadyCharged) await deductCredits(userId, 1, walletReference, "azure_read_aloud");
+      logApiUsage("azure-speech", userId, "/api/tts/azure");
+      res.json({ audioBase64: Buffer.from(audio).toString("base64"), mimeType: "audio/mpeg", voice });
     } catch (error: any) {
-      console.error("YarnGPT TTS error:", error);
+      console.error("[azure-tts] Read Aloud failed:", error);
       res.status(500).json({ error: "TTS request failed" });
     }
   });
