@@ -39,7 +39,7 @@ interface VoiceCallContextValue {
 const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const SAMPLE_RATE = 16000;
 const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
-const VOICE_RMS_THRESHOLD = 0.0025;
+const VOICE_RMS_THRESHOLD = 0.0018;
 const SILENCE_TAIL_MS = LIVE_AI_SILENCE_TAIL_MS;
 
 function explainApiError(error: unknown, fallback: string): string {
@@ -763,7 +763,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       let energy = 0;
       for (let i = 0; i < input.length; i++) energy += input[i] * input[i];
       const rms = Math.sqrt(energy / Math.max(1, input.length));
-      const voiced = rms >= Math.max(VOICE_RMS_THRESHOLD, noiseFloor * 2.6);
+      const voiced = rms >= Math.max(VOICE_RMS_THRESHOLD, Math.min(0.006, noiseFloor * 2.0));
       if (!sendingSpeechRef.current && !voiced) {
         noiseFloor = Math.min(0.02, noiseFloor * 0.94 + rms * 0.06);
         return;
