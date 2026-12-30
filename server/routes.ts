@@ -60,7 +60,7 @@ import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
 import { attachLiveAiFluxProxy } from "./liveAiFlux";
 import { attachWebSocketUpgradeRouter } from "./webSocketUpgradeRouter";
-import { buildDeepgramFluxTtsUrl } from "./deepgramTts";
+import { buildDeepgramFluxTtsUrl, resolveDeepgramFluxTtsVoice } from "./deepgramTts";
 
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
@@ -997,7 +997,7 @@ This reply will be spoken aloud. Use natural conversational language, usually 1�
 ## 🧠 APP KNOWLEDGE — You know every part of LENORY:
 - **Dashboard**: /dashboard — shows stats, progress, and quick actions
 - **Ask LENORY (Chat)**: /chat — main AI chat with context memory
-- **Live Voice AI**: /live-ai — Deepgram Flux speech recognition + Deepgram Aura TTS with Microsoft Nigerian fallback, using LENORY's shared Free/Paid chat routing
+- **Live Voice AI**: /live-ai — Deepgram Flux speech recognition + Deepgram Flux TTS, using LENORY's shared Free/Paid chat routing
 - **Website Generator**: /website-generator — build websites from prompts (Pro+)
 - **Images**: made inside chat (no image page exists); history is the Image card on the dashboard — create images with AI (2 credits)
 - **CBT Mode**: /cbt-mode — exam practice with JAMB/WAEC/NECO questions
@@ -5393,7 +5393,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       if (!audio.byteLength) return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "Deepgram returned empty audio. Your credits were not charged." });
       if (!isAdmin && !alreadyCharged) await deductCredits(userId, 1, walletReference, "deepgram_read_aloud");
       logApiUsage("deepgram-flux-tts", userId, "/api/tts/deepgram");
-      res.json({ audioBase64: Buffer.from(audio).toString("base64"), mimeType: response.headers.get("content-type") || "audio/mpeg", voice: buildDeepgramFluxTtsUrl(voice) });
+      res.json({ audioBase64: Buffer.from(audio).toString("base64"), mimeType: response.headers.get("content-type") || "audio/mpeg", voice: resolveDeepgramFluxTtsVoice(voice) });
     } catch (error: any) {
       console.error("[deepgram-flux-tts] Read Aloud failed:", error);
       res.status(500).json({ error: "TTS request failed" });
