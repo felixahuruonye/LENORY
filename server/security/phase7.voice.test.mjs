@@ -123,6 +123,16 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.doesNotMatch(context, /await ttsReadyRef\.current;[\s\S]{0,180}new WebSocket/);
   });
 
+  it("queues first spoken sentences while TTS warms up and releases them in order", () => {
+    assert.ok(context.includes("ttsPendingTextRef.current.push(cleaned)"));
+    assert.ok(context.includes("for (const pendingText of ttsPendingTextRef.current.splice(0))"));
+    const draftStart = context.indexOf("const startSpeculativeDraft");
+    const draftEnd = context.indexOf("const processVoiceTurn", draftStart);
+    const draft = context.slice(draftStart, draftEnd);
+    assert.doesNotMatch(draft, /await ttsReadyRef\.current/);
+    assert.ok(context.includes("ttsFlushRequestedRef.current"));
+  });
+
   it("keeps the silence tail short enough for responsive turn detection", () => {
     assert.ok(liveAiAudio.includes("LIVE_AI_SILENCE_TAIL_MS = 1800"));
   });
