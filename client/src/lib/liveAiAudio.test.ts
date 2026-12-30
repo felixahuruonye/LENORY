@@ -6,7 +6,7 @@ describe("Live AI Whisper microphone audio", () => {
   it("encodes mono 16-bit PCM into a valid WAV container", () => {
     const wav = encodePcm16Wav([0, 1000, -1000], 16000);
     const view = new DataView(wav);
-    const text = (offset, length) => Array.from(new Uint8Array(wav, offset, length), (c) => String.fromCharCode(c)).join("");
+    const text = (offset: number, length: number) => Array.from(new Uint8Array(wav, offset, length), (c) => String.fromCharCode(c)).join("");
     assert.equal(text(0, 4), "RIFF");
     assert.equal(text(8, 4), "WAVE");
     assert.equal(view.getUint32(24, true), 16000);
