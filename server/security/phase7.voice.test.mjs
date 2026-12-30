@@ -35,6 +35,15 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.ok(proxy.includes("buildDeepgramFluxUrl()"));
   });
 
+  it("uses separate single-use tickets for Flux TTS and STT", () => {
+    const ticketRequests = context.match(/apiRequest\("POST", "\/api\/live-ai\/ws-ticket"/g) || [];
+    assert.equal(ticketRequests.length, 2, "TTS and STT must each receive a fresh one-time ticket");
+    assert.ok(context.includes("connectFluxTts(String(ttsTicketData.ticket)"));
+    assert.ok(context.includes('wsUrl.searchParams.set("ticket", sttTicketData.ticket)'));
+    assert.doesNotMatch(context, /connectFluxTts\(String\(ticketData\.ticket\)/);
+    assert.doesNotMatch(context, /wsUrl\.searchParams\.set\("ticket", ticketData\.ticket\)/);
+  });
+
   it("limits unauthenticated WebSocket use and concurrent connections", () => {
     assert.ok(proxy.includes("maxPayload: MAX_CLIENT_PAYLOAD_BYTES"));
     assert.ok(proxy.includes("MAX_SESSION_MS"));

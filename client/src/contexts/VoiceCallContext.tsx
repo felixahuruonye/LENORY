@@ -786,21 +786,32 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (!voiceSessionId) throw new Error("The Live AI server did not return a voice session.");
       voiceSessionIdRef.current = voiceSessionId;
 
-      const ticketResponse = await apiRequest("POST", "/api/live-ai/ws-ticket", { sessionId: voiceSessionId });
-      const ticketData = await ticketResponse.json();
-      if (!ticketData?.ticket) throw new Error("The voice connection could not be authenticated.");
+      // Flux TTS and STT are separate WebSocket handshakes. LENORY tickets are
+      // intentionally single-use, so mint one ticket for each socket rather
+      // than reusing the TTS ticket for speech recognition.
+      const [ttsTicketResponse, sttTicketResponse] = await Promise.all([
+        apiRequest("POST", "/api/live-ai/ws-ticket", { sessionId: voiceSessionId }),
+        apiRequest("POST", "/api/live-ai/ws-ticket", { sessionId: voiceSessionId }),
+      ]);
+      const [ttsTicketData, sttTicketData] = await Promise.all([
+        ttsTicketResponse.json(),
+        sttTicketResponse.json(),
+      ]);
+      if (!ttsTicketData?.ticket || !sttTicketData?.ticket) {
+        throw new Error("The voice connection could not be authenticated.");
+      }
 
       const voiceId = resolveNigerianVoiceId(typeof window !== "undefined" ? localStorage.getItem("lenory_default_voice") || localStorage.getItem("selectedVoice") || DEFAULT_NIGERIAN_VOICE_ID : DEFAULT_NIGERIAN_VOICE_ID);
       ttsHasAudioRef.current = false;
       ttsPlaybackStartedAtRef.current = null;
       ttsLastInterruptOffsetRef.current = -1;
       ttsNextPlayTimeRef.current = 0;
-      ttsReadyRef.current = connectFluxTts(String(ticketData.ticket), voiceSessionId, voiceId);
+      ttsReadyRef.current = connectFluxTts(String(ttsTicketData.ticket), voiceSessionId, voiceId);
       await ttsReadyRef.current;
 
       const wsUrl = new URL("/ws/live-ai-flux", window.location.href);
       wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      wsUrl.searchParams.set("ticket", ticketData.ticket);
+      wsUrl.searchParams.set("ticket", sttTicketData.ticket);
       wsUrl.searchParams.set("sessionId", voiceSessionId);
       ws = new WebSocket(wsUrl.toString());
       wsRef.current = ws;
