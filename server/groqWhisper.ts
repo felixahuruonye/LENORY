@@ -29,7 +29,6 @@ export async function transcribeWithGroqWhisper(
     signal: AbortSignal.timeout(25000),
   });
   if (!response.ok) {
-    const detail = (await response.text().catch(() => "")).slice(0, 300);
     console.warn(`[live-ai-whisper] Groq transcription failed status=${response.status}`);
     throw new Error(response.status === 429
       ? "Groq speech recognition is busy right now. Please try again in a moment."
