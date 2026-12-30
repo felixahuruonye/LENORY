@@ -870,15 +870,25 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           }
           if (message?.type === "TurnInfo") {
             const eventName = String(message.event || "");
+            const eventTranscript = String(message.transcript || "").trim();
             if (eventName === "StartOfTurn") {
-              // Interrupt the current spoken reply immediately when the caller
-              // starts a new turn, just like a natural phone conversation.
-              stopPlayback();
-              setTranscript(String(message.transcript || ""));
+              // Flux's own turn boundary is the barge-in signal.
+              cancelSpeculativeDraft();
+              setTranscript(eventTranscript);
             } else if (eventName === "Update") {
-              if (message.transcript) setTranscript(String(message.transcript));
+              if (eventTranscript) setTranscript(eventTranscript);
+            } else if (eventName === "EagerEndOfTurn") {
+              if (eventTranscript) {
+                setTranscript(eventTranscript);
+                void startSpeculativeDraft(eventTranscript)?.catch((draftError: any) => {
+                  if (draftError?.name !== "AbortError") console.warn("[live-ai] speculative draft failed:", String(draftError?.message || draftError).slice(0, 120));
+                });
+              }
+            } else if (eventName === "TurnResumed") {
+              // The user continued speaking; discard the speculative answer and audio.
+              cancelSpeculativeDraft();
             } else if (eventName === "EndOfTurn") {
-              const finalTranscript = String(message.transcript || "").trim();
+              const finalTranscript = eventTranscript;
               if (finalTranscript) {
                 setTranscript(finalTranscript);
                 const command = getLiveAiVoiceCommand(finalTranscript);
@@ -888,10 +898,22 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
                   return;
                 }
                 if (command === "stop_speaking") {
-                  stopPlayback();
+                  cancelSpeculativeDraft();
                   return;
                 }
-                void processVoiceTurn(finalTranscript);
+                if (draftTranscriptRef.current === finalTranscript && draftPromiseRef.current) {
+                  const prepared = draftPromiseRef.current;
+                  void prepared.then(
+                    (answer) => processVoiceTurn(finalTranscript, answer),
+                    () => {
+                      cancelSpeculativeDraft();
+                      processVoiceTurn(finalTranscript);
+                    },
+                  );
+                } else {
+                  cancelSpeculativeDraft();
+                  void processVoiceTurn(finalTranscript);
+                }
               }
             }
           }
@@ -937,7 +959,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     } finally {
       startPromiseRef.current = false;
     }
-  }, [connectFluxTts, endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
+  }, [cancelSpeculativeDraft, connectFluxTts, endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, startSpeculativeDraft, stopMicrophone, stopPlayback, toast]);
 
   const sendMidCallContext = useCallback((text: string) => {
     const cleaned = String(text || "").trim().slice(0, 12_000);
