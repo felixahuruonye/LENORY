@@ -752,6 +752,15 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ["/api/chat/messages", chatSessionId] });
     } catch (turnError: any) {
       if (turnError?.name === "AbortError" || controller.signal.aborted) return;
+      // Do not keep playing a reply if persistence or billing could not be confirmed.
+      stopPlayback();
+      ttsPlaybackEnabledRef.current = true;
+      ttsBufferedPcmRef.current = [];
+      draftAbortRef.current = null;
+      draftPromiseRef.current = null;
+      draftTranscriptRef.current = "";
+      draftAnswerRef.current = "";
+      draftTailRef.current = "";
       const message = String(turnError?.message || "Voice processing failed. Please try again.").slice(0, 220);
       setError(message);
       toast({ title: "Live AI", description: message, variant: "destructive" });
