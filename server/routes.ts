@@ -3522,6 +3522,16 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         }
       }
 
+      // Flux TTS audio is streamed over the authenticated WebSocket proxy.
+      // Commit the idempotent wallet debit only after the client receives PCM audio.
+      if (req.body?.commitOnly === true) {
+        if (!session.is_trial && !isAdminUser && requiredCharge > 0 && !alreadyCharged) {
+          await deductCredits(req.userId, requiredCharge, walletReference, chargeFeature);
+        }
+        const balance = isAdminUser ? null : (await getOrCreateCredits(req.userId, String((user as any)?.subscriptionTier || "free"))).balance;
+        return res.json({ committed: true, charged: session.is_trial || isAdminUser ? 0 : (alreadyCharged ? 0 : requiredCharge), balance });
+      }
+
       const deepgramKey = process.env.DEEPGRAM_API_KEY;
       if (!deepgramKey) {
         await releaseUnusedTrial?.();
