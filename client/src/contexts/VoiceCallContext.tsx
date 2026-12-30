@@ -452,7 +452,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
         credentials: "include",
         signal: controller.signal,
-        body: JSON.stringify({ sessionId: voiceSessionId, chatSessionId, transcript: text }),
+        body: JSON.stringify({ sessionId: voiceSessionId, chatSessionId, transcript: text, context: pendingContextRef.current || undefined }),
       });
       if (!response.ok || !response.body) throw new Error("Could not prepare the early voice response.");
       const reader = response.body.getReader();
