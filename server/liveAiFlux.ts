@@ -95,7 +95,7 @@ export function attachLiveAiFluxProxy(
           return;
         }
 
-        const existing = activeByUser.get(identity.userId);
+        const existing = activeByUser.get(connectionKey);
         if (existing && existing !== client && existing.readyState === WebSocket.OPEN) {
           try { existing.send(JSON.stringify({ type: "error", code: "VOICE_SESSION_REPLACED", message: "A newer voice connection replaced this one." })); } catch {}
           closeSocket(existing, 4009, "Voice connection replaced");
