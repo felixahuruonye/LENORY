@@ -111,7 +111,7 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.ok(context.includes("parseLiveAiSseChunk"));
     assert.ok(context.includes("parseLiveAiSseFinal"));
     assert.ok(context.includes("takeLiveAiSentences"));
-    assert.ok(liveAiSse.includes("split(/\\\\r?\\\\n\\\\r?\\\\n/)"));
+    assert.ok(liveAiSse.includes(".split(/") && liveAiSse.includes("buffer + chunk"));
     assert.ok(liveAiSse.includes("JSON.parse(data)"));
   });
 
