@@ -1,4 +1,4 @@
-// Phase 7 Live AI: Deepgram Flux speech turns + LENORY shared chat router + YarnGPT speech.
+// Phase 7 Live AI: Deepgram Flux speech turns + LENORY shared chat router + Deepgram TTS speech.
 import {
   createContext, useContext, useState, useCallback, useRef, useEffect,
   type ReactNode,
@@ -438,7 +438,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       });
       if (!speechResponse.ok) {
         const detail = await speechResponse.json().catch(() => ({}));
-        if (detail?.error === "YARNGPT_INVALID_API_KEY" || detail?.error === "YARNGPT_NOT_CONFIGURED") {
+        if (detail?.error === "SPEECH_PROVIDER_FAILED" || detail?.error === "DEEPGRAM_NOT_CONFIGURED") {
           const message = detail?.message || "Nigerian speech is not configured.";
           setError(message);
           toast({ title: "Live AI speech is unavailable", description: message, variant: "destructive" });

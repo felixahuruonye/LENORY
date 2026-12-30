@@ -29,14 +29,14 @@ export default function VoiceGallery() {
     stop();
     setLoadingId(voiceId);
     try {
-      // This uses the same authenticated YarnGPT route as Chat Read Aloud.
+      // This uses the same authenticated Deepgram Flux TTS route as Chat Read Aloud.
       // There is intentionally no local or browser-speech fallback.
       await speak(sample, voiceId);
       setPlayingId(voiceId);
     } catch (error: any) {
       toast({
         title: "Nigerian voice unavailable",
-        description: error?.message || "YarnGPT could not generate this voice sample.",
+        description: error?.message || "Deepgram Flux TTS could not generate this voice sample.",
         variant: "destructive",
       });
     } finally {
@@ -46,7 +46,7 @@ export default function VoiceGallery() {
 
   const setAsDefault = (voiceId: string, name: string) => {
     setSelectedVoice(voiceId);
-    toast({ title: "Default voice saved", description: `${name} will be used for Read Aloud and Live AI.` });
+    toast({ title: "Default voice saved", description: `${name} will be used for Deepgram Flux TTS Read Aloud.` });
   };
 
   return (
@@ -75,8 +75,8 @@ export default function VoiceGallery() {
               <span className="text-base">🇳🇬</span>
             </div>
             <div>
-              <h2 className="font-bold text-lg">Nigerian voices</h2>
-              <p className="text-sm text-muted-foreground">All test samples are sent to YarnGPT. No local or browser speech fallback.</p>
+              <h2 className="font-bold text-lg">Nigerian and West African-accented English voices</h2>
+              <p className="text-sm text-muted-foreground">Voice previews use Deepgram Flux TTS, including Yoruba- and Hausa-accented English voices.</p>
             </div>
           </div>
           <div className="grid sm:grid-cols-2 gap-3">

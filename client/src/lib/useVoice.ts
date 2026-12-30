@@ -34,7 +34,7 @@ function createRequestId(): string {
 }
 
 function friendlyTtsError(error: unknown): Error {
-  const raw = String((error as any)?.message || error || "YarnGPT could not create speech.");
+  const raw = String((error as any)?.message || error || "Deepgram Flux TTS could not create speech.");
   const colon = raw.indexOf(":");
   const body = colon >= 0 ? raw.slice(colon + 1).trim() : raw;
   try {
@@ -110,13 +110,13 @@ export function useVoice() {
     try {
       const response = await apiRequest(
         "POST",
-        "/api/tts/yarngpt",
-        { text: processedText, speaker: voiceId },
+        "/api/tts/deepgram",
+        { text: processedText, voice: voiceId },
         requestHeaders,
       );
       const payload = await response.json();
       if (!payload?.audioBase64) {
-        throw new Error("YarnGPT returned no audio for this Nigerian voice.");
+        throw new Error("Deepgram returned no audio for this voice.");
       }
 
       const audio = new Audio(
