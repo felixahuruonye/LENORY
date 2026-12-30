@@ -94,6 +94,8 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const ttsAudioContextRef = useRef<AudioContext | null>(null);
   const ttsNextPlayTimeRef = useRef(0);
   const ttsSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const ttsPlaybackStartedAtRef = useRef<number | null>(null);
+  const ttsLastInterruptOffsetRef = useRef(-1);
   const ttsHasAudioRef = useRef(false);
   const ttsFirstAudioResolveRef = useRef<((value: boolean) => void) | null>(null);
   const ttsReadyRef = useRef<Promise<void> | null>(null);
@@ -132,7 +134,16 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     turnSequenceRef.current += 1;
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
-    try { if (ttsWsRef.current?.readyState === WebSocket.OPEN) ttsWsRef.current.send(JSON.stringify({ type: "Interrupt" })); } catch {}
+    try {
+      if (ttsWsRef.current?.readyState === WebSocket.OPEN) {
+        const context = ttsAudioContextRef.current;
+        const playbackStart = ttsPlaybackStartedAtRef.current;
+        const playedMs = context && playbackStart !== null ? Math.max(0, Math.floor((context.currentTime - playbackStart) * 1000)) : 0;
+        const playbackOffset = Math.max(ttsLastInterruptOffsetRef.current + 1, playedMs);
+        ttsLastInterruptOffsetRef.current = playbackOffset;
+        ttsWsRef.current.send(JSON.stringify({ type: "Interrupt", playback_offset: { type: "time_ms", value: playbackOffset } }));
+      }
+    } catch {}
     for (const source of ttsSourcesRef.current) { try { source.stop(); } catch {} }
     ttsSourcesRef.current.clear();
     ttsBufferedPcmRef.current = [];
@@ -314,6 +325,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       source.buffer = audioBuffer;
       source.connect(context.destination);
       const startAt = Math.max(context.currentTime + 0.025, ttsNextPlayTimeRef.current);
+      if (ttsPlaybackStartedAtRef.current === null) ttsPlaybackStartedAtRef.current = startAt;
       ttsNextPlayTimeRef.current = startAt + audioBuffer.duration;
       ttsSourcesRef.current.add(source);
       source.onended = () => {
@@ -352,6 +364,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         ready = true;
         window.clearTimeout(timeout);
         resolve();
+      } else if (message?.type === "SpeechInterrupted") {
+        const spoken = String(message.text_spoken || "").trim();
+        if (spoken) pendingContextRef.current = [pendingContextRef.current, "The previous spoken reply was interrupted after this text: " + spoken].filter(Boolean).join("\n\n");
       } else if (message?.type === "error") {
         const detail = String(message.message || "Flux speech output failed.");
         if (!ready) {
@@ -776,6 +791,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
       const voiceId = resolveNigerianVoiceId(typeof window !== "undefined" ? localStorage.getItem("lenory_default_voice") || localStorage.getItem("selectedVoice") || DEFAULT_NIGERIAN_VOICE_ID : DEFAULT_NIGERIAN_VOICE_ID);
       ttsHasAudioRef.current = false;
+      ttsPlaybackStartedAtRef.current = null;
+      ttsLastInterruptOffsetRef.current = -1;
+      ttsNextPlayTimeRef.current = 0;
       ttsReadyRef.current = connectFluxTts(String(ticketData.ticket), voiceSessionId, voiceId);
       await ttsReadyRef.current;
 
