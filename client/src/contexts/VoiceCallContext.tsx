@@ -904,10 +904,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
                 if (draftTranscriptRef.current === finalTranscript && draftPromiseRef.current) {
                   const prepared = draftPromiseRef.current;
                   void prepared.then(
-                    (answer) => processVoiceTurn(finalTranscript, answer),
+                    (answer) => {
+                      if (draftTranscriptRef.current === finalTranscript) void processVoiceTurn(finalTranscript, answer);
+                    },
                     () => {
-                      cancelSpeculativeDraft();
-                      processVoiceTurn(finalTranscript);
+                      if (draftTranscriptRef.current === finalTranscript) {
+                        cancelSpeculativeDraft();
+                        void processVoiceTurn(finalTranscript);
+                      }
                     },
                   );
                 } else {
