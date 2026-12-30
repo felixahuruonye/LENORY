@@ -115,8 +115,10 @@ describe("Phase 7 Live AI provider, security and billing contracts", () => {
     assert.ok(liveAiSse.includes("JSON.parse(data)"));
   });
 
-  it("starts TTS and STT connections concurrently and avoids blocking on audio-device enumeration", () => {
-    assert.ok(context.includes("await Promise.all([ttsReadyRef.current, sttReadyPromise])"));
+  it("starts listening as soon as STT is ready while TTS warms up independently", () => {
+    assert.ok(context.includes("const ttsConnectionPromise = connectFluxTts("));
+    assert.ok(context.includes("void ttsConnectionPromise.catch"));
+    assert.ok(context.includes("await sttReadyPromise;"));
     assert.ok(context.includes("void refreshOutputDevices()"));
     assert.doesNotMatch(context, /await ttsReadyRef\.current;[\s\S]{0,180}new WebSocket/);
   });
