@@ -859,6 +859,7 @@ app.post('/api/chat/send', supabaseAuth, async (req: any, res: Response) => {
       const liveAiTurnId = String(req.body?.liveAiTurnId || "").trim();
       let liveAiVoiceMode = false;
       let liveAiVoiceTurnProcessed = false;
+      let duplicateVoiceTurnRecord = false;
       if (liveAiSessionId && !/^[a-zA-Z0-9_-]{8,128}$/.test(liveAiTurnId)) {
         return res.status(400).json({ error: "INVALID_VOICE_TURN_ID" });
       }
@@ -1349,7 +1350,6 @@ Please try again. Your selected mode is still available unless Admin → Provide
         }
         const normalizedVoiceAnswer = aiResponse.trim();
         const answerHash = createHash("sha256").update(normalizedVoiceAnswer).digest("hex");
-        let duplicateVoiceTurnRecord = false;
         const { error: voiceTurnRecordError } = await supabaseAdmin.from("live_ai_turns").insert({
           session_id: liveAiSessionId,
           user_id: userId,
