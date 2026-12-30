@@ -468,7 +468,7 @@ export default function SettingsPanel() {
                     </select>
                   </div>
                   <div className="flex gap-2 flex-wrap">
-                    <Button size="sm" variant="outline" onClick={() => { void speak(`Testing the ${selectedVoice} Nigerian voice.`, selectedVoice).catch((error) => toast({ title: "Nigerian voice unavailable", description: error?.message || "YarnGPT could not generate speech.", variant: "destructive" })); }} data-testid="button-test-voice">
+                    <Button size="sm" variant="outline" onClick={() => { void speak(`Testing the ${selectedVoice} Nigerian voice.`, selectedVoice).catch((error) => toast({ title: "Nigerian voice unavailable", description: error?.message || "Microsoft Speech could not generate speech.", variant: "destructive" })); }} data-testid="button-test-voice">
                       Test Voice
                     </Button>
                     <Button size="sm" variant="outline" asChild data-testid="button-open-voice-gallery">
