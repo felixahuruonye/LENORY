@@ -47,6 +47,8 @@ export interface AgentInput {
    * can revise the answer before anything is painted (math / code-sensitive).
    */
   deferStreaming?: boolean;
+  /** Prefer Groq-first streaming for the Live AI voice pipeline. */
+  voiceMode?: boolean;
 }
 export interface AgentResult {
   answer: string;
@@ -319,7 +321,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
         !toolIntentLikely;
 
       if (preferNativeStream) {
-        const streamed = await chatWithLaneStream(messages as any, lane, heavy, streamHandlers);
+        const streamed = await chatWithLaneStream(messages as any, lane, heavy, streamHandlers, input.voiceMode === true);
         out = { content: streamed.content, toolCalls: streamed.toolCalls, rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
         (out as any)._nativeStreamed = true;
       } else {
@@ -351,7 +353,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
             onToken: input.deferStreaming ? undefined : input.onToken,
             isCancelled: input.isCancelled,
             signal: input.abortSignal,
-          });
+          }, input.voiceMode === true);
           out = { content: streamed.content, toolCalls: [], rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
           (out as any)._nativeStreamed = true;
           console.warn(`[${lane}] tool-round failed, plain stream retry ok:`, String(laneErr?.message || "").slice(0, 120));
