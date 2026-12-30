@@ -97,6 +97,11 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const ttsHasAudioRef = useRef(false);
   const ttsFirstAudioResolveRef = useRef<((value: boolean) => void) | null>(null);
   const ttsReadyRef = useRef<Promise<void> | null>(null);
+  const draftAbortRef = useRef<AbortController | null>(null);
+  const draftTranscriptRef = useRef("");
+  const draftPromiseRef = useRef<Promise<string> | null>(null);
+  const draftAnswerRef = useRef("");
+  const draftTailRef = useRef("");
   const voiceSessionIdRef = useRef<string | null>(null);
   const chatSessionIdRef = useRef<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
