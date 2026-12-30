@@ -15,7 +15,7 @@ export async function transcribeWithGroqWhisper(
 
   const form = new FormData();
   const bytes = new Uint8Array(audio);
-  form.append("file", new Blob([bytes], { type: "audio/wav" }), "lenory-live-turn.wav");
+  form.append("file", new Blob([bytes.buffer as ArrayBuffer], { type: "audio/wav" }), "lenory-live-turn.wav");
   form.append("model", model);
   form.append("response_format", "json");
   form.append("temperature", "0");
