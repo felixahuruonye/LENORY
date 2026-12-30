@@ -485,6 +485,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     if (!content || !voiceSessionId || !chatSessionId) return;
 
     stopPlayback();
+    ttsHasAudioRef.current = false;
     const sequence = ++turnSequenceRef.current;
     const controller = new AbortController();
     turnAbortRef.current = controller;
@@ -493,6 +494,10 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     pendingContextRef.current = "";
 
     try {
+      if (ttsReadyRef.current) await ttsReadyRef.current;
+      if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
+        throw new Error("Live speech output is disconnected. Please reconnect.");
+      }
       const authHeaders = await getAuthHeaders();
       const chatResponse = await fetch("/api/chat/send", {
         method: "POST",
@@ -520,20 +525,37 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       const decoder = new TextDecoder();
       let buffer = "";
       let streamedText = "";
+      let sentenceBuffer = "";
       let finalPayload: any = null;
       let streamError: string | null = null;
+      const queueCompleteSentences = (incoming: string) => {
+        sentenceBuffer += incoming;
+        // Send complete sentences to Flux as soon as punctuation arrives.
+        // Keep the unfinished tail locally so prosody is not cut mid-sentence.
+        let match: RegExpMatchArray | null;
+        while ((match = sentenceBuffer.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
+          const sentence = String(match[1] || "").trim();
+          sentenceBuffer = sentenceBuffer.slice(match[0].length);
+          if (sentence) sendFluxTtsText(sentence);
+        }
+      };
+
       while (!controller.signal.aborted) {
         const part = await reader.read();
         if (part.done) break;
         buffer += decoder.decode(part.value, { stream: true });
-        const frames = buffer.split(/\r?\n\r?\n/);
+        const frames = buffer.split(/\\r?\\n\\r?\\n/);
         buffer = frames.pop() || "";
         for (const frame of frames) {
-          const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+          const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
           if (!data) continue;
           let event: any;
           try { event = JSON.parse(data); } catch { continue; }
-          if (event.type === "token") streamedText += String(event.token || "");
+          if (event.type === "token") {
+            const token = String(event.token || "");
+            streamedText += token;
+            queueCompleteSentences(token);
+          }
           if (event.type === "done") finalPayload = event;
           if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
         }
@@ -547,8 +569,17 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         throw new Error("LENORY could not complete and record this voice turn. No voice-turn credit was charged.");
       }
 
-      // Settle one wallet transaction per successfully completed spoken turn.
-      // Free-session trials/admin sessions are settled at zero by the server.
+      // If the provider deferred tokens (e.g. a verification path), speak the
+      // final answer once. Otherwise only the sentence tail remains.
+      if (!streamedText) sentenceBuffer = answer;
+      if (sentenceBuffer.trim()) sendFluxTtsText(sentenceBuffer.trim());
+      flushFluxTts();
+
+      // Wait for actual audio bytes before committing the idempotent voice charge.
+      const audioStarted = await waitForFluxAudio(controller.signal);
+      if (!audioStarted || controller.signal.aborted || sequence !== turnSequenceRef.current) {
+        throw new Error("Flux did not return speech audio. No voice-turn credits were charged.");
+      }
       const billResponse = await fetch("/api/live-ai/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
@@ -558,43 +589,24 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       });
       const billData = await billResponse.json().catch(() => ({}));
       if (billResponse.status === 402) {
-        toast({ title: "Voice credits are low", description: "This reply was saved, but more credits are needed to continue Live AI.", variant: "destructive" });
+        toast({ title: "Voice credits are low", description: "More credits are needed to continue Live AI.", variant: "destructive" });
         endVoiceCall();
         return;
       }
-      if (!billResponse.ok) throw new Error(billData?.message || "Could not settle the voice turn.");
-      if (sequence !== turnSequenceRef.current || controller.signal.aborted) return;
+      if (!billResponse.ok) throw new Error(billData?.message || "Could not validate the voice turn charge.");
 
-      const speechResponse = await fetch("/api/live-ai/speak", {
+      const commitResponse = await fetch("/api/live-ai/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
         credentials: "include",
         signal: controller.signal,
-        body: JSON.stringify({
-          sessionId: voiceSessionId,
-          turnId,
-          text: answer,
-          voice: resolveNigerianVoiceId(
-            typeof window !== "undefined"
-              ? localStorage.getItem("lenory_default_voice") || localStorage.getItem("selectedVoice") || DEFAULT_NIGERIAN_VOICE_ID
-              : DEFAULT_NIGERIAN_VOICE_ID,
-          ),
-        }),
+        body: JSON.stringify({ sessionId: voiceSessionId, turnId, text: answer, commitOnly: true }),
       });
-      if (!speechResponse.ok) {
-        const detail = await speechResponse.json().catch(() => ({}));
-        if (detail?.error === "SPEECH_PROVIDER_FAILED" || detail?.error === "DEEPGRAM_NOT_CONFIGURED") {
-          const message = detail?.message || "Nigerian speech is not configured.";
-          setError(message);
-          toast({ title: "Live AI speech is unavailable", description: message, variant: "destructive" });
-          endVoiceCall();
-          return;
-        }
-        throw new Error(detail?.message || "The spoken response could not be generated.");
-      }
+      const commitData = await commitResponse.json().catch(() => ({}));
+      if (!commitResponse.ok) throw new Error(commitData?.message || "Could not commit the voice turn charge.");
       if (sequence !== turnSequenceRef.current || controller.signal.aborted) return;
+
       setHasGreeted(true);
-      await playSpeechResponse(speechResponse, controller.signal);
       queryClient.invalidateQueries({ queryKey: ["/api/chat/messages", chatSessionId] });
     } catch (turnError: any) {
       if (turnError?.name === "AbortError" || controller.signal.aborted) return;
@@ -604,7 +616,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     } finally {
       if (turnAbortRef.current === controller) turnAbortRef.current = null;
     }
-  }, [endVoiceCall, playSpeechResponse, stopPlayback, toast]);
+  }, [endVoiceCall, flushFluxTts, sendFluxTtsText, stopPlayback, toast, waitForFluxAudio]);
 
   const startMicrophonePipeline = useCallback((stream: MediaStream, socket: WebSocket) => {
     const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
