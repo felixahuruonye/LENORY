@@ -1,4 +1,5 @@
 import { WebSocket, WebSocketServer } from "ws";
+import { resolveNigerianVoiceId } from "../shared/voiceCatalog";
 
 export interface LiveAiTicketIdentity {
   userId: string;
@@ -20,8 +21,9 @@ export function buildDeepgramFluxUrl(eotTimeoutMs = 1800): string {
   url.searchParams.set("model", "flux-general-en");
   url.searchParams.set("encoding", "linear16");
   url.searchParams.set("sample_rate", "16000");
+  url.searchParams.set("eager_eot_threshold", "0.45");
   url.searchParams.set("eot_threshold", "0.7");
-  url.searchParams.set("eot_timeout_ms", String(safeTimeout));
+  url.searchParams.set("eot_timeout_ms", String(Math.max(500, Math.min(1500, safeTimeout))));
   // A shorter end-of-turn window reduces conversational dead air while
   // retaining a small pause for people who speak in complete thoughts.
   return url.toString();
@@ -53,7 +55,10 @@ export function attachLiveAiFluxProxy(
     const url = new URL(request.url || "", `http://${request.headers.host || "localhost"}`);
     const ticket = url.searchParams.get("ticket") || "";
     const sessionId = (url.searchParams.get("sessionId") || "").trim();
+    const mode = url.searchParams.get("mode") === "tts" ? "tts" : "stt";
+    const voice = resolveNigerianVoiceId(url.searchParams.get("voice"));
     const identity = options.verifyTicket(ticket);
+    const connectionKey = identity?.userId ? String(identity.userId) + ":" + mode : "";
 
     if (!identity?.userId || !sessionId) {
       closeSocket(client, 4401, "Unauthorized");
@@ -67,7 +72,7 @@ export function attachLiveAiFluxProxy(
       const cleanup = () => {
         if (heartbeat) clearInterval(heartbeat);
         if (sessionLimit) clearTimeout(sessionLimit);
-        if (activeByUser.get(identity.userId) === client) activeByUser.delete(identity.userId);
+        if (activeByUser.get(connectionKey) === client) activeByUser.delete(connectionKey);
         closeSocket(upstream);
       };
 
@@ -90,14 +95,15 @@ export function attachLiveAiFluxProxy(
           return;
         }
 
-        const existing = activeByUser.get(identity.userId);
+        const existing = activeByUser.get(connectionKey);
         if (existing && existing !== client && existing.readyState === WebSocket.OPEN) {
           try { existing.send(JSON.stringify({ type: "error", code: "VOICE_SESSION_REPLACED", message: "A newer voice connection replaced this one." })); } catch {}
           closeSocket(existing, 4009, "Voice connection replaced");
         }
-        activeByUser.set(identity.userId, client);
+        activeByUser.set(connectionKey, client);
 
-        upstream = new WebSocket(buildDeepgramFluxUrl(), {
+        const upstreamUrl = mode === "tts" ? (() => { const target = new URL("wss://api.deepgram.com/v2/speak"); target.searchParams.set("model", voice); target.searchParams.set("encoding", "linear16"); target.searchParams.set("sample_rate", "24000"); target.searchParams.set("normalize_volume", "true"); return target.toString(); })() : buildDeepgramFluxUrl();
+        upstream = new WebSocket(upstreamUrl, {
           headers: { Authorization: `Token ${apiKey}` },
           handshakeTimeout: 12_000,
           perMessageDeflate: false,
@@ -109,7 +115,7 @@ export function attachLiveAiFluxProxy(
             closeSocket(upstream);
             return;
           }
-          client.send(JSON.stringify({ type: "ready", provider: "deepgram-flux" }));
+          client.send(JSON.stringify({ type: "ready", provider: mode === "tts" ? "deepgram-flux-tts" : "deepgram-flux-stt" }));
           // Flux v2 uses WebSocket control-frame pings during long pauses.
           // Do not send v1 KeepAlive text messages to /v2/listen.
           heartbeat = setInterval(() => {
@@ -158,7 +164,18 @@ export function attachLiveAiFluxProxy(
           }
           try {
             const control = JSON.parse(data.toString());
-            if (control?.type === "KeepAlive" || control?.type === "ForceEndTurn" || control?.type === "CloseStream") {
+            if (mode === "tts") {
+              if (control?.type === "Speak") {
+                const text = String(control.text || "").trim();
+                if (text && text.length <= 8000) upstream.send(JSON.stringify({ type: "Speak", text }));
+              } else if (["Flush", "Interrupt", "Close"].includes(control?.type)) {
+                const message: any = { type: control.type };
+                if (control.type === "Interrupt" && Number.isFinite(control?.playback_offset?.value)) {
+                  message.playback_offset = { type: "time_ms", value: Math.max(0, Math.floor(control.playback_offset.value)) };
+                }
+                upstream.send(JSON.stringify(message));
+              }
+            } else if (["KeepAlive", "ForceEndTurn", "CloseStream"].includes(control?.type)) {
               upstream.send(JSON.stringify({ type: control.type }));
             }
           } catch {

@@ -47,6 +47,10 @@ export interface AgentInput {
    * can revise the answer before anything is painted (math / code-sensitive).
    */
   deferStreaming?: boolean;
+  /** Prefer Groq-first streaming for the Live AI voice pipeline. */
+  voiceMode?: boolean;
+  /** Force native streaming for a cancellable speculative voice draft. */
+  speculative?: boolean;
 }
 export interface AgentResult {
   answer: string;
@@ -290,7 +294,9 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
     // Heavy = long, tool-driven or multi-step work -> the lane tries its strongest model first.
     // Simple chat -> its cheapest first. (Only the ORDER changes; the lane's provider never does.)
     const lane: ChatLane = input.lane || input.tier || "fast";
-    const heavy = step > 0 || toolsUsed.length > 0 || lastUser.length > 600 || /\b(report|essay|assignment|thesis|dissertation|presentation|slides|research|in detail|step by step|prove|derive|spreadsheet|excel|pdf|word document)\b/i.test(lastUser);
+    const heavy = step > 0 || toolsUsed.length > 0 || lastUser.length > 600 ||
+      (input.voiceMode === true && /\b(solve|calculate|derive|prove|integral|differentiate|equation|algorithm|debug|analyze|compare|in detail|step by step|physics|chemistry|statistics|accounting|programming)\b/i.test(lastUser)) ||
+      /\b(report|essay|assignment|thesis|dissertation|presentation|slides|research|in detail|step by step|prove|derive|spreadsheet|excel|pdf|word document)\b/i.test(lastUser);
     let out: Awaited<ReturnType<typeof chatWithLane>>;
     try {
       // A clear request for a picture MUST go through the image tool: small models otherwise just say "here it is".
@@ -304,13 +310,14 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
       // Ordinary text questions should stream even when auto-mode retains passive tools
       // (web_search / memory_search / kb_search). Only genuine tool intents use the
       // non-streaming tool-calling path so browser/file/image/search still work.
-      const toolIntentLikely =
+      const toolIntentLikely = !input.speculative && (
         forceDiagram ||
         forceImage ||
         BROWSER_INTENT.test(lastUser) ||
         HEAVY_INTENT.test(lastUser) ||
         TOOLISH.test(lastUser) ||
-        defs.some((d) => d.intent && d.intent.test(lastUser));
+        defs.some((d) => d.intent && d.intent.test(lastUser))
+      );
       // After tools have already run this turn, stay on the tool path so multi-step
       // agent loops can continue calling tools with a complete tool_calls payload.
       const preferNativeStream =
@@ -319,7 +326,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
         !toolIntentLikely;
 
       if (preferNativeStream) {
-        const streamed = await chatWithLaneStream(messages as any, lane, heavy, streamHandlers);
+        const streamed = await chatWithLaneStream(messages as any, lane, heavy, streamHandlers, input.voiceMode === true);
         out = { content: streamed.content, toolCalls: streamed.toolCalls, rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
         (out as any)._nativeStreamed = true;
       } else {
@@ -351,7 +358,7 @@ export async function runToolAgent(input: AgentInput): Promise<AgentResult> {
             onToken: input.deferStreaming ? undefined : input.onToken,
             isCancelled: input.isCancelled,
             signal: input.abortSignal,
-          });
+          }, input.voiceMode === true);
           out = { content: streamed.content, toolCalls: [], rawAssistant: streamed.rawAssistant, modelUsed: streamed.modelUsed };
           (out as any)._nativeStreamed = true;
           console.warn(`[${lane}] tool-round failed, plain stream retry ok:`, String(laneErr?.message || "").slice(0, 120));

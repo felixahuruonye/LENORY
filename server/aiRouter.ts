@@ -803,9 +803,15 @@ export async function chatWithLaneStream(
   lane: ChatLane,
   heavy: boolean,
   handlers?: StreamHandlers,
+  preferGroq = false,
 ): Promise<{ content: string; toolCalls: ToolCall[]; rawAssistant: any; modelUsed: string; streamed: true }> {
   const trail: string[] = [];
-  for (const spec of laneChain(lane, heavy)) {
+  // Live AI keeps ordinary turns on Groq's small fast model and escalates
+  // complex turns to the larger Groq model. Other chat lanes are unchanged.
+  const voiceChain = lane === "fast" && preferGroq
+    ? (heavy ? [OSS120, QWEN, OSS20] : [OSS20, QWEN, OSS120])
+    : laneChain(lane, heavy);
+  for (const spec of voiceChain) {
     if (!laneKeyOk(spec)) { trail.push(`${spec.label} (no key)`); continue; }
     if (isDead(spec)) { trail.push(`${spec.label} (unavailable: model id)`); continue; }
     if (isOnCooldown(spec)) { trail.push(`${spec.label} (resting)`); continue; }

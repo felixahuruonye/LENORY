@@ -191,6 +191,7 @@ function getGitHubAuthUrl(userId: string): string {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  const liveAiDrafts = new Map<string, { sessionId: string; chatSessionId: string; transcript: string; answer: string; expiresAt: number }>();
   const requireProEntitlement = async (req: any, res: Response, next: NextFunction) => {
     try {
       const user: any = await storage.getUser(req.userId);
@@ -1095,7 +1096,7 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       if (requestedPaid && !laneProfile.allowed.includes("vision")) {
         return res.status(403).json({ success: false, code: "PAID_MODE_REQUIRED", message: "LENORY Paid Mode requires an active Pro subscription or a positive credit balance. Free Mode is still available." });
       }
-      const laneId: "fast" | "vision" = requestedPaid ? "vision" : requestedFree ? "fast" : (laneProfile.lane === "vision" && laneProfile.allowed.includes("vision") ? "vision" : "fast");
+      const laneId: "fast" | "vision" = liveAiVoiceMode ? "fast" : requestedPaid ? "vision" : requestedFree ? "fast" : (laneProfile.lane === "vision" && laneProfile.allowed.includes("vision") ? "vision" : "fast");
       const hasMedia = !!(req.body?.attachments?.length);
       const hasKbContext = !!kbFolderContext;
       const taskLevel = classifyChatTask({
@@ -1107,12 +1108,14 @@ ${EXAM_BOOKLET_MODE_PROMPT}`;
       });
 
       if (laneId === "fast" && taskLevel !== "simple") {
-        return res.status(402).json({
-          success: false,
-          code: "PAID_MODE_REQUIRED",
-          taskLevel,
-          message: "This is a " + taskLevel + " task. LENORY Free Mode is for ordinary chat; switch to LENORY Paid Mode and use credits for heavier work.",
-        });
+        if (!liveAiVoiceMode) {
+          return res.status(402).json({
+            success: false,
+            code: "PAID_MODE_REQUIRED",
+            taskLevel,
+            message: "This is a " + taskLevel + " task. LENORY Free Mode is for ordinary chat; switch to LENORY Paid Mode and use credits for heavier work.",
+          });
+        }
       }
 
       const laneInfo = getLaneStatuses().find((l) => l.lane === laneId)!;
@@ -1182,7 +1185,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
           try {
           perf.providerStarted = Date.now();
           startHeartbeat();
-          const needsVerification = isAnswerSensitiveQuestion(content);
+          const needsVerification = !liveAiVoiceMode && isAnswerSensitiveQuestion(content);
           // Abort provider streams when the client disconnects mid-generation.
           const providerAbort = new AbortController();
           const onClientClose = () => { try { providerAbort.abort(); } catch {} };
@@ -1214,6 +1217,7 @@ Help ${user?.firstName || userName} achieve their learning goals. Be accurate, h
             },
             isCancelled: () => clientGone,
             abortSignal: providerAbort.signal,
+            voiceMode: liveAiVoiceMode,
           });
           try { res.off?.("close", onClientClose); } catch {}
           perf.generationDone = Date.now();
@@ -3321,6 +3325,122 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     }
   });
 
+  // Speculative voice draft: starts on Flux EagerEndOfTurn, but writes no
+  // chat history and makes no wallet debit. The client cancels it on TurnResumed.
+  app.post('/api/live-ai/draft', supabaseAuth, async (req: any, res: Response) => {
+    const controller = new AbortController();
+    let clientGone = false;
+    res.on("close", () => { if (!res.writableEnded) { clientGone = true; controller.abort(); } });
+    try {
+      const sessionId = String(req.body?.sessionId || "").trim();
+      const chatSessionId = String(req.body?.chatSessionId || "").trim();
+      const transcript = String(req.body?.transcript || "").trim().slice(0, 12000);
+      const interruptedContext = String(req.body?.context || "").trim().slice(0, 5000);
+      if (!sessionId || !chatSessionId || !transcript) return res.status(400).json({ error: "DRAFT_FIELDS_REQUIRED" });
+      if (!supabaseAdmin) return res.status(503).json({ error: "LIVE_AI_BILLING_UNAVAILABLE" });
+      const { data: voiceSession, error: voiceError } = await supabaseAdmin.from("live_ai_session_billing")
+        .select("session_id").eq("session_id", sessionId).eq("user_id", req.userId).is("ended_at", null).maybeSingle();
+      if (voiceError) throw voiceError;
+      if (!voiceSession) return res.status(403).json({ error: "VOICE_SESSION_FORBIDDEN" });
+      const chatSession: any = await storage.getChatSession(chatSessionId);
+      if (!chatSession || String(chatSession.userId || "") !== String(req.userId)) return res.status(403).json({ error: "CHAT_SESSION_FORBIDDEN" });
+      const user: any = await storage.getUser(req.userId);
+      const previous = await storage.getChatMessagesBySession(chatSessionId, 24);
+      const history = (previous || []).slice(-20).map((m: any) => ({
+        role: m.role === "assistant" ? "assistant" as const : "user" as const,
+        content: String(m.content || ""),
+      }));
+      history.push({ role: "user", content: transcript });
+      res.setHeader("Content-Type", "text/event-stream");
+      res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("Connection", "keep-alive");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders?.();
+      const send = (event: any) => {
+        if (clientGone || res.writableEnded) return;
+        res.write(`data: ${JSON.stringify(event)}\n\n`);
+        try { (res as any).flush?.(); } catch {}
+      };
+      const result = await runToolAgent({
+        userId: req.userId,
+        systemMessage: `You are LENORY speaking in a live voice conversation with ${user?.firstName || "the student"}. Reply naturally in one to four short spoken sentences. Do not use markdown, tables, code fences, lists or emoji. Give a direct helpful answer. This is a speculative draft: do not claim to have performed actions, saved anything, or used tools.${interruptedContext ? "\n\nContext from the interrupted previous reply (use only if relevant): " + interruptedContext : ""}`,
+        history,
+        tier: "fast",
+        lane: "fast",
+        strictLane: true,
+        voiceMode: true,
+        speculative: true,
+        capabilities: {
+          webSearch: false, fileCreation: false, artifacts: false, memory: false,
+          knowledgeBase: false, toolAccess: "on_demand", kbWrite: false,
+          codeExecution: false, projects: false, imageGeneration: false,
+          lenoryActions: false, browserAutomation: false, requireApprovalForSensitive: true,
+        },
+        sessionId: chatSessionId,
+        onToken: (token) => send({ type: "token", token }),
+        isCancelled: () => clientGone || controller.signal.aborted,
+        abortSignal: controller.signal,
+      });
+      if (!clientGone && !controller.signal.aborted && result.answer?.trim()) {
+        const draftKey = String(req.userId) + ":" + sessionId + ":" + chatSessionId;
+        liveAiDrafts.set(draftKey, { sessionId, chatSessionId, transcript, answer: result.answer.trim(), expiresAt: Date.now() + 45000 });
+        send({ type: "done", answer: result.answer, cancelled: !!result.cancelled });
+        res.end();
+      }
+    } catch (error: any) {
+      if (!clientGone && !res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ type: "error", message: "Could not prepare the voice response." })}\n\n`);
+        res.end();
+      }
+      if (!controller.signal.aborted) console.warn("[live-ai-draft] failed:", String(error?.message || error).slice(0, 180));
+    }
+  });
+
+  // Commit a completed speculative draft only after Flux confirms EndOfTurn.
+  // This is the only point where the draft becomes chat history and billable.
+  app.post('/api/live-ai/commit-draft', supabaseAuth, async (req: any, res: Response) => {
+    try {
+      if (!supabaseAdmin) return res.status(503).json({ error: "LIVE_AI_BILLING_UNAVAILABLE" });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      const chatSessionId = String(req.body?.chatSessionId || "").trim();
+      const turnId = String(req.body?.turnId || "").trim();
+      const transcript = String(req.body?.transcript || "").trim().slice(0, 12000);
+      const answer = String(req.body?.answer || "").trim().slice(0, 50000);
+      if (!sessionId || !chatSessionId || !/^[a-zA-Z0-9_-]{8,128}$/.test(turnId) || !transcript || !answer) {
+        return res.status(400).json({ error: "INVALID_DRAFT_COMMIT" });
+      }
+      const { data: voiceSession, error: voiceError } = await supabaseAdmin.from("live_ai_session_billing")
+        .select("session_id").eq("session_id", sessionId).eq("user_id", req.userId).is("ended_at", null).maybeSingle();
+      if (voiceError) throw voiceError;
+      if (!voiceSession) return res.status(403).json({ error: "VOICE_SESSION_FORBIDDEN" });
+      const chatSession: any = await storage.getChatSession(chatSessionId);
+      if (!chatSession || String(chatSession.userId || "") !== String(req.userId)) return res.status(403).json({ error: "CHAT_SESSION_FORBIDDEN" });
+      const draftKey = String(req.userId) + ":" + sessionId + ":" + chatSessionId;
+      const preparedDraft = liveAiDrafts.get(draftKey);
+      if (!preparedDraft || preparedDraft.expiresAt < Date.now() || preparedDraft.transcript !== transcript || preparedDraft.answer !== answer) {
+        return res.status(409).json({ error: "DRAFT_NOT_FOUND", message: "The prepared voice response expired or no longer matches this turn." });
+      }
+      const { data: existing, error: existingError } = await supabaseAdmin.from("live_ai_turns")
+        .select("turn_id").eq("session_id", sessionId).eq("user_id", req.userId).eq("turn_id", turnId).maybeSingle();
+      if (existingError) throw existingError;
+      if (existing) return res.json({ success: true, voiceTurnProcessed: true, duplicate: true });
+      const taskLevel = classifyChatTask({ question: transcript, hasMedia: false, hasKbContext: false, isLongPaste: false, extraContext: "" });
+      await storage.createChatMessage({ userId: req.userId, sessionId: chatSessionId, role: "user", content: transcript, attachments: null });
+      await storage.createChatMessage({ userId: req.userId, sessionId: chatSessionId, role: "assistant", content: answer, attachments: null });
+      const { error: insertError } = await supabaseAdmin.from("live_ai_turns").insert({
+        session_id: sessionId, user_id: req.userId, turn_id: turnId, lane: "fast",
+        task_level: taskLevel, used_tool: false, answer_chars: answer.length,
+        answer_hash: createHash("sha256").update(answer).digest("hex"),
+      });
+      if (insertError) throw insertError;
+      liveAiDrafts.delete(draftKey);
+      return res.json({ success: true, voiceTurnProcessed: true });
+    } catch (error) {
+      logAdminError("live-ai-draft-commit", error);
+      return res.status(500).json({ error: "DRAFT_COMMIT_FAILED", message: "Could not save the completed voice response." });
+    }
+  });
+
   app.post('/api/live-ai/turn', supabaseAuth, async (req: any, res: Response) => {
     try {
       if (!supabaseAdmin) return res.status(503).json({ message: "Live AI billing is temporarily unavailable." });
@@ -3519,6 +3639,16 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
             });
           }
         }
+      }
+
+      // Flux TTS audio is streamed over the authenticated WebSocket proxy.
+      // Commit the idempotent wallet debit only after the client receives PCM audio.
+      if (req.body?.commitOnly === true) {
+        if (!session.is_trial && !isAdminUser && requiredCharge > 0 && !alreadyCharged) {
+          await deductCredits(req.userId, requiredCharge, walletReference, chargeFeature);
+        }
+        const balance = isAdminUser ? null : (await getOrCreateCredits(req.userId, String((user as any)?.subscriptionTier || "free"))).balance;
+        return res.json({ committed: true, charged: session.is_trial || isAdminUser ? 0 : (alreadyCharged ? 0 : requiredCharge), balance });
       }
 
       const deepgramKey = process.env.DEEPGRAM_API_KEY;
