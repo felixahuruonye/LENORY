@@ -60,7 +60,7 @@ import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
 import { attachLiveAiFluxProxy } from "./liveAiFlux";
 import { attachWebSocketUpgradeRouter } from "./webSocketUpgradeRouter";
-import { buildAzureSpeechSsml, resolveAzureSpeechVoice } from "./azureSpeech";
+import { buildDeepgramFluxTtsUrl } from "./deepgramTts";
 
 
 // ── NEW: IMPORT AXIOS FOR OAUTH ──────────────────────────────────────────────
@@ -3526,32 +3526,14 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         await releaseUnusedTrial?.();
         return res.status(503).json({ error: "DEEPGRAM_NOT_CONFIGURED", message: "Live AI speech is not configured." });
       }
-      // Deepgram Aura is the primary Live AI speech engine. Microsoft Azure
-      // Nigerian voices are the fallback when Aura is unavailable before audio starts.
-      let providerResponse = await fetch("https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=mp3", {
+      // Flux TTS is Deepgram's conversation-native speech generation model.
+      // Use the batch REST transport for MP3 while streaming response bytes to the client.
+      const providerResponse = await fetch(buildDeepgramFluxTtsUrl(req.body?.voice), {
         method: "POST",
         headers: { Authorization: `Token ${deepgramKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
         signal: controller.signal,
       });
-      if (!providerResponse.ok || !providerResponse.body) {
-        const azureKey = process.env.AZURE_SPEECH_KEY;
-        const azureRegion = process.env.AZURE_SPEECH_REGION;
-        if (azureKey && azureRegion) {
-          const azureVoice = resolveAzureSpeechVoice(req.body?.voice);
-          providerResponse = await fetch(`https://${azureRegion}.tts.speech.microsoft.com/cognitiveservices/v1`, {
-            method: "POST",
-            headers: {
-              "Ocp-Apim-Subscription-Key": azureKey,
-              "Content-Type": "application/ssml+xml",
-              "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
-              "User-Agent": "LENORY-AI",
-            },
-            body: buildAzureSpeechSsml(text, azureVoice),
-            signal: controller.signal,
-          });
-        }
-      }
       if (!providerResponse.ok || !providerResponse.body) {
         const providerMessage = await providerResponse.text().catch(() => "");
         console.warn(`[live-ai-speak] Speech provider failed (${providerResponse.status})`);
@@ -5366,16 +5348,15 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     }
   });
 
-  app.post('/api/tts/azure', supabaseAuth, async (req: any, res: Response) => {
+  app.post('/api/tts/deepgram', supabaseAuth, async (req: any, res: Response) => {
     try {
       const userId = req.userId;
       const text = String(req.body?.text || "").trim();
       if (!text) return res.status(400).json({ error: "text is required" });
       if (text.length > 12000) return res.status(400).json({ error: "text is too long" });
-      const apiKey = process.env.AZURE_SPEECH_KEY;
-      const region = process.env.AZURE_SPEECH_REGION;
-      if (!apiKey || !region) {
-        return res.status(503).json({ error: "AZURE_SPEECH_NOT_CONFIGURED", message: "Microsoft Read Aloud is not configured yet." });
+      const apiKey = process.env.DEEPGRAM_API_KEY;
+      if (!apiKey) {
+        return res.status(503).json({ error: "DEEPGRAM_NOT_CONFIGURED", message: "Deepgram Flux TTS is not configured yet." });
       }
       const ttsUser = await storage.getUser(userId);
       const isAdmin = ttsUser?.email === REAL_ADMIN_EMAIL;
@@ -5383,7 +5364,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
       const supplied = req.get("Idempotency-Key") || req.body?.idempotencyKey;
       const normalized = typeof supplied === "string" ? supplied.trim() : "";
       const idempotencyKey = /^[A-Za-z0-9._:-]{1,128}$/.test(normalized) ? normalized : nanoid();
-      const walletReference = `usage:azure-tts:${userId}:${idempotencyKey}`;
+      const walletReference = `usage:deepgram-tts:${userId}:${idempotencyKey}`;
       let alreadyCharged = false;
       if (!isAdmin) {
         if (!supabaseAdmin) return res.status(503).json({ error: "READ_ALOUD_BILLING_UNAVAILABLE" });
@@ -5396,30 +5377,25 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         const gate = await checkCreditGate(userId, ttsUser?.email, ttsTier, 1, "Read aloud");
         if (!gate.allowed) return res.status(402).json({ message: gate.message, error: gate.error, balance: gate.balance });
       }
-      const voice = resolveAzureSpeechVoice(req.body?.speaker || req.body?.voice);
-      const response = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+      const voice = String(req.body?.speaker || req.body?.voice || "");
+      const response = await fetch(buildDeepgramFluxTtsUrl(voice), {
         method: "POST",
-        headers: {
-          "Ocp-Apim-Subscription-Key": apiKey,
-          "Content-Type": "application/ssml+xml",
-          "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
-          "User-Agent": "LENORY-AI",
-        },
-        body: buildAzureSpeechSsml(text, voice),
+        headers: { Authorization: `Token ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
         signal: AbortSignal.timeout(45000),
       });
       if (!response.ok) {
         const detail = await response.text().catch(() => "");
-        console.warn(`[azure-tts] Microsoft Speech returned ${response.status}: ${detail.slice(0,160)}`);
-        return res.status(502).json({ error: "AZURE_TTS_FAILED", message: "Microsoft could not generate speech. Your credits were not charged." });
+        console.warn(`[deepgram-flux-tts] Deepgram returned ${response.status}: ${detail.slice(0,160)}`);
+        return res.status(502).json({ error: "DEEPGRAM_TTS_FAILED", message: "Deepgram could not generate speech. Your credits were not charged." });
       }
       const audio = await response.arrayBuffer();
-      if (!audio.byteLength) return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "Microsoft returned empty audio. Your credits were not charged." });
-      if (!isAdmin && !alreadyCharged) await deductCredits(userId, 1, walletReference, "azure_read_aloud");
-      logApiUsage("azure-speech", userId, "/api/tts/azure");
-      res.json({ audioBase64: Buffer.from(audio).toString("base64"), mimeType: "audio/mpeg", voice });
+      if (!audio.byteLength) return res.status(502).json({ error: "EMPTY_SPEECH_RESPONSE", message: "Deepgram returned empty audio. Your credits were not charged." });
+      if (!isAdmin && !alreadyCharged) await deductCredits(userId, 1, walletReference, "deepgram_read_aloud");
+      logApiUsage("deepgram-flux-tts", userId, "/api/tts/deepgram");
+      res.json({ audioBase64: Buffer.from(audio).toString("base64"), mimeType: response.headers.get("content-type") || "audio/mpeg", voice: buildDeepgramFluxTtsUrl(voice) });
     } catch (error: any) {
-      console.error("[azure-tts] Read Aloud failed:", error);
+      console.error("[deepgram-flux-tts] Read Aloud failed:", error);
       res.status(500).json({ error: "TTS request failed" });
     }
   });
