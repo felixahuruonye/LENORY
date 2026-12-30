@@ -562,14 +562,16 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     return promise;
   }, [sendFluxTtsText]);
 
-  const processVoiceTurn = useCallback(async (spokenText: string) => {
+  const processVoiceTurn = useCallback(async (spokenText: string, preparedAnswer?: string) => {
     const content = spokenText.trim();
     const voiceSessionId = voiceSessionIdRef.current;
     const chatSessionId = chatSessionIdRef.current;
     if (!content || !voiceSessionId || !chatSessionId) return;
 
-    stopPlayback();
-    ttsHasAudioRef.current = false;
+    if (!preparedAnswer) {
+      stopPlayback();
+      ttsHasAudioRef.current = false;
+    }
     const sequence = ++turnSequenceRef.current;
     const controller = new AbortController();
     turnAbortRef.current = controller;
@@ -582,88 +584,107 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (!ttsWsRef.current || ttsWsRef.current.readyState !== WebSocket.OPEN) {
         throw new Error("Live speech output is disconnected. Please reconnect.");
       }
-      const authHeaders = await getAuthHeaders();
-      const chatResponse = await fetch("/api/chat/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders },
-        credentials: "include",
-        signal: controller.signal,
-        body: JSON.stringify({
-          content,
-          sessionId: chatSessionId,
-          stream: true,
-          liveAiSessionId: voiceSessionId,
-          liveAiTurnId: turnId,
-          context: extraContext || undefined,
-          autoLearn: true,
-        }),
-      });
-      if (!chatResponse.ok || !chatResponse.body) {
-        const detail = await chatResponse.text().catch(() => "");
-        let message = "LENORY could not process that voice turn. Please try again.";
-        try { message = JSON.parse(detail)?.message || JSON.parse(detail)?.error || message; } catch {}
-        throw new Error(message);
-      }
 
-      const reader = chatResponse.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let streamedText = "";
-      let sentenceBuffer = "";
-      let finalPayload: any = null;
-      let streamError: string | null = null;
-      const queueCompleteSentences = (incoming: string) => {
-        sentenceBuffer += incoming;
-        // Send complete sentences to Flux as soon as punctuation arrives.
-        // Keep the unfinished tail locally so prosody is not cut mid-sentence.
-        let match: RegExpMatchArray | null;
-        while ((match = sentenceBuffer.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
-          const sentence = String(match[1] || "").trim();
-          sentenceBuffer = sentenceBuffer.slice(match[0].length);
-          if (sentence) sendFluxTtsText(sentence);
+      let answer = "";
+      if (preparedAnswer) {
+        answer = preparedAnswer.trim();
+        const commitDraft = await fetch("/api/live-ai/commit-draft", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
+          credentials: "include",
+          signal: controller.signal,
+          body: JSON.stringify({ sessionId: voiceSessionId, chatSessionId, turnId, transcript: content, answer }),
+        });
+        const committed = await commitDraft.json().catch(() => ({}));
+        if (!commitDraft.ok || committed.voiceTurnProcessed !== true) {
+          throw new Error(committed.message || "Could not save the prepared voice reply.");
         }
-      };
+        if (draftTailRef.current.trim()) sendFluxTtsText(draftTailRef.current.trim());
+        draftTailRef.current = "";
+        flushFluxTts();
+        draftAbortRef.current = null;
+        draftPromiseRef.current = null;
+        draftTranscriptRef.current = "";
+        draftAnswerRef.current = "";
+      } else {
+        const chatResponse = await fetch("/api/chat/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
+          credentials: "include",
+          signal: controller.signal,
+          body: JSON.stringify({
+            content,
+            sessionId: chatSessionId,
+            stream: true,
+            liveAiSessionId: voiceSessionId,
+            liveAiTurnId: turnId,
+            context: extraContext || undefined,
+            autoLearn: true,
+          }),
+        });
+        if (!chatResponse.ok || !chatResponse.body) {
+          const detail = await chatResponse.text().catch(() => "");
+          let message = "LENORY could not process that voice turn. Please try again.";
+          try { message = JSON.parse(detail)?.message || JSON.parse(detail)?.error || message; } catch {}
+          throw new Error(message);
+        }
 
-      while (!controller.signal.aborted) {
-        const part = await reader.read();
-        if (part.done) break;
-        buffer += decoder.decode(part.value, { stream: true });
-        const frames = buffer.split(/\\r?\\n\\r?\\n/);
-        buffer = frames.pop() || "";
-        for (const frame of frames) {
-          const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
-          if (!data) continue;
-          let event: any;
-          try { event = JSON.parse(data); } catch { continue; }
-          if (event.type === "token") {
-            const token = String(event.token || "");
-            streamedText += token;
-            queueCompleteSentences(token);
+        const reader = chatResponse.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let streamedText = "";
+        let sentenceBuffer = "";
+        let finalPayload: any = null;
+        let streamError: string | null = null;
+        const queueCompleteSentences = (incoming: string) => {
+          sentenceBuffer += incoming;
+          let match: RegExpMatchArray | null;
+          while ((match = sentenceBuffer.match(/^([\\s\\S]*?[.!?][)"'’”\\]]*)(?:\\s+|$)/))) {
+            const sentence = String(match[1] || "").trim();
+            sentenceBuffer = sentenceBuffer.slice(match[0].length);
+            if (sentence) sendFluxTtsText(sentence);
           }
-          if (event.type === "done") finalPayload = event;
-          if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
+        };
+
+        while (!controller.signal.aborted) {
+          const part = await reader.read();
+          if (part.done) break;
+          buffer += decoder.decode(part.value, { stream: true });
+          const frames = buffer.split(/\\r?\\n\\r?\\n/);
+          buffer = frames.pop() || "";
+          for (const frame of frames) {
+            const data = frame.split(/\\r?\\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\\n");
+            if (!data) continue;
+            let event: any;
+            try { event = JSON.parse(data); } catch { continue; }
+            if (event.type === "token") {
+              const token = String(event.token || "");
+              streamedText += token;
+              queueCompleteSentences(token);
+            }
+            if (event.type === "done") finalPayload = event;
+            if (event.type === "error") streamError = String(event.message || "LENORY could not finish the response.");
+          }
         }
-      }
-      try { reader.releaseLock(); } catch {}
-      if (controller.signal.aborted || sequence !== turnSequenceRef.current) return;
-      if (streamError) throw new Error(streamError);
-      const answer = String(finalPayload?.message || streamedText).trim();
-      if (!finalPayload || !answer) throw new Error("LENORY did not return a complete voice response.");
-      if (finalPayload.voiceTurnProcessed !== true) {
-        throw new Error("LENORY could not complete and record this voice turn. No voice-turn credit was charged.");
+        try { reader.releaseLock(); } catch {}
+        if (controller.signal.aborted || sequence !== turnSequenceRef.current) return;
+        if (streamError) throw new Error(streamError);
+        answer = String(finalPayload?.message || streamedText).trim();
+        if (!finalPayload || !answer) throw new Error("LENORY did not return a complete voice response.");
+        if (finalPayload.voiceTurnProcessed !== true) {
+          throw new Error("LENORY could not complete and record this voice turn. No voice-turn credit was charged.");
+        }
+        if (!streamedText) sentenceBuffer = answer;
+        if (sentenceBuffer.trim()) sendFluxTtsText(sentenceBuffer.trim());
+        flushFluxTts();
       }
 
-      // If the provider deferred tokens (e.g. a verification path), speak the
-      // final answer once. Otherwise only the sentence tail remains.
-      if (!streamedText) sentenceBuffer = answer;
-      if (sentenceBuffer.trim()) sendFluxTtsText(sentenceBuffer.trim());
-      flushFluxTts();
-
-      // Wait for actual audio bytes before committing the idempotent voice charge.
+      if (!answer) throw new Error("LENORY returned an empty voice response.");
       const audioStarted = await waitForFluxAudio(controller.signal);
       if (!audioStarted || controller.signal.aborted || sequence !== turnSequenceRef.current) {
         throw new Error("Flux did not return speech audio. No voice-turn credits were charged.");
       }
+
       const billResponse = await fetch("/api/live-ai/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
