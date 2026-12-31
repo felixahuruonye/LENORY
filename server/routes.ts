@@ -69,6 +69,7 @@ import axios from 'axios';
 import { registerEngineeringRoutes } from "./routes/engineering";
 import { registerComplaintsRoutes } from "./routes/complaints";
 import { registerClassroomRoutes } from "./classroom/routes";
+import { registerVoiceAgentRoutes } from "./voiceAgent";
 
 // ── Multer setup ONCE at the top ────────────────────────────────────────────
 const uploadMulter = multer({ storage: multer.memoryStorage() });
@@ -6854,6 +6855,7 @@ ${segmentHint}`;
   registerEngineeringRoutes(app);
   registerComplaintsRoutes(app);
   registerClassroomRoutes(app);
+  registerVoiceAgentRoutes(app);
 
   // ─── RETURN HTTP SERVER ────────────────────────────────────────────────────
 

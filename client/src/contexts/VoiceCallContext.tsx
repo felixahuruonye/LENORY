@@ -38,7 +38,6 @@ interface VoiceCallContextValue {
 
 const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const SAMPLE_RATE = 16000;
-const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
 const VOICE_RMS_THRESHOLD = 0.0018;
 const SILENCE_TAIL_MS = LIVE_AI_SILENCE_TAIL_MS;
 
@@ -59,20 +58,6 @@ function makeTurnId(): string {
   catch { return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }
 }
 
-function downsampleLinear16(input: Float32Array, inputRate: number): number[] {
-  const ratio = inputRate / SAMPLE_RATE;
-  const length = Math.floor(input.length / ratio);
-  const output = new Array<number>(length);
-  for (let i = 0; i < length; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.max(start + 1, Math.min(input.length, Math.floor((i + 1) * ratio)));
-    let sum = 0;
-    for (let sample = start; sample < end; sample++) sum += input[sample] || 0;
-    const value = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
-    output[i] = value < 0 ? Math.round(value * 32768) : Math.round(value * 32767);
-  }
-  return output;
-}
 
 export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const { toast } = useToast();
@@ -450,76 +435,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     ttsPendingTextRef.current = [];
     ttsFlushRequestedRef.current = false;
   }, [stopPlayback]);
-
-  const startSpeculativeDraft = useCallback((transcript: string) => {
-    const text = String(transcript || "").trim();
-    const voiceSessionId = voiceSessionIdRef.current;
-    const chatSessionId = chatSessionIdRef.current;
-    if (!text || !voiceSessionId || !chatSessionId) return null;
-    if (draftTranscriptRef.current === text && draftPromiseRef.current) return draftPromiseRef.current;
-    draftAbortRef.current?.abort();
-    draftAnswerRef.current = "";
-    draftTailRef.current = "";
-    draftTranscriptRef.current = text;
-    ttsHasAudioRef.current = false;
-    ttsPlaybackEnabledRef.current = false;
-    ttsBufferedPcmRef.current = [];
-    const controller = new AbortController();
-    draftAbortRef.current = controller;
-    const promise = (async () => {
-      // Begin model generation immediately; the TTS queue will hold sentence
-      // chunks until the parallel speech-output connection becomes ready.
-      const response = await fetch("/api/live-ai/draft", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...await getAuthHeaders() },
-        credentials: "include",
-        signal: controller.signal,
-        body: JSON.stringify({ sessionId: voiceSessionId, chatSessionId, transcript: text, context: pendingContextRef.current || undefined }),
-      });
-      if (!response.ok || !response.body) throw new Error("Could not prepare the early voice response.");
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let finalAnswer = "";
-      const handleEvent = (event: any) => {
-        if (event.type === "token") {
-          const token = String(event.token || "");
-          draftAnswerRef.current += token;
-          draftTailRef.current += token;
-          const split = takeLiveAiSentences(draftTailRef.current);
-          draftTailRef.current = split.remainder;
-          for (const sentence of split.sentences) sendFluxTtsText(sentence);
-        } else if (event.type === "done") {
-          finalAnswer = String(event.answer || draftAnswerRef.current).trim();
-        } else if (event.type === "error") {
-          throw new Error(String(event.message || "Early voice generation failed."));
-        }
-      };
-      try {
-        while (!controller.signal.aborted) {
-          const part = await reader.read();
-          if (part.done) break;
-          const parsed = parseLiveAiSseChunk(buffer, decoder.decode(part.value, { stream: true }));
-          buffer = parsed.buffer;
-          for (const event of parsed.events) handleEvent(event);
-        }
-        for (const event of parseLiveAiSseFinal(buffer)) handleEvent(event);
-      } finally {
-        try { reader.releaseLock(); } catch {}
-      }
-      if (controller.signal.aborted) throw new DOMException("Draft cancelled", "AbortError");
-      finalAnswer = finalAnswer || draftAnswerRef.current.trim();
-      if (!finalAnswer) throw new Error("The early voice response was empty.");
-      if (!draftAnswerRef.current.trim()) draftTailRef.current = finalAnswer;
-      const streamedFinal = normalizeLiveAiText(draftAnswerRef.current);
-      if (streamedFinal && normalizeLiveAiText(finalAnswer) !== streamedFinal) {
-        throw new Error("The speculative response changed after streaming began.");
-      }
-      return finalAnswer;
-    })();
-    draftPromiseRef.current = promise;
-    return promise;
-  }, [sendFluxTtsText]);
 
   const processVoiceTurn = useCallback(async (spokenText: string, preparedAnswer?: string) => {
     const content = spokenText.trim();

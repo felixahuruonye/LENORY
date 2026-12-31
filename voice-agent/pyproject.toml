@@ -1,0 +1,20 @@
+[project]
+name = "lenory-livekit-voice-agent"
+version = "0.1.0"
+description = "LENORY voice agent on LiveKit with AssemblyAI STT/TTS and configurable LLM (Groq or AssemblyAI gateway)"
+requires-python = ">=3.10, <3.15"
+dependencies = [
+    "livekit-agents~=1.8,>=1.8.12",
+    "livekit-plugins-assemblyai~=1.8,>=1.8.12",
+    "livekit-plugins-openai~=1.8,>=1.8.12",
+    "python-dotenv",
+    "httpx",
+    "tzdata",
+]
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "ruff"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["src"]
