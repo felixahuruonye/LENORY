@@ -699,9 +699,14 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
     const startCapture = () => {
       const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
-      const audioContext: AudioContext = new AudioContextCtor();
+      const audioContext: AudioContext = audioContextRef.current || new AudioContextCtor();
       audioContextRef.current = audioContext;
       void audioContext.resume();
+      // Mobile browsers can leave the mic engine paused; say so and resume on the next tap.
+      if (audioContext.state !== "running") {
+        setTranscript("Tap the screen once to turn on the microphone.");
+        document.addEventListener("pointerdown", () => { void audioContext.resume(); setTranscript(""); }, { once: true });
+      }
       const source = audioContext.createMediaStreamSource(stream);
       const processor = audioContext.createScriptProcessor(2048, 1, 1);
       const mutedGain = audioContext.createGain();
@@ -789,6 +794,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         ttsAudioContextRef.current = new TtsAudioContextCtor({ sampleRate: 24000 });
       }
       if (ttsAudioContextRef.current.state === "suspended") await ttsAudioContextRef.current.resume();
+
+      // Start the mic engine now, before any network waits.
+      if (!audioContextRef.current) {
+        audioContextRef.current = new TtsAudioContextCtor();
+        void audioContextRef.current!.resume();
+      }
 
       // Ask for microphone permission before consuming a voice-session trial.
       const stream = await navigator.mediaDevices.getUserMedia({
