@@ -43,3 +43,12 @@ POST /api/voice-agent/token  (Bearer session)
 ```
 
 Connect with LiveKit client SDK; the worker auto-joins on agent name.
+
+## Chat page integration (this branch)
+
+- `VoiceCallContext` prefers LiveKit agent when `/api/voice-agent/status` reports `ready`.
+- Metering: `POST /api/voice-agent/heartbeat` (same rate as `/api/voice/heartbeat`).
+- Fallback: existing Groq Whisper + Deepgram Live AI path.
+- Classroom is never used for this flow.
+
+See `docs/voice/RENDER_WORKER_SETUP.md` for the exact Render worker steps.

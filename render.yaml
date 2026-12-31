@@ -1,0 +1,52 @@
+# Optional Render Blueprint — does NOT auto-create services until you apply it.
+# LENORY production today: Node web service only.
+# Voice agent is a SEPARATE Background Worker so Classroom and Chat stay isolated.
+
+services:
+  - type: web
+    name: lenory-backend
+    runtime: node
+    plan: starter
+    buildCommand: npm install --legacy-peer-deps && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Existing secrets stay in the Render dashboard (do not put real keys here).
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: ASSEMBLYAI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: LENORY_VOICE_TOOL_SECRET
+        sync: false
+
+  - type: worker
+    name: lenory-voice-agent
+    runtime: python
+    plan: starter
+    rootDir: voice-agent
+    buildCommand: pip install uv && uv pip install --system -e .
+    startCommand: python src/agent.py start
+    envVars:
+      - key: ASSEMBLYAI_API_KEY
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: LENORY_BACKEND_URL
+        value: https://lenory-backend.onrender.com
+      - key: LENORY_VOICE_TOOL_SECRET
+        sync: false
+      - key: LENORY_STT_MODE
+        value: balanced

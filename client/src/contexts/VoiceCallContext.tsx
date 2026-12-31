@@ -8,6 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { downsampleToPcm16, encodePcm16Wav, getLiveAiSilenceTailBlocks, LIVE_AI_SILENCE_TAIL_MS } from "@/lib/liveAiAudio";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 import { getLiveAiVoiceCommand } from "@/lib/liveAiCommands";
+import { connectLenoryVoiceRoom, type LiveKitVoiceSession } from "@/lib/livekitVoiceSession";
 import { normalizeLiveAiText, parseLiveAiSseChunk, parseLiveAiSseFinal, takeLiveAiSentences } from "@/lib/liveAiSse";
 
 type VoiceStatus = "idle" | "connecting" | "active" | "error";
@@ -95,6 +96,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const draftAnswerRef = useRef("");
   const draftTailRef = useRef("");
   const voiceSessionIdRef = useRef<string | null>(null);
+  const liveKitSessionRef = useRef<LiveKitVoiceSession | null>(null);
+  const liveKitHeartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const voicePathRef = useRef<"livekit" | "legacy" | null>(null);
   const chatSessionIdRef = useRef<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -189,6 +193,17 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     voiceSessionIdRef.current = null;
     const chatSessionId = chatSessionIdRef.current;
     chatSessionIdRef.current = null;
+    if (liveKitHeartbeatRef.current) {
+      clearInterval(liveKitHeartbeatRef.current);
+      liveKitHeartbeatRef.current = null;
+    }
+    const liveKit = liveKitSessionRef.current;
+    liveKitSessionRef.current = null;
+    if (liveKit) {
+      void liveKit.disconnect().catch(() => {});
+      void apiRequest("POST", "/api/voice-agent/end", { sessionId: liveKit.sessionId }).catch(() => {});
+    }
+    voicePathRef.current = null;
     const ttsSocket = ttsWsRef.current;
     ttsWsRef.current = null;
     if (ttsSocket && ttsSocket.readyState < WebSocket.CLOSING) {
@@ -748,6 +763,71 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (!chatSessionId) throw new Error("LENORY could not create a chat session for this voice call.");
       chatSessionIdRef.current = chatSessionId;
       setActiveSessionId(chatSessionId);
+
+      // Prefer LiveKit + AssemblyAI worker when backend reports ready (Chat page only).
+      try {
+        const statusRes = await apiRequest("GET", "/api/voice-agent/status");
+        const agentStatus = await statusRes.json();
+        if (agentStatus?.ready) {
+          const startRes = await apiRequest("POST", "/api/voice-agent/start", { sessionId: chatSessionId });
+          const roomInfo = await startRes.json();
+          if (!roomInfo?.token || !roomInfo?.url) throw new Error(roomInfo?.message || "Voice agent room token missing.");
+          voiceSessionId = String(roomInfo.sessionId || roomInfo.roomName || "");
+          voiceSessionIdRef.current = voiceSessionId;
+          voicePathRef.current = "livekit";
+
+          // Stop the local capture stream; LiveKit client captures the mic itself.
+          try { stream.getTracks().forEach((track) => track.stop()); } catch {}
+          mediaStreamRef.current = null;
+
+          const session = await connectLenoryVoiceRoom({
+            url: String(roomInfo.url),
+            token: String(roomInfo.token),
+            roomName: String(roomInfo.roomName),
+            sessionId: voiceSessionId,
+            onAgentSpeaking: (speaking) => {
+              setIsSpeaking(speaking);
+              if (speaking) setHasGreeted(true);
+            },
+            onDisconnected: () => {
+              if (statusRef.current === "active" || statusRef.current === "connecting") {
+                endVoiceCall();
+              }
+            },
+            onError: (message) => {
+              setError(message);
+              toast({ title: "Live AI", description: message, variant: "destructive" });
+            },
+          });
+          liveKitSessionRef.current = session;
+          setVoiceStatus("active");
+          setHasGreeted(true);
+
+          if (roomInfo.metered !== false) {
+            liveKitHeartbeatRef.current = setInterval(async () => {
+              try {
+                const hb = await apiRequest("POST", "/api/voice-agent/heartbeat", {});
+                if (hb.status === 402) {
+                  toast({ title: "Voice credits are low", description: "Not enough credits to continue Live AI.", variant: "destructive" });
+                  endVoiceCall();
+                  return;
+                }
+                const data = await hb.json();
+                if (data?.lowCredits) {
+                  toast({ title: "Low credits", description: "Your voice credits are running low." });
+                }
+              } catch (e: any) {
+                console.warn("[voice-agent] heartbeat failed:", String(e?.message || e).slice(0, 120));
+              }
+            }, 10_000);
+          }
+          startPromiseRef.current = false;
+          return;
+        }
+      } catch (liveKitErr: any) {
+        console.warn("[voice-agent] LiveKit path unavailable, falling back to in-app Live AI:", String(liveKitErr?.message || liveKitErr).slice(0, 160));
+        voicePathRef.current = "legacy";
+      }
 
       const started = await apiRequest("POST", "/api/live-ai/voice-start", {});
       const billingSession = await started.json();
