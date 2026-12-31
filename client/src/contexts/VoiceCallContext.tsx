@@ -14,6 +14,8 @@ type VoiceStatus = "idle" | "connecting" | "active" | "error";
 
 interface VoiceCallContextValue {
   status: VoiceStatus;
+  paidMode: boolean;
+  setPaidMode: (on: boolean) => void;
   isSpeaking: boolean;
   hasGreeted: boolean;
   transcript: string;
@@ -92,6 +94,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const draftPromiseRef = useRef<Promise<string> | null>(null);
   const draftAnswerRef = useRef("");
   const draftTailRef = useRef("");
+  const paidModeRef = useRef(false);
+  const [paidMode, setPaidModeState] = useState(false);
+  const setPaidMode = useCallback((on: boolean) => { paidModeRef.current = on; setPaidModeState(on); }, []);
   const sttWsRef = useRef<WebSocket | null>(null);
   const voiceSessionIdRef = useRef<string | null>(null);
   const chatSessionIdRef = useRef<string | null>(null);
@@ -568,6 +573,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify({
             content,
             sessionId: chatSessionId,
+            model: paidModeRef.current ? "lenory-vision" : "lenory-fast",
             stream: true,
             liveAiSessionId: voiceSessionId,
             liveAiTurnId: turnId,
@@ -745,7 +751,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
       if (message.event === "Update" || message.event === "StartOfTurn") {
         // Barge-in: two or more words, so a cough or speaker echo does not cut the reply.
         if (ttsSourcesRef.current.size > 0 && text.split(/\s+/).length >= 2) cancelSpeculativeDraft();
-      } else if (message.event === "EagerEndOfTurn" && text && !command) {
+      } else if (message.event === "EagerEndOfTurn" && text && !command && !paidModeRef.current) {
         cancelSpeculativeDraft();
         void startSpeculativeDraft(text)?.catch(() => {});
       } else if (message.event === "TurnResumed") {
@@ -909,6 +915,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
   return (
     <VoiceCallContext.Provider value={{
+      paidMode, setPaidMode,
       status, isSpeaking, hasGreeted, transcript, callDurationSeconds, error,
       activeSessionId, outputDevices, selectedOutputDeviceId, refreshOutputDevices, setOutputDevice,
       startVoiceCall, endVoiceCall, sendMidCallContext,

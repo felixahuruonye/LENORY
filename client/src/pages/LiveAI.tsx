@@ -1,4 +1,7 @@
 import { ArrowLeft, Headphones, Loader2, Mic, PhoneOff, Radio, Volume2 } from "lucide-react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { LenoryMarkdown } from "@/components/chat/LenoryMarkdown";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -19,6 +22,40 @@ export default function LiveAI() {
   const voice = useVoiceCall();
   const busy = voice.status === "connecting" || voice.status === "active";
 
+  const [chatId, setChatId] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const { data: messages = [], refetch } = useQuery<any[]>({
+    queryKey: ["/api/chat/messages", chatId],
+    queryFn: async () => (await apiRequest("GET", `/api/chat/messages?sessionId=${chatId}`)).json(),
+    enabled: !!chatId,
+    refetchInterval: busy ? 3000 : false,
+  });
+
+  // Same analysis route and credit rules as the chat page.
+  const upload = async (file?: File) => {
+    if (!file || !chatId) return;
+    setUploading(true);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1]);
+        reader.onerror = () => reject(new Error("Could not read that file."));
+        reader.readAsDataURL(file);
+      });
+      const response = await apiRequest("POST", "/api/chat/analyze-vision-stream", { files: [{ base64, mimeType: file.type, fileName: file.name }], sessionId: chatId });
+      const events = (await response.text()).split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
+      const done = events.find((e) => e.type === "done");
+      if (!done) throw new Error(events.find((e) => e.type === "error")?.message || "Could not analyze that file.");
+      await apiRequest("POST", "/api/chat/save-message", { sessionId: chatId, role: "user", content: `[Uploaded ${file.name}]` });
+      await apiRequest("POST", "/api/chat/save-message", { sessionId: chatId, role: "assistant", content: done.analysis });
+      await refetch();
+    } catch (error: any) {
+      toast({ title: "Upload failed", description: String(error?.message).slice(0, 220), variant: "destructive" });
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const start = async () => {
     try {
       const response = await apiRequest("POST", "/api/chat/sessions", {
@@ -27,6 +64,7 @@ export default function LiveAI() {
       });
       const session = await response.json();
       if (!session?.id) throw new Error("LENORY could not create a chat session.");
+      setChatId(session.id);
       await voice.startVoiceCall({
         sessionId: session.id,
         userName: (user as any)?.firstName || (user as any)?.email?.split("@")[0],
@@ -123,6 +161,30 @@ export default function LiveAI() {
             </p>
           </div>
         </Card>
+
+        <Card className="space-y-3 p-5 text-sm">
+          <label className="flex items-center gap-2 font-medium">
+            <input type="checkbox" checked={voice.paidMode} onChange={(e) => voice.setPaidMode(e.target.checked)} />
+            Paid Mode: images, documents and tools (uses more credits, slower)
+          </label>
+          {chatId && (
+            <label className="block">
+              {uploading ? "Reading your file…" : "Upload a photo or PDF"}
+              <input type="file" accept="image/*,application/pdf" disabled={uploading} className="mt-1 block w-full"
+                onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
+          )}
+        </Card>
+
+        {messages.filter((m) => m.role === "assistant").slice(-3).map((m) => (
+          <Card key={m.id} className="p-5">
+            <LenoryMarkdown content={m.content} />
+            {(m.attachments?.images || []).map((image: any) => {
+              const src = typeof image === "string" ? image : image.url;
+              return <img key={src} src={src} alt="Made by LENORY" className="mt-3 max-w-full rounded-lg" />;
+            })}
+          </Card>
+        ))}
 
         {(voice.transcript || voice.hasGreeted) && (
           <Card className="p-5">
