@@ -1,11 +1,11 @@
-// Phase 7 Live AI: Groq Whisper speech recognition + LENORY shared chat router + Deepgram TTS speech.
+// Phase 7 Live AI: Deepgram Flux speech recognition + LENORY shared chat router + Deepgram TTS speech.
 import {
   createContext, useContext, useState, useCallback, useRef, useEffect,
   type ReactNode,
 } from "react";
 import { apiRequest, getAuthHeaders, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { downsampleToPcm16, encodePcm16Wav, getLiveAiSilenceTailBlocks, LIVE_AI_SILENCE_TAIL_MS } from "@/lib/liveAiAudio";
+import { downsampleToPcm16 } from "@/lib/liveAiAudio";
 import { DEFAULT_NIGERIAN_VOICE_ID, resolveNigerianVoiceId } from "@shared/voiceCatalog";
 import { getLiveAiVoiceCommand } from "@/lib/liveAiCommands";
 import { normalizeLiveAiText, parseLiveAiSseChunk, parseLiveAiSseFinal, takeLiveAiSentences } from "@/lib/liveAiSse";
@@ -39,8 +39,6 @@ interface VoiceCallContextValue {
 const VoiceCallContext = createContext<VoiceCallContextValue | null>(null);
 const SAMPLE_RATE = 16000;
 const PCM_FRAME_SAMPLES = 1280; // 80 ms at 16 kHz
-const VOICE_RMS_THRESHOLD = 0.0018;
-const SILENCE_TAIL_MS = LIVE_AI_SILENCE_TAIL_MS;
 
 function explainApiError(error: unknown, fallback: string): string {
   const raw = String((error as any)?.message || error || "");
@@ -57,21 +55,6 @@ function explainApiError(error: unknown, fallback: string): string {
 function makeTurnId(): string {
   try { return crypto.randomUUID(); }
   catch { return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`; }
-}
-
-function downsampleLinear16(input: Float32Array, inputRate: number): number[] {
-  const ratio = inputRate / SAMPLE_RATE;
-  const length = Math.floor(input.length / ratio);
-  const output = new Array<number>(length);
-  for (let i = 0; i < length; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.max(start + 1, Math.min(input.length, Math.floor((i + 1) * ratio)));
-    let sum = 0;
-    for (let sample = start; sample < end; sample++) sum += input[sample] || 0;
-    const value = Math.max(-1, Math.min(1, sum / Math.max(1, end - start)));
-    output[i] = value < 0 ? Math.round(value * 32768) : Math.round(value * 32767);
-  }
-  return output;
 }
 
 export function VoiceCallProvider({ children }: { children: ReactNode }) {
@@ -109,6 +92,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const draftPromiseRef = useRef<Promise<string> | null>(null);
   const draftAnswerRef = useRef("");
   const draftTailRef = useRef("");
+  const sttWsRef = useRef<WebSocket | null>(null);
   const voiceSessionIdRef = useRef<string | null>(null);
   const chatSessionIdRef = useRef<string | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -123,9 +107,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const turnSequenceRef = useRef(0);
   const lastVoiceTurnRef = useRef<{ sessionId: string; transcript: string; startedAt: number } | null>(null);
   const pendingContextRef = useRef("");
-  const pendingPcmRef = useRef<number[]>([]);
-  const silenceTailRef = useRef(0);
-  const sendingSpeechRef = useRef(false);
   const startPromiseRef = useRef(false);
 
   const setVoiceStatus = useCallback((next: VoiceStatus) => {
@@ -188,9 +169,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     if (audioContext && audioContext.state !== "closed") {
       try { await audioContext.close(); } catch {}
     }
-    pendingPcmRef.current = [];
-    silenceTailRef.current = 0;
-    sendingSpeechRef.current = false;
+    const stt = sttWsRef.current;
+    sttWsRef.current = null;
+    try { stt?.close(1000); } catch {}
   }, []);
 
   const finishBillingSession = useCallback((sessionId: string | null) => {
@@ -706,90 +687,82 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     }
   }, [endVoiceCall, flushFluxTts, sendFluxTtsText, stopPlayback, toast, waitForFluxAudio]);
 
-  const submitWhisperUtterance = useCallback(async (samples: number[], sessionId: string) => {
-    if (samples.length < SAMPLE_RATE / 4) return;
-    setTranscript("Transcribing…");
-    try {
-      const wav = encodePcm16Wav(samples, SAMPLE_RATE);
-      const form = new FormData();
-      form.append("sessionId", sessionId);
-      form.append("audio", new Blob([wav], { type: "audio/wav" }), "lenory-live-turn.wav");
-      const response = await apiRequest("POST", "/api/live-ai/transcribe", form);
-      const payload = await response.json();
-      const finalTranscript = String(payload?.transcript || "").trim();
-      if (!finalTranscript) return;
-      setTranscript(finalTranscript);
-      const command = getLiveAiVoiceCommand(finalTranscript);
-      if (command === "end_call") {
-        endVoiceCall();
-        toast({ title: "Live AI", description: "Call ended by voice command." });
+  const connectFluxStt = useCallback((stream: MediaStream, sessionId: string, ticket: string) => new Promise<void>((resolve, reject) => {
+    const url = new URL("/ws/live-ai-stt", window.location.href);
+    url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("ticket", ticket);
+    url.searchParams.set("sessionId", sessionId);
+    const socket = new WebSocket(url.toString());
+    sttWsRef.current = socket;
+    let ready = false;
+    const timeout = window.setTimeout(() => socket.close(), 12000);
+
+    const startCapture = () => {
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      const audioContext: AudioContext = new AudioContextCtor();
+      audioContextRef.current = audioContext;
+      void audioContext.resume();
+      const source = audioContext.createMediaStreamSource(stream);
+      const processor = audioContext.createScriptProcessor(2048, 1, 1);
+      const mutedGain = audioContext.createGain();
+      mutedGain.gain.value = 0;
+      source.connect(processor);
+      processor.connect(mutedGain);
+      mutedGain.connect(audioContext.destination);
+      sourceNodeRef.current = source;
+      processorRef.current = processor;
+      mutedGainRef.current = mutedGain;
+      const queue: number[] = [];
+      processor.onaudioprocess = (event) => {
+        for (const v of downsampleToPcm16(event.inputBuffer.getChannelData(0), audioContext.sampleRate, SAMPLE_RATE)) queue.push(v);
+        while (queue.length >= PCM_FRAME_SAMPLES) {
+          const frame = Int16Array.from(queue.splice(0, PCM_FRAME_SAMPLES));
+          if (socket.readyState === WebSocket.OPEN) socket.send(frame.buffer);
+        }
+      };
+    };
+
+    socket.onmessage = (event) => {
+      let message: any;
+      try { message = JSON.parse(String(event.data)); } catch { return; }
+      if (message.type === "ready") {
+        ready = true;
+        window.clearTimeout(timeout);
+        startCapture();
+        resolve();
         return;
       }
-      if (command === "stop_speaking") {
+      if (message.type === "Error") { setError(String(message.description || "Speech recognition failed.")); return; }
+      if (message.type !== "TurnInfo") return;
+      const text = String(message.transcript || "").trim();
+      if (text) setTranscript(text);
+      const command = text ? getLiveAiVoiceCommand(text) : null;
+      if (message.event === "Update" || message.event === "StartOfTurn") {
+        // Barge-in: two or more words, so a cough or speaker echo does not cut the reply.
+        if (ttsSourcesRef.current.size > 0 && text.split(/\s+/).length >= 2) cancelSpeculativeDraft();
+      } else if (message.event === "EagerEndOfTurn" && text && !command) {
         cancelSpeculativeDraft();
-        return;
-      }
-      void processVoiceTurn(finalTranscript);
-    } catch (transcriptionError: any) {
-      const message = String(transcriptionError?.message || "Groq could not transcribe that speech. Please try again.").replace(/^\d+:\s*/, "").slice(0, 220);
-      setError(message);
-      toast({ title: "Live AI transcription", description: message, variant: "destructive" });
-    }
-  }, [cancelSpeculativeDraft, endVoiceCall, processVoiceTurn, toast]);
-
-  const startMicrophonePipeline = useCallback((stream: MediaStream, sessionId: string) => {
-    const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextCtor) throw new Error("This browser does not support live audio.");
-    const audioContext: AudioContext = new AudioContextCtor();
-    audioContextRef.current = audioContext;
-    void audioContext.resume();
-    const source = audioContext.createMediaStreamSource(stream);
-    const processor = audioContext.createScriptProcessor(4096, 1, 1);
-    const mutedGain = audioContext.createGain();
-    mutedGain.gain.value = 0;
-    source.connect(processor);
-    processor.connect(mutedGain);
-    mutedGain.connect(audioContext.destination);
-    sourceNodeRef.current = source;
-    processorRef.current = processor;
-    mutedGainRef.current = mutedGain;
-    pendingPcmRef.current = [];
-    silenceTailRef.current = 0;
-    sendingSpeechRef.current = false;
-    let noiseFloor = 0.0008;
-
-    processor.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      let energy = 0;
-      for (let i = 0; i < input.length; i++) energy += input[i] * input[i];
-      const rms = Math.sqrt(energy / Math.max(1, input.length));
-      const voiced = rms >= Math.max(VOICE_RMS_THRESHOLD, Math.min(0.006, noiseFloor * 2.0));
-      if (!sendingSpeechRef.current && !voiced) {
-        noiseFloor = Math.min(0.02, noiseFloor * 0.94 + rms * 0.06);
-        return;
-      }
-      if (voiced) {
-        sendingSpeechRef.current = true;
-        silenceTailRef.current = getLiveAiSilenceTailBlocks(audioContext.sampleRate, input.length, SILENCE_TAIL_MS);
-      } else if (silenceTailRef.current > 0) {
-        silenceTailRef.current -= 1;
-      }
-      const downsampled = downsampleToPcm16(input, audioContext.sampleRate, SAMPLE_RATE);
-      const queue = pendingPcmRef.current;
-      for (const value of downsampled) queue.push(value);
-      if (!voiced && silenceTailRef.current === 0 && sendingSpeechRef.current) {
-        const utterance = pendingPcmRef.current;
-        pendingPcmRef.current = [];
-        sendingSpeechRef.current = false;
-        if (utterance.length >= SAMPLE_RATE / 4) void submitWhisperUtterance(utterance, sessionId);
-      } else if (queue.length >= SAMPLE_RATE * 50) {
-        const utterance = pendingPcmRef.current;
-        pendingPcmRef.current = [];
-        sendingSpeechRef.current = false;
-        void submitWhisperUtterance(utterance, sessionId);
+        void startSpeculativeDraft(text)?.catch(() => {});
+      } else if (message.event === "TurnResumed") {
+        cancelSpeculativeDraft();
+      } else if (message.event === "EndOfTurn" && text) {
+        if (command === "end_call") { endVoiceCall(); toast({ title: "Live AI", description: "Call ended by voice command." }); return; }
+        if (command === "stop_speaking") { cancelSpeculativeDraft(); return; }
+        const draft = draftTranscriptRef.current === text ? draftPromiseRef.current : null;
+        if (!draft) { cancelSpeculativeDraft(); void processVoiceTurn(text); return; }
+        const sequence = turnSequenceRef.current;
+        void draft.then(
+          (answer) => { if (sequence === turnSequenceRef.current) void processVoiceTurn(text, answer); },
+          () => { if (sequence === turnSequenceRef.current) { cancelSpeculativeDraft(); void processVoiceTurn(text); } },
+        );
       }
     };
-  }, [submitWhisperUtterance]);
+    socket.onclose = () => {
+      window.clearTimeout(timeout);
+      if (!ready) reject(new Error("Could not connect to live speech recognition."));
+      else if (sttWsRef.current === socket) setError("Speech recognition disconnected. End the call and start again.");
+    };
+  }), [cancelSpeculativeDraft, endVoiceCall, processVoiceTurn, startSpeculativeDraft, toast]);
 
   const startVoiceCall = useCallback(async (opts: {
     sessionId?: string | null; userId?: string; userName?: string; isAdmin?: boolean;
@@ -865,7 +838,9 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         }
       });
 
-      startMicrophonePipeline(stream, voiceSessionId);
+      // Tickets are single-use, so speech recognition gets its own.
+      const sttTicket = await (await apiRequest("POST", "/api/live-ai/tts-ticket", { sessionId: voiceSessionId })).json();
+      await connectFluxStt(stream, voiceSessionId, String(sttTicket.ticket));
       setVoiceStatus("active");
     } catch (startError: any) {
       const message = explainApiError(startError, "Could not start Live AI.");
@@ -893,7 +868,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     } finally {
       startPromiseRef.current = false;
     }
-  }, [cancelSpeculativeDraft, connectFluxTts, endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, startMicrophonePipeline, stopMicrophone, stopPlayback, toast]);
+  }, [cancelSpeculativeDraft, connectFluxTts, endVoiceCall, finishBillingSession, processVoiceTurn, refreshOutputDevices, setVoiceStatus, connectFluxStt, stopMicrophone, stopPlayback, toast]);
 
   const sendMidCallContext = useCallback((text: string) => {
     const cleaned = String(text || "").trim().slice(0, 12_000);

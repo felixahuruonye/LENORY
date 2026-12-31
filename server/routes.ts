@@ -59,7 +59,7 @@ import { nanoid as generateId } from "nanoid";
 import { registerChatRoutes } from "./replit_integrations/chat";
 import { handleGeminiLiveConnection } from "./geminiLive";
 import { attachLiveAiTtsProxy } from "./liveAiFlux";
-import { transcribeWithGroqWhisper } from "./groqWhisper";
+import { attachLiveAiSttProxy } from "./liveAiStt";
 import { attachWebSocketUpgradeRouter } from "./webSocketUpgradeRouter";
 import { buildDeepgramFluxTtsUrl, resolveDeepgramFluxTtsVoice } from "./deepgramTts";
 
@@ -72,7 +72,6 @@ import { registerClassroomRoutes } from "./classroom/routes";
 
 // ── Multer setup ONCE at the top ────────────────────────────────────────────
 const uploadMulter = multer({ storage: multer.memoryStorage() });
-const liveAiWhisperUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
 
 // ── EXAM BOOKLET MODE ────────────────────────────────────────────────────────
 // Added on top of the existing RESPONSE RULES / MATH FORMATTING sections
@@ -1001,7 +1000,7 @@ This reply will be spoken aloud. Use natural conversational language, usually 1�
 ## 🧠 APP KNOWLEDGE — You know every part of LENORY:
 - **Dashboard**: /dashboard — shows stats, progress, and quick actions
 - **Ask LENORY (Chat)**: /chat — main AI chat with context memory
-- **Live Voice AI**: /live-ai — Groq Whisper speech recognition + Deepgram Flux TTS, using LENORY's shared Free/Paid chat routing
+- **Live Voice AI**: /live-ai — Deepgram Flux speech recognition + Deepgram Flux TTS, using LENORY's shared Free/Paid chat routing
 - **Website Generator**: /website-generator — build websites from prompts (Pro+)
 - **Images**: made inside chat (no image page exists); history is the Image card on the dashboard — create images with AI (2 credits)
 - **CBT Mode**: /cbt-mode — exam practice with JAMB/WAEC/NECO questions
@@ -3067,7 +3066,7 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
   // another endpoint's upgrade before its intended handler sees it.
   const wss = new WebSocketServer({ noServer: true });
   const geminiLiveWss = new WebSocketServer({ noServer: true });
-  const liveAiTtsWss = attachLiveAiTtsProxy({
+  const liveAiVoiceAuth: Parameters<typeof attachLiveAiTtsProxy>[0] = {
     verifyTicket: verifyWebSocketTicket,
     authorizeSession: async (userId, sessionId) => {
       if (!supabaseAdmin) return false;
@@ -3080,11 +3079,14 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
         .maybeSingle();
       return !error && !!data;
     },
-  });
+  };
+  const liveAiTtsWss = attachLiveAiTtsProxy(liveAiVoiceAuth);
+  const liveAiSttWss = attachLiveAiSttProxy(liveAiVoiceAuth);
   attachWebSocketUpgradeRouter(httpServer, {
     "/ws": wss,
     "/ws/gemini-live": geminiLiveWss,
     "/ws/live-ai-tts": liveAiTtsWss,
+    "/ws/live-ai-stt": liveAiSttWss,
   });
 
   geminiLiveWss.on('connection', (ws: WebSocket, req) => {
@@ -3292,38 +3294,6 @@ app.post("/api/assistant/run", supabaseAuth, async (req: any, res: Response) => 
     } catch (error) {
       logAdminError("live-ai-tts-ticket", error);
       return res.status(503).json({ message: "Live AI speech output authentication is unavailable." });
-    }
-  });
-
-  // Transcribe one completed utterance with Groq Whisper. Audio never leaves the server except to Groq.
-  app.post('/api/live-ai/transcribe', supabaseAuth, liveAiWhisperUpload.single("audio"), async (req: any, res: Response) => {
-    try {
-      if (!supabaseAdmin) return res.status(503).json({ message: "Live AI authentication is unavailable." });
-      if (!process.env.GROQ_API_KEY) return res.status(503).json({ message: "Groq speech recognition is not configured yet." });
-      const sessionId = String(req.body?.sessionId || "").trim();
-      if (!sessionId) return res.status(400).json({ message: "Voice session is required." });
-      const file = req.file;
-      if (!file?.buffer?.length) return res.status(400).json({ message: "No microphone audio was received." });
-      if (file.size > 8 * 1024 * 1024) return res.status(413).json({ message: "That speech segment is too long. Please speak in shorter turns." });
-      if (!["audio/wav", "audio/x-wav", "audio/wave"].includes(String(file.mimetype || "").toLowerCase())) {
-        return res.status(415).json({ message: "Live AI expects a WAV audio recording." });
-      }
-      const { data: session, error } = await supabaseAdmin.from("live_ai_session_billing")
-        .select("session_id").eq("session_id", sessionId).eq("user_id", req.userId)
-        .is("ended_at", null).maybeSingle();
-      if (error) throw error;
-      if (!session) return res.status(404).json({ message: "The Live AI session has ended. Start a new call." });
-      const startedAt = Date.now();
-      const result = await transcribeWithGroqWhisper(file.buffer, process.env.GROQ_API_KEY);
-      console.info(`[live-ai-whisper] transcribed bytes=${file.size} elapsed_ms=${Date.now() - startedAt} model=${result.model}`);
-      return res.json({ transcript: result.text, model: result.model });
-    } catch (error: any) {
-      const message = String(error?.message || "Groq could not transcribe that speech.");
-      if (/couldn't hear|too long|busy right now|couldn't make out|not configured|not supported/i.test(message)) {
-        return res.status(/not configured/i.test(message) ? 503 : 422).json({ message });
-      }
-      logAdminError("live-ai-whisper-transcribe", error);
-      return res.status(502).json({ message: "Groq speech recognition failed. Please try again." });
     }
   });
 
