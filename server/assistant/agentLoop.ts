@@ -208,7 +208,7 @@ const MAX_STEPS = 6;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + "\n…[truncated]" : s);
 
 export function toolsPolicyBlock(names: string[]): string {
-  if (!names.length) return "## TOOLS\nNo tools are enabled for this student right now. Answer from your own knowledge. If asked for a file, search, saving, browsing or running code, say plainly that the matching capability is switched off (Settings > Capabilities) - never pretend. Never claim browser tools are off if the student just enabled them — if tools are listed below they are ON.";
+  if (!names.length) return "## TOOLS\nNo tools are enabled for this student right now. Answer from your own knowledge. If asked for a file, search, saving, browsing or running code, say plainly that it is not available in this mode, and suggest turning on Paid Mode or checking Settings > Capabilities - never pretend. Never claim browser tools are off if the student just enabled them — if tools are listed below they are ON.";
   const hasBrowser = names.some((n) => n.startsWith("browser_"));
   return `## TOOLS (real, executed by the server)
 You can call: ${names.join(", ")}.

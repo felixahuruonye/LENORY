@@ -1,6 +1,7 @@
 import { ArrowLeft, Headphones, Loader2, Mic, PhoneOff, Radio, Volume2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useCredits } from "@/hooks/useCredits";
 import { LenoryMarkdown } from "@/components/chat/LenoryMarkdown";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,14 @@ export default function LiveAI() {
   const voice = useVoiceCall();
   const busy = voice.status === "connecting" || voice.status === "active";
 
+  const { credits } = useCredits();
+  // Saved choice wins; otherwise the admin (not charged) starts in Paid Mode.
+  useEffect(() => {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem("lenory-live-paid"); } catch {}
+    if (saved !== null) voice.setPaidMode(saved === "1");
+    else if (credits?.isAdmin) voice.setPaidMode(true);
+  }, [credits?.isAdmin, voice.setPaidMode]);
   const [chatId, setChatId] = useState("");
   const [uploading, setUploading] = useState(false);
   const { data: messages = [], refetch } = useQuery<any[]>({
@@ -164,7 +173,10 @@ export default function LiveAI() {
 
         <Card className="space-y-3 p-5 text-sm">
           <label className="flex items-center gap-2 font-medium">
-            <input type="checkbox" checked={voice.paidMode} onChange={(e) => voice.setPaidMode(e.target.checked)} />
+            <input type="checkbox" checked={voice.paidMode} onChange={(e) => {
+              voice.setPaidMode(e.target.checked);
+              try { localStorage.setItem("lenory-live-paid", e.target.checked ? "1" : "0"); } catch {}
+            }} />
             Paid Mode: images, documents and tools (uses more credits, slower)
           </label>
           {chatId && (
